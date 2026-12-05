@@ -77,6 +77,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativePlatformControls? Controls;
         public NativeBattlefieldHooks? Hooks;
         public NativeBattlefieldTelemetry? Telemetry;
+        public Action<BattlefieldEvent>? RecordExternalEvent;
         public PlayerInterventionTracker? PlayerInterventions;
         public NativeJammingObservation? Jamming;
         public OpponentAssignmentLease? OpponentLease;
@@ -186,7 +187,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
         if(menu!=null && CaptureEnabled && airOperations==null){airOperations=new NativeAirOperations();airOperations.Start(ControlsAirOperations);}
         var playerLink=player.Active;
-        bool playerInputEdge=UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonDown(0) || UnityEngine.Input.GetMouseButtonDown(1) ||
+        bool typingInTraffic=commanderTraffic?.IsTyping==true;
+        bool playerInputEdge=(!typingInTraffic && UnityEngine.Input.anyKeyDown) || UnityEngine.Input.GetMouseButtonDown(0) || UnityEngine.Input.GetMouseButtonDown(1) ||
             UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1);
         if(playerInputEdge)lastPlayerInputWallMs=lifetime.ElapsedMilliseconds;
         // A player can still edit orders on the paused plot. Coalesce input edges into the next observation.
@@ -346,8 +348,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     executor.ProjectCourseTerrain(capture.Observation!,capture.CapturedWallMilliseconds,coastalShips);
                     link.LastProjectedCoastalShips=coastalShips;
                     link.Controls?.Companion?.Project(capture.Observation!,executor);
-                    link.PlayerInterventions?.Observe(capture.Observation!,capture.CapturedWallMilliseconds,lastPlayerInputWallMs,
-                        link.Telemetry!=null ? link.Telemetry.RecordExternalEvent : null);
+                    link.PlayerInterventions?.Observe(capture.Observation!,capture.CapturedWallMilliseconds,lastPlayerInputWallMs,link.RecordExternalEvent);
                     if(link.Reference!=null&&!link.RangeProjectionFailed){
                         try{link.Reference.ProjectRanges(capture.Observation!,reader.ReferenceRevision);}
                         catch(Exception e) when(!(e is OutOfMemoryException)){
@@ -649,7 +650,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
             link.Telemetry=battlefield;
-            if(!channel.Opposing&&companionRoot!=null)link.PlayerInterventions=new PlayerInterventionTracker();
+            if(battlefield!=null)link.RecordExternalEvent=battlefield.RecordExternalEvent;
+            if(!channel.Opposing&&companionRoot!=null){
+                link.PlayerInterventions=new PlayerInterventionTracker();
+                if(link.Controls?.Companion!=null)link.Controls.Companion.OnCommanderLaunch=link.PlayerInterventions.RecordCommanderDeckLaunch;
+            }
             if(!channel.Opposing&&companionRoot!=null&&linkDirectory!=null&&battlefield!=null){try{
                 link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source,battlefield);battlefield.PresentationCue=link.Cinema.Offer;
                 battlefield.PresentationIntercept=(actor,track)=>link.Cinema.Detail("intercept",actor,track);

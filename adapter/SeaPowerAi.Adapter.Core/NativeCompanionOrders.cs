@@ -19,6 +19,7 @@ public sealed class NativeCompanionOrders
     private readonly MethodInfo setDepth,airHeight,helicopterHeight,setPosture,toFeet;
     private readonly NativeAircraftRecovery recovery;
     private readonly NativeFlightDeckQueue deckQueue;
+    public Action<string>? OnCommanderLaunch {get=>deckQueue.OnCommanderLaunch;set=>deckQueue.OnCommanderLaunch=value;}
     private static readonly string[] DepthIds={"surface","periscope","shallow","above-layer","below-layer","deep","very-deep"};
 
     public NativeCompanionOrders(Assembly game,NativePlayerObservationSource source)
@@ -142,6 +143,7 @@ public sealed class NativeCompanionOrders
             case "launch-prepared-aircraft":
                 if (Deck(actor) is not object readyDeck || !deckQueue.LaunchPrepared(readyDeck,command.SettingValue!))
                 {reason="native_prepared_launch_not_ready_or_unavailable";return false;}
+                if (!string.IsNullOrEmpty(command.SettingValue)) OnCommanderLaunch?.Invoke(command.SettingValue!);
                 reason="native_prepared_launch_authorized_not_airborne";return true;
             case "cancel-launch":
                 if (Deck(actor) is not object host || !deckQueue.Cancel(host,command))

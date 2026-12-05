@@ -37,7 +37,7 @@ internal sealed class CinemaCamera
     private int deferredId;private float deferredAge;
     private (float Yaw,float Pitch) firingAim;
     private CinemaLink.Keys keys=new CinemaLink.Keys();private float motionClock;
-    private CameraManager? framingOwner;private bool savedSmooth,savedLock;
+    private CameraManager? framingOwner;private bool savedSmooth,savedLock,pausedSelectionSent;
     private BattlefieldEvent? cue;
     private readonly Queue<(string Reason,string Subject,string Other,double At,float Wall)> detail=new Queue<(string,string,string,double,float)>();
     private readonly Dictionary<string,float> recentDetail=new Dictionary<string,float>();
@@ -125,6 +125,7 @@ internal sealed class CinemaCamera
             if(savedSmooth)cam.SetFollowCamSmoothRotation(false);}
         if(input.TryConsumeSelection(Time.unscaledTime,out var picked,out bool formation))ReportPlayerSelection(scene,picked,formation);
         if(cam.IsRenderingPaused||GameTime.IsPaused()){cue=null;return;}
+        if(pausedSelectionSent){pausedSelectionSent=false;input.ExtendSelectionIdle();}
         var now=Time.unscaledTime;
         native.PublishLocks(link,epoch,now);if(now>=nextListCheck){nextListCheck=now+1;ObserveWrecks();}
         while(detail.Count>0){var d=detail.Dequeue();if(now-d.Wall<=2||d.Reason is "sinking" or "hull-loss")link.Report("detail",epoch,subject:d.Subject,reason:d.Reason,at:d.At,other:d.Other);}
@@ -405,13 +406,22 @@ internal sealed class CinemaCamera
                 if(trackId!=null&&ReferenceEquals(source.CameraSubject(scene,trackId),mapped))id=trackId;
             }
         }else if(picked is Vehicle plot){
-            if(plot.BaseObject is ObjectBase own&&!own.IsDestroyed&&!own.IsDespawned)id=source.CinemaActorId(own);
+            if(plot.BaseObject is ObjectBase own&&!own.IsDestroyed&&!own.IsDespawned){
+                id=source.CinemaActorId(own);
+                if(id==null&&own is WeaponBase weapon){
+                    var shotId="shot-"+weapon.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    if(telemetry.CinemaWeapon(shotId)!=null)id=shotId;
+                }
+            }
             if(id==null&&plot.Side.HasValue&&plot.Class.HasValue){
                 var trackId=source.CinemaTrackId(plot);
                 if(trackId!=null&&ReferenceEquals(source.CameraSubject(scene,trackId),plot))id=trackId;
             }
         }
-        if(id!=null)link.Report("select",epoch,subject:id,reason:formation?"formation":"",at:GameTime.missionElapsedTime);
+        if(id!=null){
+            if(GameTime.IsPaused())pausedSelectionSent=true;
+            link.Report("select",epoch,subject:id,reason:formation?"formation":"",at:GameTime.missionElapsedTime);
+        }
     }
     private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;
         bool locked=shot.Reason=="weapon-lock",terminal=shot.Reason=="weapon-terminal",drop=shot.Reason=="bomb-drop",filmRound=drop||shot.Reason is "weapon-follow" or "weapon-outcome" or "weapon-terminal",focus=shot.Reason=="focus";
@@ -751,6 +761,6 @@ internal sealed class CinemaCamera
             }
             if(savedSmooth)cam.SetFollowCamSmoothRotation(true);
             if(savedLock!=cam.FollowCamRotationLock)cam.ToggleFollowCamRotationLock();
-        }finally{held=false;input.Release();CinemaCameraInput.DirectorWrite=wasDirectorWrite;framingOwner=null;subject=null;saved=null;lens.Release();}
+        }finally{held=false;pausedSelectionSent=false;input.Release();CinemaCameraInput.DirectorWrite=wasDirectorWrite;framingOwner=null;subject=null;saved=null;lens.Release();}
     }
 }

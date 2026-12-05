@@ -3,6 +3,7 @@ import test from 'node:test';
 import {MissionEvents} from '../host/mission-events.ts';
 import {liteTheaterPolicy,reviewPrompt,taskPolicy,theaterPolicy} from '../host/commander-prompts.ts';
 import {deckReport} from '../host/deck.ts';
+import {scopedReport} from '../host/report-reads.ts';
 import {commanderReceipt,receiptLabel} from '../shared/feed-display.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -71,4 +72,11 @@ test('player collaboration prompt, deck source, and cooldown receipt stay scoped
   assert.equal(receipt.status,'rejected');
   assert.equal(receipt.event,'Held for player command (30s cooldown)');
   assert.equal(receipt.cooldown_remaining_s,19);
+
+  const scoped=scopedReport({snapshot_sequence:5,simulation_s:42,simulation_rate:1,own_units:[
+    {id:'ship-1',name:'Spruance',commander:'Screen',class:'DD',player_command_cooldown_s:18.5},
+    {id:'ship-2',name:'Kidd',commander:'Screen',class:'DDG'},
+  ]},undefined,'summary');
+  assert.equal(scoped.own_units[0].player_command_cooldown_s,18.5);
+  assert.equal('player_command_cooldown_s' in scoped.own_units[1],false);
 });

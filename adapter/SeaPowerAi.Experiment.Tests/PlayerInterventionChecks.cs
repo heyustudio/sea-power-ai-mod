@@ -43,7 +43,9 @@ internal static class PlayerInterventionChecks
 
         static FlightDeckStatus ScenarioDeck()=>new FlightDeckStatus
         {
-            PendingCount=1,LaunchTaskCount=0,LandingInProgress=false,OwnedPending=Array.Empty<PendingAircraftLaunch>(),
+            PendingCount=1,LaunchTaskCount=0,LandingInProgress=false,
+            // Match NativeFlightDeckQueue.Observe: OwnedPending lists every non-cancelled pending task on the deck.
+            OwnedPending=new[]{new PendingAircraftLaunch {LaunchId="launch-scen",AircraftId="f14",LoadoutId="cap",Count=2,CancelRequested=false}},
             PendingGroups=new[]{new PendingAircraftGroup {LaunchId="launch-scen",AircraftId="f14",Name="F-14A",LoadoutId="cap",LoadoutName="CAP",Count=2,Phase="ready",LaunchAllowed=false}}
         };
 
@@ -126,23 +128,76 @@ internal static class PlayerInterventionChecks
         tracker.Observe(sArrive,56000,55500);
         Check(sArrive.OwnUnits[0].PlayerCommandCooldownSeconds==null,"Natural waypoint arrival and Weapons Tight missile defense do not falsely trigger player intervention");
 
-        // 4. Bridge AI command suppresses false player intervention for that actor; player deck launch locks ONLY deck ship (not escort).
+        // 4. Bridge AI command suppresses ambiguous diff for that actor; player deck launch (even when listed in OwnedPending) locks ONLY deck ship; commander deck launch stays source=commander.
         tracker.RecordBridgeCommand(Cmd("actor-2",CommandKind.SetSpeed),57000);
+        tracker.RecordCommanderDeckLaunch("launch-ai-1");
         var sBridge=Snap(8,41,1,new[]{Ship("actor-1",true,"tf-1"),Ship("actor-2",false,"tf-1")});
         sBridge.OwnUnits[0].PlatformControls!.CommandSpeedKnots=25;
         sBridge.OwnUnits[1].PlatformControls!.CommandSpeedKnots=28; // AI set speed on escort
         sBridge.OwnUnits[0].TacticalState!.FlightDeck=new FlightDeckStatus
         {
-            PendingCount=2,LaunchTaskCount=0,LandingInProgress=false,OwnedPending=Array.Empty<PendingAircraftLaunch>(),
+            PendingCount=3,LaunchTaskCount=0,LandingInProgress=false,
+            OwnedPending=new[]{
+                new PendingAircraftLaunch {LaunchId="launch-scen",AircraftId="f14",LoadoutId="cap",Count=2,CancelRequested=false},
+                new PendingAircraftLaunch {LaunchId="launch-ai-1",AircraftId="f14",LoadoutId="cap",Count=2,CancelRequested=false},
+                new PendingAircraftLaunch {LaunchId="launch-player-1",AircraftId="f14",LoadoutId="cap",Count=2,CancelRequested=false},
+            },
             PendingGroups=new[]{
                 new PendingAircraftGroup {LaunchId="launch-scen",AircraftId="f14",Name="F-14A",LoadoutId="cap",LoadoutName="CAP",Count=2,Phase="ready",LaunchAllowed=false},
+                new PendingAircraftGroup {LaunchId="launch-ai-1",AircraftId="f14",Name="F-14A",LoadoutId="cap",LoadoutName="CAP",Count=2,Phase="preparing",LaunchAllowed=true},
                 new PendingAircraftGroup {LaunchId="launch-player-1",AircraftId="f14",Name="F-14A",LoadoutId="cap",LoadoutName="CAP",Count=2,Phase="preparing",LaunchAllowed=true}
             }
         };
         tracker.Observe(sBridge,58000,57900);
         Check(sBridge.OwnUnits[1].PlayerCommandCooldownSeconds==null,"Bridge-issued AI command on escort does not trigger player cooldown, nor does carrier deck launch lock escort");
-        Check(sBridge.OwnUnits[0].PlayerCommandCooldownSeconds==30,"Player-queued flight deck launch locks carrier for 30s");
-        Check(sBridge.OwnUnits[0].TacticalState!.FlightDeck!.PendingGroups![1].Source=="player","Player-queued flight deck launch is tagged source=player");
+        Check(sBridge.OwnUnits[0].PlayerCommandCooldownSeconds==30,"Player-queued flight deck launch locks carrier for 30s even when present in OwnedPending");
+        Check(sBridge.OwnUnits[0].TacticalState!.FlightDeck!.PendingGroups![1].Source=="commander","Commander-recorded deck launch is tagged source=commander");
+        Check(sBridge.OwnUnits[0].TacticalState!.FlightDeck!.PendingGroups![2].Source=="player","Player-queued flight deck launch is tagged source=player");
+
+        // 4b. Unambiguous player override within 3.5s of an AI command is NOT swallowed; force-recover-launch respects TargetActorId cooldown.
+        var sOverride=Snap(9,42,1,new[]{Ship("actor-1",true,"tf-1"),Ship("actor-2",false,"tf-1")});
+        sOverride.OwnUnits[0].PlatformControls!.CommandSpeedKnots=25;
+        sOverride.OwnUnits[0].TacticalState!.FlightDeck=sBridge.OwnUnits[0].TacticalState!.FlightDeck;
+        sOverride.OwnUnits[1].PlatformControls!.CommandSpeedKnots=28;
+        sOverride.OwnUnits[1].WaypointQueue=new[]{new QueuedWaypoint {LegId="leg-override",Source="player",Kind="navigate",Point=new GeoPoint {LatitudeDegrees=11,LongitudeDegrees=21}}};
+        tracker.Observe(sOverride,59000,58900);
+        Check(sOverride.OwnUnits[1].PlayerCommandCooldownSeconds==30,"Player waypoint within recentBridge window still triggers 30s cooldown");
+        var forceRecover=Cmd("actor-1",CommandKind.SetPlatformSetting,"force-recover-launch");
+        forceRecover.TargetActorId="actor-2";
+        Check(tracker.TryGetCooldownRemaining(forceRecover,out double targetRem) && targetRem>=29.9,"force-recover-launch respects TargetActorId cooldown");
+
+        // 4c. False-positive hardening: ReturnToBase->Approach, follower speed adjust, null WaypointQueue, ready-group spawn, Weapons Free, and landed unit pruning.
+        var fp=new PlayerInterventionTracker();
+        var jet=Ship("air-1",false,null);jet.Kind=UnitKind.Aircraft;jet.PlatformControls!.Activity="ReturnToBase";jet.TacticalState!.Doctrine="free_air";
+        var fol=Ship("fol-1",false,"tf-2");fol.TacticalState!.FollowingFormation=true;
+        fol.WaypointQueue=new[]{new QueuedWaypoint {LegId="leg-f1",Source="commander",Kind="navigate",Point=new GeoPoint {LatitudeDegrees=10.2,LongitudeDegrees=20.2}}};
+        var cvn=Ship("cvn-1",true,"tf-2");
+        cvn.TacticalState!.FlightDeck=new FlightDeckStatus
+        {
+            PendingCount=1,LaunchTaskCount=0,LandingInProgress=false,
+            OwnedPending=new[]{new PendingAircraftLaunch {LaunchId="launch-ready",AircraftId="f14",LoadoutId="cap",Count=2,CancelRequested=false}},
+            PendingGroups=new[]{new PendingAircraftGroup {LaunchId="launch-ready",AircraftId="f14",Name="F-14A",LoadoutId="cap",LoadoutName="CAP",Count=2,Phase="ready",LaunchAllowed=true}}
+        };
+        fp.Observe(Snap(1,0,1,new[]{jet,fol,cvn}),1000,-1);
+
+        var jet2=Ship("air-1",false,null);jet2.Kind=UnitKind.Aircraft;jet2.PlatformControls!.Activity="Approach";jet2.TacticalState!.Doctrine="free_air";
+        jet2.NativeEngagements=new[]{new NativeEngagementObservation {TrackId="track-e1",Phase="queued"}};
+        var fol2=Ship("fol-1",false,"tf-2");fol2.TacticalState!.FollowingFormation=true;fol2.PlatformControls!.CommandSpeedKnots=22;fol2.WaypointQueue=null;
+        var cvn2=Ship("cvn-1",true,"tf-2");
+        cvn2.TacticalState!.FlightDeck=new FlightDeckStatus {PendingCount=0,LaunchTaskCount=1,LandingInProgress=false,OwnedPending=Array.Empty<PendingAircraftLaunch>(),PendingGroups=Array.Empty<PendingAircraftGroup>()};
+        var sFp=Snap(2,1,1,new[]{jet2,fol2,cvn2});
+        fp.Observe(sFp,2000,1900);
+        Check(jet2.PlayerCommandCooldownSeconds==null,"RTB->Approach and Weapons Free auto-engagement do not trigger player cooldown");
+        Check(fol2.PlayerCommandCooldownSeconds==null,"Formation follower speed control and null WaypointQueue do not trigger player cooldown");
+        Check(cvn2.PlayerCommandCooldownSeconds==null,"Authorized ready deck group spawning into LaunchTaskCount does not trigger deck_launch_cancelled");
+
+        // Landed aircraft removed during coalesce window does not emit a stale player_intervention.
+        var jet3=Ship("air-1",false,null);jet3.Kind=UnitKind.Aircraft;jet3.WaypointQueue=new[]{new QueuedWaypoint {LegId="leg-air-p",Source="player",Kind="navigate",Point=new GeoPoint {LatitudeDegrees=10.3,LongitudeDegrees=20.3}}};
+        fp.Observe(Snap(3,2,1,new[]{jet3,fol2,cvn2}),3000,2900);
+        Check(jet3.PlayerCommandCooldownSeconds==30,"Player waypoint on aircraft starts cooldown");
+        var sLanded=Snap(4,7,1,new[]{fol2,cvn2});
+        fp.Observe(sLanded,8000,2900);
+        Check(sLanded.BattlefieldEvents==null,"Departed/landed aircraft pending notice is pruned instead of firing after disappearance");
 
         // 5. CommandFeedback cooldown validation & JSON roundtrip.
         var rejected=new CommandFeedback

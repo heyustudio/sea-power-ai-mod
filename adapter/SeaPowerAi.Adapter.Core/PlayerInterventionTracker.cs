@@ -35,9 +35,10 @@ public sealed class PlayerInterventionTracker
     private readonly HashSet<string> scenarioDeckLaunches=new HashSet<string>(StringComparer.Ordinal);
     private readonly HashSet<string> commanderDeckLaunches=new HashSet<string>(StringComparer.Ordinal);
     private readonly HashSet<string> missileTracks=new HashSet<string>(StringComparer.Ordinal);
+    private readonly HashSet<string> aircraftTracks=new HashSet<string>(StringComparer.Ordinal);
     private readonly HashSet<string> transitionActors=new HashSet<string>(StringComparer.Ordinal);
-    private readonly HashSet<string> destroyedActors=new HashSet<string>(StringComparer.Ordinal);
-    private readonly HashSet<string> scratchOwnedPending=new HashSet<string>(StringComparer.Ordinal);
+    private readonly HashSet<string> departedActors=new HashSet<string>(StringComparer.Ordinal);
+    private readonly HashSet<string> presentActors=new HashSet<string>(StringComparer.Ordinal);
     private readonly List<string> scratchKeys=new List<string>();
     private readonly List<string> scratchActions=new List<string>(8);
 
@@ -45,6 +46,7 @@ public sealed class PlayerInterventionTracker
     {
         public string LegId;
         public string Source;
+        public string Kind;
         public double? Lat,Lon;
     }
 
@@ -60,6 +62,7 @@ public sealed class PlayerInterventionTracker
         public readonly Dictionary<string,string> Settings=new Dictionary<string,string>(StringComparer.Ordinal);
         public readonly HashSet<string> Engagements=new HashSet<string>(StringComparer.Ordinal);
         public readonly Dictionary<string,DeckGroupBaseline> DeckGroups=new Dictionary<string,DeckGroupBaseline>(StringComparer.Ordinal);
+        public int LaunchTaskCount;
         public bool HumanOverride;
         public double? CommandSpeedKnots;
         public string? Doctrine,SonobuoyMode,Activity,FormationId,FormationLeaderId,FormationMode;
@@ -87,6 +90,14 @@ public sealed class PlayerInterventionTracker
         ExpireCooldowns();
     }
 
+    public void RecordCommanderDeckLaunch(string launchId)
+    {
+        if (string.IsNullOrEmpty(launchId)) return;
+        if (commanderDeckLaunches.Count>=MaximumTrackedLaunches) commanderDeckLaunches.Clear();
+        commanderDeckLaunches.Add(launchId);
+        playerDeckLaunches.Remove(launchId);
+    }
+
     public void RecordBridgeCommand(CommandEnvelope command,long nowMs)
     {
         if (command==null) return;
@@ -102,11 +113,7 @@ public sealed class PlayerInterventionTracker
             foreach (string id in members) StampBridge(id,nowMs);
         }
         if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="launch-prepared-aircraft" && !string.IsNullOrEmpty(command.SettingValue))
-        {
-            if (commanderDeckLaunches.Count>=MaximumTrackedLaunches) commanderDeckLaunches.Clear();
-            commanderDeckLaunches.Add(command.SettingValue!);
-            playerDeckLaunches.Remove(command.SettingValue!);
-        }
+            RecordCommanderDeckLaunch(command.SettingValue!);
     }
 
     public bool TryGetCooldownRemaining(CommandEnvelope command,out double remainingSeconds)
@@ -116,6 +123,8 @@ public sealed class PlayerInterventionTracker
         // Contact marking is a plot label, not an order to a unit.
         if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="mark-contact") return false;
         double max=Remaining(command.ActorId);
+        if (command.TargetActorId!=null && command.SettingId is "force-recover-launch" or "join-formation" or "merge-formation")
+            max=Math.Max(max,Remaining(command.TargetActorId));
         if (command.FormationRoster!=null)
             foreach (string id in command.FormationRoster) max=Math.Max(max,Remaining(id));
         if (command.TargetFormationRoster!=null)
@@ -159,48 +168,45 @@ public sealed class PlayerInterventionTracker
         }
 
         CollectSnapshotContext(observation);
+        PruneDepartedActors();
+
         foreach (var unit in observation.OwnUnits)
         {
-            if (unit.TacticalState?.DamageState=="destroyed")
-            {
-                previousUnits.Remove(unit.ActorId);
-                cooldownUntil.Remove(unit.ActorId);
-                pendingNotices.Remove(unit.ActorId);
-                continue;
-            }
+            if (unit.TacticalState?.DamageState=="destroyed") continue;
             bool recentBridge=bridgeCommandAtMs.TryGetValue(unit.ActorId,out long bridgeMs) && nowMs-bridgeMs<=BridgeCommandGraceMs;
             TagDeckGroups(unit,seedScenario:false,out bool newPlayerDeckLaunch,out bool playerAuthorizedDeck);
 
             if (previousUnits.TryGetValue(unit.ActorId,out var prev))
             {
-                if (!recentBridge)
+                scratchActions.Clear();
+                string? engagedTrack=null;
+                bool deckAction=false,maneuverOrCombatAction=false;
+
+                // Unambiguous player-provenance signals always apply, even immediately after an AI order.
+                bool addedPlayerWaypoint=DetectPlayerWaypointAdded(unit,prev);
+                if (addedPlayerWaypoint) AddAction("waypoint_added",false,ref deckAction,ref maneuverOrCombatAction);
+                if (unit.MovementOwner==MovementOwner.HumanOverride && !prev.HumanOverride)
+                    AddAction("manual_override",false,ref deckAction,ref maneuverOrCombatAction);
+                if (newPlayerDeckLaunch) AddAction("deck_launch_queued",true,ref deckAction,ref maneuverOrCombatAction);
+                if (playerAuthorizedDeck) AddAction("deck_launch_authorized",true,ref deckAction,ref maneuverOrCombatAction);
+
+                // Ambiguous state diffs are gated on recent user input and absence of a recent bridge command.
+                if (!recentBridge && recentInput)
                 {
-                    scratchActions.Clear();
-                    string? engagedTrack=null;
-                    bool deckAction=false,maneuverOrCombatAction=false;
-                    void Add(string action,bool isDeck=false)
+                    DetectAmbiguousWaypointChanges(unit,prev,addedPlayerWaypoint,ref deckAction,ref maneuverOrCombatAction);
+                    if (DetectCancelledDeckLaunch(unit,prev)) AddAction("deck_launch_cancelled",true,ref deckAction,ref maneuverOrCombatAction);
+                    if (DetectNewPlayerEngagement(unit,prev,out string? track))
                     {
-                        if (!scratchActions.Contains(action)) scratchActions.Add(action);
-                        if (isDeck) deckAction=true;else maneuverOrCombatAction=true;
+                        AddAction("engagement_ordered",false,ref deckAction,ref maneuverOrCombatAction);
+                        engagedTrack=track;
                     }
+                    DetectPlatformChanges(unit,prev,ref deckAction,ref maneuverOrCombatAction);
+                }
 
-                    DetectWaypointChanges(unit,prev,recentInput,Add);
-                    if (unit.MovementOwner==MovementOwner.HumanOverride && !prev.HumanOverride) Add("manual_override");
-                    if (newPlayerDeckLaunch) Add("deck_launch_queued",isDeck:true);
-                    if (playerAuthorizedDeck) Add("deck_launch_authorized",isDeck:true);
-                    if (recentInput && DetectCancelledDeckLaunch(unit,prev)) Add("deck_launch_cancelled",isDeck:true);
-
-                    if (recentInput)
-                    {
-                        if (DetectNewPlayerEngagement(unit,prev,out string? track)) {Add("engagement_ordered");engagedTrack=track;}
-                        DetectPlatformChanges(unit,prev,Add);
-                    }
-
-                    if (scratchActions.Count>0)
-                    {
-                        ApplyCooldown(unit,maneuverOrCombatAction);
-                        RecordPendingNotice(unit.ActorId,scratchActions,engagedTrack,deckAction);
-                    }
+                if (scratchActions.Count>0)
+                {
+                    ApplyCooldown(unit,maneuverOrCombatAction);
+                    RecordPendingNotice(unit.ActorId,scratchActions,engagedTrack,deckAction);
                 }
                 UpdateBaseline(prev,unit);
             }
@@ -218,6 +224,12 @@ public sealed class PlayerInterventionTracker
             double rem=Remaining(unit.ActorId);
             unit.PlayerCommandCooldownSeconds=rem>0 ? Math.Min(CooldownSeconds,Math.Max(0.1,Math.Round(rem,1))) : null;
         }
+    }
+
+    private void AddAction(string action,bool isDeck,ref bool deckAction,ref bool maneuverOrCombatAction)
+    {
+        if (!scratchActions.Contains(action)) scratchActions.Add(action);
+        if (isDeck) deckAction=true;else maneuverOrCombatAction=true;
     }
 
     private void Reset(long scene,long nowMs)
@@ -246,10 +258,12 @@ public sealed class PlayerInterventionTracker
     {
         actorFormation.Clear();
         foreach (var list in formationMembers.Values) list.Clear();
-        destroyedActors.Clear();
+        departedActors.Clear();
+        presentActors.Clear();
         foreach (var unit in observation.OwnUnits)
         {
-            if (unit.TacticalState?.DamageState=="destroyed") {destroyedActors.Add(unit.ActorId);continue;}
+            if (unit.TacticalState?.DamageState=="destroyed") {departedActors.Add(unit.ActorId);continue;}
+            presentActors.Add(unit.ActorId);
             string? fid=unit.TacticalState?.FormationId;
             if (string.IsNullOrEmpty(fid)) continue;
             actorFormation[unit.ActorId]=fid!;
@@ -258,11 +272,40 @@ public sealed class PlayerInterventionTracker
         }
     }
 
+    private void PruneDepartedActors()
+    {
+        if (previousUnits.Count>0)
+        {
+            scratchKeys.Clear();
+            foreach (string id in previousUnits.Keys) if (!presentActors.Contains(id)) scratchKeys.Add(id);
+            foreach (string id in scratchKeys)
+            {
+                departedActors.Add(id);
+                previousUnits.Remove(id);
+                cooldownUntil.Remove(id);
+                pendingNotices.Remove(id);
+            }
+            scratchKeys.Clear();
+        }
+        if (pendingNotices.Count>0)
+        {
+            scratchKeys.Clear();
+            foreach (string id in pendingNotices.Keys) if (!presentActors.Contains(id)) scratchKeys.Add(id);
+            foreach (string id in scratchKeys) pendingNotices.Remove(id);
+            scratchKeys.Clear();
+        }
+    }
+
     private void CollectSnapshotContext(ObservationEnvelope observation)
     {
         missileTracks.Clear();
+        aircraftTracks.Clear();
         foreach (var c in observation.Contacts)
-            if (c.Details?.ReportedType=="missile") missileTracks.Add(c.TrackId);
+        {
+            string? type=c.Details?.ReportedType;
+            if (type=="missile") missileTracks.Add(c.TrackId);
+            else if (type is "aircraft" or "helicopter") aircraftTracks.Add(c.TrackId);
+        }
         transitionActors.Clear();
         if (observation.BattlefieldEvents==null) return;
         long maxSeq=lastBattlefieldSequence;
@@ -270,9 +313,12 @@ public sealed class PlayerInterventionTracker
         {
             if (ev.Sequence<=lastBattlefieldSequence) continue;
             if (ev.Sequence>maxSeq) maxSeq=ev.Sequence;
-            if (ev.ActorId!=null && ev.Kind is "waypoint_arrived" or "final_waypoint_reached" or "waypoint_finished_unconfirmed" or "attack_waypoint_triggered" or "own_aircraft_took_off" or "own_aircraft_landed")
-                transitionActors.Add(ev.ActorId);
-            if (ev.ActorId!=null && ev.Kind=="own_unit_destroyed") destroyedActors.Add(ev.ActorId);
+            if (ev.Kind is "waypoint_arrived" or "final_waypoint_reached" or "waypoint_finished_unconfirmed" or "attack_waypoint_triggered" or "own_aircraft_took_off" or "own_aircraft_landed")
+            {
+                if (ev.ActorId!=null) transitionActors.Add(ev.ActorId);
+                if (ev.DeckActorId!=null) transitionActors.Add(ev.DeckActorId);
+            }
+            if (ev.ActorId!=null && ev.Kind is "own_unit_destroyed" or "own_aircraft_landed") departedActors.Add(ev.ActorId);
         }
         lastBattlefieldSequence=maxSeq;
     }
@@ -282,15 +328,11 @@ public sealed class PlayerInterventionTracker
         newPlayerLaunch=false;playerAuthorized=false;
         var deck=unit.TacticalState?.FlightDeck;
         if (deck?.PendingGroups==null || deck.PendingGroups.Length==0) return;
-        scratchOwnedPending.Clear();
-        if (deck.OwnedPending!=null)
-            foreach (var p in deck.OwnedPending) scratchOwnedPending.Add(p.LaunchId);
         previousUnits.TryGetValue(unit.ActorId,out var prev);
         foreach (var group in deck.PendingGroups)
         {
             string id=group.LaunchId;
-            bool isCommander=scratchOwnedPending.Contains(id) || commanderDeckLaunches.Contains(id);
-            if (isCommander) {group.Source="commander";continue;}
+            if (commanderDeckLaunches.Contains(id)) {group.Source="commander";continue;}
             if (seedScenario)
             {
                 if (scenarioDeckLaunches.Count<MaximumTrackedLaunches) scenarioDeckLaunches.Add(id);
@@ -315,53 +357,68 @@ public sealed class PlayerInterventionTracker
         }
     }
 
-    private static bool DetectCancelledDeckLaunch(OwnUnitObservation unit,UnitBaseline prev)
+    private bool DetectCancelledDeckLaunch(OwnUnitObservation unit,UnitBaseline prev)
     {
         if (prev.DeckGroups.Count==0) return false;
-        var groups=unit.TacticalState?.FlightDeck?.PendingGroups;
+        var deck=unit.TacticalState?.FlightDeck;
+        if (deck==null) return false;
+        if (deck.LaunchTaskCount>prev.LaunchTaskCount || transitionActors.Contains(unit.ActorId)) return false;
+        var groups=deck.PendingGroups;
         foreach (var item in prev.DeckGroups)
         {
+            // A ready + authorized group can transition past spawning into a LaunchTask between 1 Hz snapshots.
             if (item.Value.Phase is not ("awaiting_deck_space" or "awaiting_ground_crew" or "preparing" or "ready")) continue;
-            bool present=groups!=null && Array.Exists(groups,g=>g.LaunchId==item.Key);
+            if (item.Value.Phase=="ready" && item.Value.LaunchAllowed) continue;
+            bool present=false;
+            if (groups!=null)
+            {
+                for (int i=0;i<groups.Length;i++)
+                    if (groups[i].LaunchId==item.Key) {present=true;break;}
+            }
             if (!present) return true;
         }
         return false;
     }
 
-    private void DetectWaypointChanges(OwnUnitObservation unit,UnitBaseline prev,bool recentInput,Action<string,bool> add)
+    private static bool DetectPlayerWaypointAdded(OwnUnitObservation unit,UnitBaseline prev)
     {
         var current=unit.WaypointQueue;
+        if (current==null || current.Length==0) return false;
+        for (int i=0;i<current.Length;i++)
+        {
+            var leg=current[i];
+            if (leg.Source=="player" && FindWaypoint(prev.Waypoints,leg.LegId)<0) return true;
+        }
+        return false;
+    }
+
+    private void DetectAmbiguousWaypointChanges(OwnUnitObservation unit,UnitBaseline prev,bool addedPlayer,ref bool deckAction,ref bool maneuverOrCombatAction)
+    {
+        var current=unit.WaypointQueue;
+        if (current==null) return; // Non-waypoint user task in root; do not treat null as route cleared.
         var prior=prev.Waypoints;
-        int currentLen=current?.Length ?? 0,priorLen=prior.Count;
+        int currentLen=current.Length,priorLen=prior.Count;
         if (currentLen==0 && priorLen==0) return;
 
-        bool addedPlayer=false,moved=false;
-        if (current!=null)
+        for (int i=0;i<currentLen;i++)
         {
-            for (int i=0;i<current.Length;i++)
+            var leg=current[i];
+            int idx=FindWaypoint(prior,leg.LegId);
+            if (idx>=0 && leg.Point!=null && prior[idx].Lat is double olat && prior[idx].Lon is double olon &&
+                (Math.Abs(leg.Point.LatitudeDegrees-olat)>WaypointMoveThresholdDeg ||
+                 Math.Abs(leg.Point.LongitudeDegrees-olon)>WaypointMoveThresholdDeg))
             {
-                var leg=current[i];
-                int idx=FindWaypoint(prior,leg.LegId);
-                if (idx<0)
-                {
-                    if (leg.Source=="player") addedPlayer=true;
-                }
-                else if (recentInput && leg.Point!=null && prior[idx].Lat is double olat && prior[idx].Lon is double olon &&
-                         (Math.Abs(leg.Point.LatitudeDegrees-olat)>WaypointMoveThresholdDeg ||
-                          Math.Abs(leg.Point.LongitudeDegrees-olon)>WaypointMoveThresholdDeg))
-                {
-                    moved=true;
-                }
+                AddAction("waypoint_edited",false,ref deckAction,ref maneuverOrCombatAction);
+                break;
             }
         }
-        if (addedPlayer) add("waypoint_added",false);
-        if (moved) add("waypoint_edited",false);
 
-        if (recentInput && !addedPlayer && priorLen>currentLen)
+        if (!addedPlayer && priorLen>currentLen)
         {
-            // Ignore natural front-leg completion where current is simply a suffix of prior after arrival.
-            bool naturalPrefixDrop=transitionActors.Contains(unit.ActorId) && IsSuffix(prior,current);
-            if (!naturalPrefixDrop) add("route_cleared",false);
+            // Ignore natural front-leg completion (reported arrival, or 1-leg drop of a relative/attack leg).
+            bool suffix=IsSuffix(prior,current);
+            bool naturalPrefixDrop=suffix && (transitionActors.Contains(unit.ActorId) || (priorLen-currentLen==1 && prior[0].Kind is "relative" or "attack"));
+            if (!naturalPrefixDrop) AddAction("route_cleared",false,ref deckAction,ref maneuverOrCombatAction);
         }
     }
 
@@ -371,13 +428,13 @@ public sealed class PlayerInterventionTracker
         return -1;
     }
 
-    private static bool IsSuffix(List<WaypointBaseline> prior,QueuedWaypoint[]? current)
+    private static bool IsSuffix(List<WaypointBaseline> prior,QueuedWaypoint[] current)
     {
-        int curLen=current?.Length ?? 0;
+        int curLen=current.Length;
         if (curLen==0) return prior.Count==1;
         int offset=prior.Count-curLen;
         if (offset<=0) return false;
-        for (int i=0;i<curLen;i++) if (prior[offset+i].LegId!=current![i].LegId) return false;
+        for (int i=0;i<curLen;i++) if (prior[offset+i].LegId!=current[i].LegId) return false;
         return true;
     }
 
@@ -386,54 +443,71 @@ public sealed class PlayerInterventionTracker
         trackId=null;
         var current=unit.NativeEngagements;
         if (current==null || current.Length==0) return false;
-        bool autoDefense=unit.TacticalState?.Doctrine!="hold" && unit.AirDefenseBusy==true;
+        string? doctrine=unit.TacticalState?.Doctrine;
+        if (doctrine is "free" or "free_air" or "free_air_surface") return false;
+        bool tightAutoAir=doctrine=="tight" && unit.ResolvedAutoEngagement?.WeaponsTightHostileAircraft==true;
+        bool autoDefense=doctrine!="hold" && unit.AirDefenseBusy==true;
         foreach (var e in current)
         {
             if (e.Phase!="queued" && e.Phase!="mount") continue;
             if (prev.Engagements.Contains(e.TrackId)) continue;
             if (autoDefense && missileTracks.Contains(e.TrackId)) continue;
+            if (tightAutoAir && aircraftTracks.Contains(e.TrackId)) continue;
             trackId=e.TrackId;
             return true;
         }
         return false;
     }
 
-    private void DetectPlatformChanges(OwnUnitObservation unit,UnitBaseline prev,Action<string,bool> add)
+    private static bool IsCombatSprintActivity(string? activity)=>activity is "EngageAirContact" or "EngageSurfaceContact" or "EngageSubsurfaceContact" or "EvadingTorpedo" or "EvadingMissile";
+
+    private void DetectPlatformChanges(OwnUnitObservation unit,UnitBaseline prev,ref bool deckAction,ref bool maneuverOrCombatAction)
     {
         var controls=unit.PlatformControls;
         var state=unit.TacticalState;
+        bool transitioning=transitionActors.Contains(unit.ActorId);
         string? act=controls?.Activity ?? state?.Activity;
-        bool nativeCombatSprint=act!=prev.Activity && act is "EngageAirContact" or "EngageSurfaceContact" or "EngageSubsurfaceContact" or "EvadingTorpedo" or "EvadingMissile";
-        if (controls?.CommandSpeedKnots is double speed && prev.CommandSpeedKnots is double oldSpeed &&
-            Math.Abs(speed-oldSpeed)>0.5 && !transitionActors.Contains(unit.ActorId) && !nativeCombatSprint &&
+        bool nativeCombatSprint=act!=prev.Activity && (IsCombatSprintActivity(act) || IsCombatSprintActivity(prev.Activity));
+        bool formationFollower=unit.FormationControl==FormationControl.Follower && state?.FollowingFormation==true;
+
+        if (!transitioning && !nativeCombatSprint && !formationFollower &&
+            controls?.CommandSpeedKnots is double speed && prev.CommandSpeedKnots is double oldSpeed &&
+            Math.Abs(speed-oldSpeed)>0.5 &&
             unit.MovementOwner is MovementOwner.NativeRoute or MovementOwner.HumanOverride)
-            add("speed_changed",false);
+            AddAction("speed_changed",false,ref deckAction,ref maneuverOrCombatAction);
 
-        if (state?.Doctrine!=null && prev.Doctrine!=null && state.Doctrine!=prev.Doctrine) add("doctrine_changed",false);
-        if (state?.SilentRunning!=null && prev.SilentRunning!=null && state.SilentRunning!=prev.SilentRunning) add("silent_running_changed",false);
-        if (state?.SonobuoyMode!=null && prev.SonobuoyMode!=null && state.SonobuoyMode!=prev.SonobuoyMode) add("sonobuoy_mode_changed",false);
-
-        if (controls?.Settings!=null && prev.Settings.Count>0)
+        if (!transitioning)
         {
-            foreach (var s in controls.Settings)
+            if (state?.Doctrine!=null && prev.Doctrine!=null && state.Doctrine!=prev.Doctrine)
+                AddAction("doctrine_changed",false,ref deckAction,ref maneuverOrCombatAction);
+            if (state?.SilentRunning!=null && prev.SilentRunning!=null && state.SilentRunning!=prev.SilentRunning)
+                AddAction("silent_running_changed",false,ref deckAction,ref maneuverOrCombatAction);
+            if (state?.SonobuoyMode!=null && prev.SonobuoyMode!=null && state.SonobuoyMode!=prev.SonobuoyMode)
+                AddAction("sonobuoy_mode_changed",false,ref deckAction,ref maneuverOrCombatAction);
+
+            if (controls?.Settings!=null && prev.Settings.Count>0)
             {
-                if (!prev.Settings.TryGetValue(s.SettingId,out string? oldVal) || oldVal==s.Value) continue;
-                add(s.SettingId=="emcon" ? "emcon_changed" : "sensor_changed",false);
+                foreach (var s in controls.Settings)
+                {
+                    if (!prev.Settings.TryGetValue(s.SettingId,out string? oldVal) || oldVal==s.Value) continue;
+                    AddAction(s.SettingId=="emcon" ? "emcon_changed" : "sensor_changed",false,ref deckAction,ref maneuverOrCombatAction);
+                }
             }
         }
 
         if (act!=null && prev.Activity!=null && act!=prev.Activity)
         {
-            if (act=="ReturnToBase") add("rtb_ordered",false);
-            else if (prev.Activity=="ReturnToBase" && !transitionActors.Contains(unit.ActorId)) add("rtb_cancelled",false);
-            else if (act=="CeaseFire") add("cease_fire",false);
-            else if (act=="ReturnToStation") add("return_to_station",false);
-            else if (act=="Refuel") add("refuel_ordered",false);
+            if (act=="ReturnToBase" && !transitioning) AddAction("rtb_ordered",false,ref deckAction,ref maneuverOrCombatAction);
+            else if (prev.Activity=="ReturnToBase" && !transitioning && act is not ("Approach" or "Landing" or "NoMotionController"))
+                AddAction("rtb_cancelled",false,ref deckAction,ref maneuverOrCombatAction);
+            else if (act=="CeaseFire") AddAction("cease_fire",false,ref deckAction,ref maneuverOrCombatAction);
+            else if (act=="ReturnToStation") AddAction("return_to_station",false,ref deckAction,ref maneuverOrCombatAction);
+            else if (act=="Refuel" && !transitioning) AddAction("refuel_ordered",false,ref deckAction,ref maneuverOrCombatAction);
         }
 
-        bool leaderDied=prev.FormationLeaderId!=null && destroyedActors.Contains(prev.FormationLeaderId);
-        if (!leaderDied && (state?.FormationId!=prev.FormationId || (state?.FormationMode!=null && prev.FormationMode!=null && state.FormationMode!=prev.FormationMode)))
-            add("formation_changed",false);
+        bool leaderDeparted=prev.FormationLeaderId!=null && departedActors.Contains(prev.FormationLeaderId);
+        if (!leaderDeparted && (state?.FormationId!=prev.FormationId || (state?.FormationMode!=null && prev.FormationMode!=null && state.FormationMode!=prev.FormationMode)))
+            AddAction("formation_changed",false,ref deckAction,ref maneuverOrCombatAction);
     }
 
     private void ApplyCooldown(OwnUnitObservation unit,bool expandFormation)
@@ -512,11 +586,17 @@ public sealed class PlayerInterventionTracker
         baseline.FormationLeaderId=unit.TacticalState?.FormationLeaderId;
         baseline.FormationMode=unit.TacticalState?.FormationMode;
         baseline.FollowingFormation=unit.TacticalState?.FollowingFormation;
+        baseline.LaunchTaskCount=unit.TacticalState?.FlightDeck?.LaunchTaskCount ?? 0;
 
-        baseline.Waypoints.Clear();
-        if (unit.WaypointQueue is {Length:>0} queue)
-            for (int i=0;i<queue.Length;i++)
-                baseline.Waypoints.Add(new WaypointBaseline {LegId=queue[i].LegId,Source=queue[i].Source,Lat=queue[i].Point?.LatitudeDegrees,Lon=queue[i].Point?.LongitudeDegrees});
+        if (unit.WaypointQueue!=null)
+        {
+            baseline.Waypoints.Clear();
+            for (int i=0;i<unit.WaypointQueue.Length;i++)
+            {
+                var leg=unit.WaypointQueue[i];
+                baseline.Waypoints.Add(new WaypointBaseline {LegId=leg.LegId,Source=leg.Source,Kind=leg.Kind,Lat=leg.Point?.LatitudeDegrees,Lon=leg.Point?.LongitudeDegrees});
+            }
+        }
 
         baseline.Settings.Clear();
         if (unit.PlatformControls?.Settings is {Length:>0} settings)

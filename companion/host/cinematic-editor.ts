@@ -315,8 +315,8 @@ export class FilmEditor{
     let best:string|undefined,d=10_000;for(const [peer,p] of survivors){if(peer===id||p.kind!==3||lost(p)||p.tactical_state?.formation_id!==g||!p.position)continue;
       const gap=metres(u.position,p.position),rise=Math.abs((p.tactical_state?.height_m??0)-(u.tactical_state?.height_m??0));
       if(gap>=15&&gap<d&&rise<Math.max(300,gap*.35)){best=peer;d=gap;}}return best;}
-  private shipGroup(beat:Beat,now:number):{move:Move;formation:string[]}|undefined{
-    const focusGroup=beat.reason==='focus'&&this.focused?.formation&&this.focused.initial&&beat.subject===this.focused.subject;
+  private shipGroup(beat:Beat,now:number,allowFocusFormation=false):{move:Move;formation:string[]}|undefined{
+    const focusGroup=allowFocusFormation&&beat.reason==='focus'&&beat.subject===this.focused?.subject;
     if(!['opening','roster','focus','reframe','arrival','station'].includes(beat.reason)||(!focusGroup&&now-this.lastFormation<55))return;
     const lead=this.units.get(beat.subject),state=lead?.tactical_state,group=state?.formation_id;
     const nearby:{id:string;pos:Row;distance:number}[]=[];
@@ -351,9 +351,9 @@ export class FilmEditor{
     const formation=nearby.filter(item=>item.distance<=formationReach).slice(0,2).map(item=>item.id);
     if(formation.length)return {move:'ship-formation',formation};
   }
-  private airGroup(beat:Beat,now:number):{move:Move;formation:string[]}|undefined{
+  private airGroup(beat:Beat,now:number,allowFocusFormation=false):{move:Move;formation:string[]}|undefined{
     const action=['under-fire','run-in','ingress','reaction','jettison'].includes(beat.reason);
-    const focusGroup=beat.reason==='focus'&&this.focused?.formation&&this.focused.initial&&beat.subject===this.focused.subject;
+    const focusGroup=allowFocusFormation&&beat.reason==='focus'&&beat.subject===this.focused?.subject;
     if(!action&&!['opening','roster','focus','reframe','arrival','station'].includes(beat.reason)||(!focusGroup&&now-this.lastFlightQuarter<(action?22:65))||this.rate>3)return;
     const lead=this.units.get(beat.subject),s=lead?.tactical_state,group=s?.formation_id;
     if(lead?.kind!==3||!group||!lead.position||!(s?.height_m>=10)||!(lead.speed_knots>=110)||!Number.isFinite(s?.heading_deg))return;
@@ -487,9 +487,10 @@ export class FilmEditor{
       options.push({key,b,score:Math.round(score),wait:Math.max(floor,wait,threatLaunch),drop});
     }
     options.sort((a,b)=>b.score-a.score||b.b.at-a.b.at||a.key.localeCompare(b.key));
+    const allowFocusFormation=!!focus?.formation&&focus.initial;
     const describe=(o:typeof options[number]):Standby=>{
       const {b,drop}=o,r=b.reason;
-      const group=this.shipGroup(b,now)??this.airGroup(b,now),angle=group?.move??this.angle(b,now),target=angle==='torpedo-chase'||drop?this.weapons.get(b.subject)?.target_track_id:undefined;
+      const group=this.shipGroup(b,now,allowFocusFormation)??this.airGroup(b,now,allowFocusFormation),angle=group?.move??this.angle(b,now),target=angle==='torpedo-chase'||drop?this.weapons.get(b.subject)?.target_track_id:undefined;
       const p:Standby={subject:b.subject,reason:r,move:angle,narrative:b.narrative,action:b.action,score:o.score};
       if(typeof target==='string'&&this.tracks.has(target))p.secondary=target;
       if(r==='warning'&&b.other&&(angle==='air-evasion'||angle==='air-mount-aft'||angle==='air-maneuver'))p.secondary=b.other;
@@ -773,7 +774,9 @@ export class FilmEditor{
     if(current&&!holdThroughCrossing(current.reason)&&current.move!=='wreck'&&!(current.reason==='loss'&&current.lossFix)){
       const u=units.get(current.subject);
       const incompleteOwnList=!Array.isArray(s.own_weapons_in_flight);
-      const gone=current.reason==='weapon-lock'?!this.locks.has(current.subject)&&!incompleteOwnList&&!s.own_weapons_in_flight.some((w:Row)=>w.shot_id===current.subject):projectileBeat(current.reason)?!this.weapons.has(current.subject)&&(current.subject.startsWith('track-')||!incompleteOwnList):u?lost(u):!tracks.has(current.subject);
+      const focusWeapon=current.reason==='focus'&&!u&&!tracks.has(current.subject)&&(current.subject.startsWith('shot-')||this.weapons.has(current.subject));
+      const gone=current.reason==='weapon-lock'?!this.locks.has(current.subject)&&!incompleteOwnList&&!s.own_weapons_in_flight.some((w:Row)=>w.shot_id===current.subject):
+        (projectileBeat(current.reason)||focusWeapon)?!this.weapons.has(current.subject)&&(current.subject.startsWith('track-')||!incompleteOwnList):u?lost(u):!tracks.has(current.subject);
       this.missing||=gone;
     }
     const other=this.passRelease?.id??current?.other,elapsed=this.passRelease?now-this.passRelease.at:age;

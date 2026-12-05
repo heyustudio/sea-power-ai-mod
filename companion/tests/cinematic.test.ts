@@ -974,4 +974,16 @@ test('player unit selection locks cinematic focus for 30s, cycles suitable shots
   pe.applied(lostShot.id,8);
   const afterLoss=pe.expire(11)!;
   assert.equal(afterLoss.subject,'ship','after focused unit loss finishes, director releases focus early');
+  // Focusing an own weapon in flight holds cleanly across 1 Hz snapshots and releases once gone.
+  const we=new FilmEditor(),ws=frame();
+  ws.own_weapons_in_flight=[{shot_id:'shot-77',launcher_id:'ship',weapon_domain:'missile',weapon_type:'ASM',position:{latitude_deg:1.1,longitude_deg:2.1},height_m:30}];
+  we.applied(we.observe(ws,0)!.id,0);
+  const wFocus=we.focus('shot-77',2)!;
+  assert.deepEqual([wFocus.subject,wFocus.reason,wFocus.move,wFocus.focus],['shot-77','focus','weapon-profile',true]);
+  we.applied(wFocus.id,2);
+  assert.equal(we.observe(ws,3),undefined,'focused in-flight weapon stays on air without 1 Hz cut spam');
+  assert.equal(we.observe(ws,4),undefined);
+  ws.own_weapons_in_flight=[];
+  const afterGone=we.observe(ws,5)!;
+  assert.notEqual(afterGone.subject,'shot-77','director releases focus once focused weapon disappears');
 });

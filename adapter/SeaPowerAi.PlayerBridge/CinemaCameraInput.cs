@@ -41,8 +41,17 @@ internal sealed class CinemaCameraInput
         WatchSelection(ui.SecondMap,subscriptions);
     }
     private void WatchSelection(SceneMapViewModel? map,CompositeDisposable subscriptions){
-        if(map?.SelectedObject is {} selection)subscriptions.Add(selection.Skip(1).Subscribe(v=>RecordPlayerSelection(v,false)));
+        if(map?.SelectedObject is {} selection)subscriptions.Add(selection.Skip(1).Subscribe(v=>{
+            if(v==null)ClearPendingSelection();
+            else RecordPlayerSelection(v,false);
+        }));
     }
+    private void ClearPendingSelection(){
+        if(DirectorWrite||publishingSelection)return;
+        selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
+        pendingSelect=false;pendingFormation=false;pendingSelected=null;
+    }
+    internal void ExtendSelectionIdle()=>selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
     private void RecordPlayerSelection(ISelectableObject? selected=null,bool formation=false){
         if(DirectorWrite||publishingSelection)return;
         selectionIdle.RecordSelection(Time.realtimeSinceStartupAsDouble);
