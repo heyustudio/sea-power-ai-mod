@@ -85,7 +85,7 @@ Immediate movement orders (`return_to_base`, `cancel_rtb`, `return_to_station`, 
 
 ### Fields on each leg
 
-Omit optional leg fields to keep the unit’s current settings unchanged; repeating arrival settings triggers redundant wake notices.
+Omit optional leg fields to keep the unit’s current settings unchanged.
 
 | When | Fields | Meaning |
 | --- | --- | --- |
