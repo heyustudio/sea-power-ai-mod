@@ -171,7 +171,7 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
           <label class="provider-field">Model<select disabled={busy()} onChange={e=>{setModel(e.currentTarget.value);clear();}}><For each={p().models}>{m=><option value={m.id} selected={selectedModel()===m.id}>{m.name}</option>}</For></select></label>
           <small>Runs a live tool check with no mission data.</small><div class="provider-actions"><Show when={p().dynamic}><button type="button" disabled={busy()||!p().configured} onClick={()=>void run('refresh')}>Refresh models</button></Show>
           <button type="button" disabled={busy()||!p().configured||!selectedModel()} onClick={()=>void run('test')}>Test model</button></div></details>
-        <Show when={!p().endpoint}><a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.6.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a></Show>
+        <Show when={!p().endpoint}><a class="setup-help" href="https://www.npmjs.com/package/@earendil-works/pi-ai/v/1.8.0#environment-variables" target="_blank" rel="noreferrer">Endpoint and environment setup ↗</a></Show>
       </>}>{s=><form class="login-steps" onSubmit={e=>{e.preventDefault();const prompt=s().prompt;if(prompt&&!busy())void run('answer',{step:prompt.step,answer:answer()});}}>
         {(()=>{const event=s().event;if(!event)return;
           if(event.type==='device_code')return <p>Open <a href={link(event.verificationUri)} target="_blank" rel="noreferrer">{event.verificationUri}</a> and enter <strong>{event.userCode}</strong>{' '}

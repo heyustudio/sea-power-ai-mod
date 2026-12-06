@@ -37,7 +37,7 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
       return {id:existing.id,duplicate:true};
     }
     const draft={type:'input',requestId,content:text,entry,whenBusy} as const;
-    if(original===undefined)return {id:await c.submit(tx,draft),duplicate:false};
+    if(original===undefined)return {id:await c.admit(tx,draft),duplicate:false};
 
     const old=await tx.submission(original as SubmissionId);
     if(!old||old.conversationId!==c.id||!old.requestId?.startsWith(prefix))throw new ReplacementError('invalid_replacement','Only your own pending message to this recipient can be replaced.');
@@ -49,7 +49,7 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
     // Remove before admission so even an idle boundary cannot place the obsolete input.
     // Both the withdrawal and the replacement roll back if this commit fails.
     inbox.items.splice(slot,1);
-    const id=await c.submit(tx,draft);
+    const id=await c.admit(tx,draft);
     const appended=inbox.items.findIndex(item=>item.id===id);
     if(appended>slot){
       inbox.items.splice(appended,1);

@@ -533,7 +533,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const name=await requester(api.conversationId);if(!name)return;
       cursors.delete(api.conversationId);
       record('agent_failure','Model compaction failed; attempting local context recovery',{reason:'local_context_recovery'},name);
-      return {summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing commitment before relying on it.'};
+      return {kind:'summary',summary:'Local context recovery: older history could not be summarized. On the first turn after recovery, call read_changes without since before issuing orders. Use that fresh baseline for the current assignment, objectives, plot and active work, then resume normal delta updates. Keep valid native orders and programs running; never resend an uncertain order. Confirm any missing commitment before relying on it.'};
     }
   })]});registry.install(contextRecovery);
   type RequestWatch={name:string;epoch:number;scene:number;simulation_s:number;started:number;late:ReturnType<typeof setTimeout>;stop:AbortController};
