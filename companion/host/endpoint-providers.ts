@@ -63,7 +63,7 @@ function register(models:MutableModels,e:Endpoint){
   const entries=e.models.map((model):Model<'openai-completions'>=>{
     const contextWindow=e.contextWindow??model.contextWindow??32768;
     return {id:model.id,name:model.id,api:'openai-completions',provider:id,baseUrl:e.url,
-      input:['text'],reasoning:e.reasoning!=='server',contextWindow,maxTokens:Math.min(4096,Math.max(1,Math.floor(contextWindow/4))),
+      input:['text'],reasoning:e.reasoning!=='server',contextWindow,maxTokens:Math.min(32768,contextWindow),
       ...(e.reasoning==='qwen'?{thinkingLevelMap:{minimal:null,medium:null,high:null}}:{}),cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
       compat:{supportsStore:false,supportsDeveloperRole:false,supportsStrictMode:false,maxTokensField:'max_tokens',
         supportsReasoningEffort:e.reasoning==='openai',thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':'openai'}};
