@@ -40,7 +40,7 @@ test('player-controlled units stay separate in formation checks, prompts, events
     assert.match(text,/commander: "Player"/);
   for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true),liteTheaterPolicy(true)])
     assert.doesNotMatch(text,/commander: "Player"/);
-  assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Excluded from player AI');
+  assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Excluded from AI');
 });
 
 test('excluding a unit removes it from AI ownership, notifies affected commanders, blocks AI orders, and returns it to Theater on uncheck',{timeout:10000},async()=>{

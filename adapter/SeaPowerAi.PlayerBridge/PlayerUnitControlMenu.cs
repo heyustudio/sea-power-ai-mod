@@ -12,7 +12,7 @@ using UniRx;
 namespace SeaPowerAi.PlayerBridge;
 
 /// <summary>
-/// Adds a checkable "Exclude from player AI" / "Exclude formation from player AI" item to own
+/// Adds a checkable "Exclude from AI" / "Exclude formation from AI" item to own
 /// unit and formation context menus while Player AI is enabled.
 /// </summary>
 internal sealed class PlayerUnitControlMenu
@@ -84,7 +84,7 @@ internal sealed class PlayerUnitControlMenu
             var formation=actor!.Formation;
             var ids=CollectActorIds(state.Source,actor,formation);
             if (ids.Count==0) return;
-            string label=formation!=null ? "Exclude formation from player AI" : "Exclude from player AI";
+            string label=formation!=null ? "Exclude formation from AI" : "Exclude from AI";
             AddToggleItem(__result,label,state.Control.IsAnyExcluded(ids),()=>{
                 if (active?.getActive() is not ActiveState live || !Eligible(actor)) return;
                 var currentIds=CollectActorIds(live.Source,actor!,actor!.Formation);
@@ -103,7 +103,7 @@ internal sealed class PlayerUnitControlMenu
         {
             var ids=CollectActorIds(state.Source,null,__instance);
             if (ids.Count==0) return;
-            AddToggleItem(__result,"Exclude formation from player AI",state.Control.IsAnyExcluded(ids),()=>{
+            AddToggleItem(__result,"Exclude formation from AI",state.Control.IsAnyExcluded(ids),()=>{
                 if (active?.getActive() is not ActiveState live) return;
                 var currentIds=CollectActorIds(live.Source,null,__instance);
                 if (currentIds.Count==0) return;
