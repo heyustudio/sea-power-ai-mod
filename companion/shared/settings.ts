@@ -9,6 +9,14 @@ export type CommanderSide=typeof sides[number];
 export const roleName:Record<Role,string>={theater:'Theater',fleet:'Fleet',strike:'Strike',submarine:'Submarine'};
 export const sideName={player:'Player',opponent:'Opponent'};
 export const minTurnOutputTokens=16;
+export function minutesToSeconds(minutes:number){
+  if(!Number.isFinite(minutes)||minutes<=0)return 0;
+  return Math.max(1,Math.round(minutes*60));
+}
+export function formatReviewMinutes(seconds:number){
+  if(!Number.isFinite(seconds)||seconds<=0)return '';
+  return String(Number((seconds/60).toFixed(2)));
+}
 export type ToolSchemaMode='original'|'typed';
 export type Profile={provider:string;model:string;effort:string;reviewIntervalSeconds:number;instructions:string;maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type InheritedProfile={inheritFleet:true;instructions:string};

@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-34";
+    private const string CompanionBridgeRevision="companion-35";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -53,6 +53,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private PlayerUnitControlMenu? playerControlMenu;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
     private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
+    private ConfigEntry<bool>? mainMenuPanelOpen;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
     private volatile int missionUnloads;
     private sealed class Channel
@@ -94,6 +95,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool StopRequested;
         public volatile bool PlayerMode;
         public volatile bool AutoExitOnCompletion;
+        public volatile bool StartAllUnits=true;
         public volatile NativeTacviewReplay.MissionRecording? ReplayMission;
         public ConcurrentQueue<CommanderReport>? CommanderReports;
         public volatile CommanderPromptStatus? PromptScope;
@@ -124,6 +126,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             companionRoot=Path.Combine(Paths.ConfigPath,"SeaPowerCompanion");
             cinemaShortcut=Config.Bind("Spectator","Toggle cinematic mode",new KeyboardShortcut(UnityEngine.KeyCode.F11,UnityEngine.KeyCode.LeftControl),"Take or release the live director's camera.");
+            mainMenuPanelOpen=Config.Bind("UI","Main menu panel open",true,"Remember whether the Commander panel is open on the main menu.");
             ownedPlatform=true;maximumSimulationRate=SurfaceCommandBroker.MaximumCompanionSimulationRate;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
             StartWorker();return;
         }
@@ -299,6 +302,11 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             try {lease.Sync(link.PlayerMode);}
             catch (Exception exception) when (!(exception is OutOfMemoryException))
             {StopMain(link,"opponent_boundary_fault",exception.GetType().Name);DrainStopping(link);return;}
+        }
+        if(link.PlayerControl is { } unitControl && unitControl.SetDefaultToAi(link.StartAllUnits))
+        {
+            link.PublishedPause=false;
+            link.NextTick=0;
         }
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
@@ -511,10 +519,17 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 // Restore before publishing the menu or starting the capture workers, even when the user
                 // goes straight into a mission. Only the companion writes this preference.
                 bool enabled=false;
-                try{var saved=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(data,"play-mode.json")))["master"];
-                    enabled=saved?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean&&(bool)saved;}
+                bool startAll=true;
+                try{
+                    var prefs=Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(Path.Combine(data,"play-mode.json")));
+                    var saved=prefs["master"];
+                    enabled=saved?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean&&(bool)saved;
+                    var savedStart=prefs["startAllUnits"];
+                    if(savedStart?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean)startAll=(bool)savedStart;
+                }
                 catch(Exception e) when(e is IOException or UnauthorizedAccessException or JsonException or InvalidCastException){}
-                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled){Enabled=enabled};
+                player.PlayerControl?.SetDefaultToAi(startAll);
+                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled,()=>mainMenuPanelOpen?.Value??true,v=>{if(mainMenuPanelOpen!=null)mainMenuPanelOpen.Value=v;}){Enabled=enabled};
                 if(enabled){captureRequested.Set();workshopHost.Send(new{action="status"});}
             }else if(externalDevelopment){
                 string path=Path.Combine(companionRoot!,"native-settings.key");
@@ -525,7 +540,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                     !int.TryParse(Environment.GetEnvironmentVariable("COMPANION_PORT"),out int uiPort)||uiPort<1||uiPort>65535)
                     throw new InvalidDataException("invalid_native_settings_bootstrap");
                 workshopHost=new WorkshopHost(package,Paths.GameRootPath,"","",key,uiPort);
-                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled);
+                workshopMenu=new WorkshopMenu(workshopHost,SetCaptureEnabled,()=>mainMenuPanelOpen?.Value??true,v=>{if(mainMenuPanelOpen!=null)mainMenuPanelOpen.Value=v;});
                 workshopHost.Send(new{action="status"});
             }
             if(companionRoot!=null){
@@ -661,6 +676,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if(!channel.Opposing&&companionRoot!=null&&channel.PlayerControl is {} control){
                 control.ResetLinkSequence();
                 link.PlayerControl=control;
+                link.StartAllUnits=control.DefaultToAi;
                 link.RecordDeckLaunchAircraft=control.RecordDeckLaunchAircraft;
             }
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerControl);
@@ -676,9 +692,10 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             }
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
                  link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
-                   companionRoot!=null?new Action<bool,bool>((commander,autoExit)=>{
+                   companionRoot!=null?new Action<bool,bool,bool>((commander,autoExit,startAllUnits)=>{
                        if(!commander)link.PromptScope=null;
                        link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;
+                       if(!channel.Opposing)link.StartAllUnits=startAllUnits;
                    }):null,
                      link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null,
                      onCommanderReport:link.CommanderReports is {} reports?report=>{

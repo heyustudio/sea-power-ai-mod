@@ -587,8 +587,8 @@ test('the native Event Log receives only the completed player report over the br
     live.reportCommanderTraffic(session,'Theater','This arrived after stand-down.');
     live.playEnabled=true;
     live.reportCommanderTraffic(session,'Theater','{"snapshot_sequence":12}');
-    assert.equal(await bridge.playerMode(),0);assert.equal(await bridge.playerMode(),1);
-    assert.equal(await bridge.playerMode(),0);assert.equal(await bridge.playerMode(),1);
+    assert.equal(await bridge.playerMode(),4);assert.equal(await bridge.playerMode(),5);
+    assert.equal(await bridge.playerMode(),4);assert.equal(await bridge.playerMode(),5);
   }finally{await theater?.close();bridge.socket.destroy();await live.close();await rm(dir,{recursive:true,force:true});}
 });
 
@@ -709,4 +709,47 @@ test('task commander specialties route prompts, auto-select submarine for all-su
     assert.match(uPrompt.system,/counter-launches/);
     assert.doesNotMatch(uPrompt.system,/sonobuoy line|Weapons Free vs Air|return_to_base|coordinated saturation strikes/);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('Theater stays idle when all player units are un-delegated and receives initial baseline on first delegation',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-optin-delegation-')),live=new LiveSession(dir,dir);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});
+  models.setProvider(fake.provider);
+  let calls=0,firstPrompt='';
+  fake.setResponses(Array.from({length:4},()=>(context)=>{
+    calls++;
+    const last=context.messages.at(-1);
+    if(calls===1&&last?.role==='user'){
+      firstPrompt=typeof last.content==='string'?last.content:last.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('\n');
+    }
+    return fauxAssistantMessage('Standing by.');
+  }));
+  const bridge=await fixtureBridge(live,dir,{native_settings:[
+    {code:'commander_reports',known:true,value:'plain-text-v2'},
+  ]});
+  t.signal.addEventListener('abort',()=>bridge.socket.destroy());
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const snap=(seq:number,sim:number,playerControlled:boolean)=>({
+      session_id:'optin-link',scene_generation:2,execution_profile_id:'fixture-profile',
+      simulation_s:sim,simulation_rate:1,snapshot_sequence:seq,contacts:[],
+      own_units:[{actor_id:'ship-1',kind:1,identity:{display_name:'USS Oliver Hazard Perry'},player_controlled:playerControlled,tactical_state:{damage_state:'undamaged'}}],
+    });
+    await bridge.observation(snap(1,40,true));
+    live.playEnabled=true;
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
+    // All live player units are player_controlled: Theater must not run an automatic scheduled review.
+    await bridge.observation(snap(2,45,true));
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(calls,0,'Theater skips automatic reviews when zero player units are delegated');
+
+    // Delegating ship-1 wakes Theater immediately with player_delegated_control and the initial battlefield_baseline.
+    await bridge.observation(snap(3,50,false));
+    const report=await bridge.commanderReport();
+    assert.equal(report.text,'Standing by.');
+    const firstPacket=JSON.parse(firstPrompt.slice(firstPrompt.indexOf('\n')+1));
+    assert.deepEqual(firstPacket.triggering_events,[{kind:'player_delegated_control',simulation_s:50,actor_id:'ship-1',name:'USS Oliver Hazard Perry'}]);
+    assert.equal(firstPacket.battlefield_baseline?.snapshot_sequence,3,'Theater first opt-in delegation wake includes the initial battlefield_baseline');
+    assert.equal(firstPacket.battlefield_baseline?.state?.units?.['ship-1']?.commander,'Theater');
+  }finally{await theater?.close();bridge.socket.destroy();await live.close();await rm(dir,{recursive:true,force:true});}
 });

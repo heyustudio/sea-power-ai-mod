@@ -70,7 +70,7 @@ function FeedStatus(props:{value?:string}){
   </small></Show>;
 }
 
-export function ReviewDetails(props:{line:ChatLine;events?:Row[];timeLabel:TimeLabel}){
+export function ReviewDetails(props:{line:ChatLine;events?:Row[];timeLabel:TimeLabel;showTechnical?:boolean}){
   const message=createMemo(()=>reviewText(props.line.text));
   const events=createMemo(()=>props.events?.map(eventFact)??[]);
   return <>
@@ -80,8 +80,10 @@ export function ReviewDetails(props:{line:ChatLine;events?:Row[];timeLabel:TimeL
       <Show when={event.at!==undefined}><time title="Event time">{props.timeLabel(event.at!)}</time></Show>
       <Show when={event.body}><p class="chat-text">{event.body}</p></Show>
     </li>}</For></ul></Show>
-    <Show when={message().packet}>{packet=><details><summary>Formatted input</summary><pre>{JSON.stringify(packet(),null,2)}</pre></details>}</Show>
-    <details><summary>Original record</summary><pre>{JSON.stringify(props.line,null,2)}</pre></details>
+    <Show when={props.showTechnical}>
+      <Show when={message().packet}>{packet=><details><summary>Formatted input</summary><pre>{JSON.stringify(packet(),null,2)}</pre></details>}</Show>
+      <details><summary>Original record</summary><pre>{JSON.stringify(props.line,null,2)}</pre></details>
+    </Show>
   </>;
 }
 

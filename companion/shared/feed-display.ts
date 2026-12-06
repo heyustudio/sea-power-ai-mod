@@ -92,7 +92,7 @@ const outcomes:Record<string,string>={
   native_route_future_cleared:'Future legs cleared',native_running_not_actuator_proof:'Task running',owned_task_absent_not_completion_proof:'Task left queue',
   worker_checked_not_applied:'Queued for game',
   unsupported_time_compression:'Time compression exceeded bridge limit',
-  player_controlled:'Excluded from AI',
+  player_controlled:'Player controlled',
 };
 export function receiptLabel(row:Row){return outcomes[row.reason_code]??stages[row.stage]??'Bridge update';}
 // Keep native diagnostics in the recording. Present routine outcomes as events to commanders.

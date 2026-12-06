@@ -12,6 +12,8 @@ internal sealed class WorkshopMenu
 {
     private readonly WorkshopHost host;
     private readonly Action<bool> setMaster;
+    private readonly Func<bool> getMainMenuOpen;
+    private readonly Action<bool> setMainMenuOpen;
     private readonly List<Action> bindings=new List<Action>();
     private UserControl? window;
     private Grid? grid;
@@ -28,7 +30,9 @@ internal sealed class WorkshopMenu
     internal volatile bool Enabled;
     internal bool InMission;
     internal string? MissionPath;
-    internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster){this.host=host;this.setMaster=setMaster;}
+    internal WorkshopMenu(WorkshopHost host,Action<bool> setMaster,Func<bool> getMainMenuOpen,Action<bool> setMainMenuOpen){
+        this.host=host;this.setMaster=setMaster;this.getMainMenuOpen=getMainMenuOpen;this.setMainMenuOpen=setMainMenuOpen;
+    }
     internal void Refresh(){shape=null;}
     internal static void CreatedCampaign(LinearCampaignView __instance)=>campaignView=new WeakReference<LinearCampaignView>(__instance);
     private static bool CampaignBriefingOpen(LinearCampaignView campaign)=>campaign.IsLoaded&&campaign.IsVisible&&
@@ -42,13 +46,20 @@ internal sealed class WorkshopMenu
         if(!InMission&&current is BlankMenuView&&campaignView!=null&&campaignView.TryGetTarget(out var campaign)&&CampaignBriefingOpen(campaign))current=campaign;
         if(current is not (MainMenuView or ScenarioMenuView or MissionBriefView or PauseMenuView) &&
             !(current is LinearCampaignView linear && CampaignBriefingOpen(linear)))current=null;
-        if(!ReferenceEquals(current,window)){Detach();window=current;}
+        if(!ReferenceEquals(current,window)){
+            Detach();window=current;
+            bool autoOpen=window is MainMenuView?getMainMenuOpen():Enabled&&window is MissionBriefView or LinearCampaignView;
+            if(autoOpen){
+                expanded=true;
+                host.Send(new{action="status"});
+            }
+        }
         if(window==null)return;
         if(setup!=null){setup.Tick();return;}
         if(grid==null){grid=FindGrid(window,0);if(grid==null)return;}
         noOpponent=InMission&&SceneCreator.InstanceExists(false)&&SceneCreator.Instance.IsLoadingDone&&Globals._enemyTaskforce==null;
-        // Only rebuild when the set of controls changes. Checked state, selection, and status text update in place.
-        string layout=expanded?$"open:{state!=null}:{state?["providerConnected"]}:{HasProfiles}:{InMission}:{noOpponent}:{failedPage}:{host.Error}":"closed";
+        // Only rebuild when the set of controls or profile choices changes. Checked state, selection, and status text update in place.
+        string layout=expanded?$"open:{state!=null}:{state?["providerConnected"]}:{ProfileSignature}:{InMission}:{noOpponent}:{failedPage}:{host.Error}":"closed";
         if(layout!=shape){Draw();shape=layout;}
         else if(!ReferenceEquals(state,old)){syncing=true;try{foreach(var bind in bindings)bind();}finally{syncing=false;}}
     }
@@ -103,23 +114,33 @@ internal sealed class WorkshopMenu
         box.Click+=(_,__)=>{if(!syncing&&available())change(box.IsChecked==true);};parent.Children.Add(box);
         Bind(()=>{box.IsChecked=value();box.IsEnabled=available();box.Opacity=box.IsEnabled?1f:.45f;});
     }
+    private static void Divider(Panel parent)=>parent.Children.Add(new Border{
+        Height=1,Background=new SolidColorBrush(Color.FromArgb(56,0x94,0x9a,0xa1)),Margin=new Thickness(0,10,0,10)
+    });
     private void Toggle(Panel parent,string label,string key){
         Check(parent,label,()=>(bool?)state?[key]==true,()=>Enabled&&state!=null,v=>host.Send(new{action=key,enabled=v}));
     }
     private void Draw(){
-        if(frame!=null)grid!.Children.Remove(frame);bindings.Clear();panel=new StackPanel();
+        if(frame!=null)grid!.Children.Remove(frame);bindings.Clear();
+        syncing=true;
+        try{
+            DrawContents();
+        }finally{syncing=false;}
+    }
+    private void DrawContents(){
+        panel=new StackPanel();
         if(expanded){
             panel.Margin=new Thickness(10,6,10,8);
-            frame=Popover("Commander",panel,()=>{expanded=false;shape=null;});
+            frame=Popover("Commander",panel,()=>{expanded=false;shape=null;if(window is MainMenuView)setMainMenuOpen(false);});
         }else{
             frame=panel;
-            var launcher=Button(panel,"",()=>{expanded=true;shape=null;host.Send(new{action="status"});});
+            var launcher=Button(panel,"",()=>{expanded=true;shape=null;if(window is MainMenuView)setMainMenuOpen(true);host.Send(new{action="status"});});
             Bind(()=>launcher.Content=Enabled?"Commander ON":"Commander OFF");
         }
         frame.HorizontalAlignment=HorizontalAlignment.Right;frame.VerticalAlignment=VerticalAlignment.Top;
         // Clear the 44x44 top-right close button (Margin 28) on the linear campaign modal briefing overlay.
         frame.Margin=window is LinearCampaignView?new Thickness(12,28,84,12):new Thickness(12);
-        frame.Width=expanded?320:150;Attach(frame,100);
+        frame.Width=expanded?340:150;Attach(frame,100);
         if(!expanded)return;
         // Read a fresh receipt before enabling a control; opening this panel never writes a preference.
         bool OutsideMission()=>!InMission&&window is not MissionBriefView;
@@ -129,26 +150,37 @@ internal sealed class WorkshopMenu
         if(state==null){Text(panel,host.Error??"Starting companion…",14,6);if(host.Error!=null)Button(panel,"Retry",()=>host.Send(new{action="status"}));}
         else{
             bool running=InMission&&window is not MissionBriefView;
+            Divider(panel);
             if(!HasProfiles){
                 bool connected=(bool?)state["providerConnected"]==true;
-                Text(panel,connected?"Check provider setup to finish your first AI profile.":"Connect a model provider to enable AI play.",15,16);
+                Text(panel,connected?"Check provider setup to finish your starter profiles.":"Connect a model provider to enable AI play.",15,0);
                 Button(panel,connected?"Review setup…":"Connect a provider…",()=>Open(connected?"commanders":"providers"));
             }else{
-                Text(panel,"AI Commanders",17,16);
                 // Match the friendly and opposing label colors in companion/shared/ntds.ts.
-                Side("player","Player AI",Color.FromRgb(0x94,0xc6,0xe8));
-                Side("opponent","Opponent AI",Color.FromRgb(0xeb,0x88,0x83));
-                Button(panel,InMission?"Providers & profiles in browser…":"Providers & profiles…",()=>Open("commanders"));
-                if(running)Text(panel,"Profile edits apply next mission.",13);
+                CommanderSection("player","Player commander",Color.FromRgb(0x94,0xc6,0xe8),0);
+                CommanderSection("opponent","Opponent commander",Color.FromRgb(0xeb,0x88,0x83),12);
+                var manage=Button(panel,InMission?"Providers & profiles in browser…":"Providers & profiles…",()=>Open("commanders"));
+                manage.Margin=new Thickness(0,10,0,2);
+                if(running)Text(panel,"Profile & start settings apply next mission.",13);
             }
-            Text(panel,"Camera & recording",17,18);Toggle(panel,"Cinematic camera","cinematic");Toggle(panel,"Save snapshots","snapshots");
+            Divider(panel);
+            Text(panel,"Camera & recording",16,0);Toggle(panel,"Cinematic camera","cinematic");Toggle(panel,"Record tactical replay","snapshots");
             Button(panel,running?"Open live game":"Open replays",()=>host.OpenBrowser(running?"live":"replays"));
             if(failedPage is string page){Text(panel,"In-game setup could not open.",14,4);Button(panel,"Open in browser",()=>host.OpenBrowser(page));}
             if(host.Error!=null)Text(panel,host.Error,14,4);
         }
-        Text(panel,"Sea Power Commander by admiral_hy",14,18);Text(panel,"v"+CommanderRelease.MenuVersion,12);
+        Divider(panel);
+        Text(panel,"Sea Power Commander by admiral_hy",14,0);Text(panel,"v"+CommanderRelease.MenuVersion,12);
     }
     private bool HasProfiles=>state?["profiles"] is JArray {Count:>0};
+    private string ProfileSignature{
+        get{
+            if(state?["profiles"] is not JArray profiles||profiles.Count==0)return "";
+            var parts=new string[profiles.Count];
+            for(int i=0;i<profiles.Count;i++)parts[i]=$"{(string?)profiles[i]["id"]}:{(string?)profiles[i]["name"]}";
+            return string.Join("|",parts);
+        }
+    }
     private string? SideModel(string side){
         var active=(string?)state?["current"]?[side]?["model"];
         if(active!=null||InMission&&window is not MissionBriefView)return active;
@@ -156,19 +188,55 @@ internal sealed class WorkshopMenu
         if(state?["profiles"] is JArray profiles)foreach(var p in profiles)if((string?)p["id"]==id)return (string?)p["model"];
         return null;
     }
-    private void Side(string side,string label,Color color){
+    private void CommanderSection(string side,string title,Color color,int topMargin){
         bool absent=side=="opponent"&&noOpponent;
         string? Ready()=>(string?)state?["readiness"]?[side];
-        var row=new Grid{Margin=new Thickness(0,3,0,3)};panel!.Children.Add(row);
-        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(130)});
+        var box=new StackPanel{Margin=new Thickness(0,topMargin,0,0)};
+        panel!.Children.Add(box);
+        var heading=Text(box,title,15,0);heading.Foreground=new SolidColorBrush(color);
+        var row=new Grid{Margin=new Thickness(0,2,0,2)};box.Children.Add(row);
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(105)});
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
-        var name=new TextBlock{Text=label,Foreground=new SolidColorBrush(color)};
-        Check(row,name,()=>(bool?)state?[side]==true&&!absent,()=>Enabled&&!absent&&(Ready()=="ready"||(bool?)state?[side]==true),v=>host.Send(new{action=side,enabled=v}));
-        var model=Text(row,"",14);Grid.SetColumn(model,1);model.VerticalAlignment=VerticalAlignment.Center;
+        Check(row,"Enable",()=>(bool?)state?[side]==true&&!absent,()=>Enabled&&!absent&&(Ready()=="ready"||(bool?)state?[side]==true),v=>host.Send(new{action=side,enabled=v}));
+        var model=Text(row,"",13);Grid.SetColumn(model,1);model.VerticalAlignment=VerticalAlignment.Center;model.HorizontalAlignment=HorizontalAlignment.Right;
         Bind(()=>model.Text=absent?"Unavailable":SideModel(side)??"—");
-        if(absent)return;
-        var repair=Button(panel,"",()=>Open(Ready()=="provider"?"providers":"profiles"));Bind(()=>{
-            repair.Visibility=Ready()=="ready"?Visibility.Collapsed:Visibility.Visible;repair.Content=Ready()=="provider"?"Reconnect provider…":"Choose another model…";
-        });
+        if(!absent&&state?["profiles"] is JArray profiles&&profiles.Count>0){
+            var profileIds=new List<string>(profiles.Count);
+            var picker=new ComboBox{Margin=new Thickness(0,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
+            foreach(var p in profiles){
+                if((string?)p["id"] is not string id)continue;
+                profileIds.Add(id);
+                picker.Items.Add((string?)p["name"]??id);
+            }
+            picker.SelectionChanged+=(_,__)=>{
+                if(syncing||!Enabled||picker.SelectedIndex<0||picker.SelectedIndex>=profileIds.Count)return;
+                string chosen=profileIds[picker.SelectedIndex];
+                if(chosen==(string?)state?["assigned"]?[side])return;
+                if(state?["revision"]?.Value<int>() is int rev)host.Send(new{action="profile",revision=rev,side,id=chosen});
+            };
+            var profileRow=new Grid{Margin=new Thickness(0,2,0,2)};box.Children.Add(profileRow);
+            profileRow.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(60)});
+            profileRow.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            var label=Text(profileRow,"Profile",13);label.VerticalAlignment=VerticalAlignment.Center;
+            Grid.SetColumn(picker,1);profileRow.Children.Add(picker);
+            Bind(()=>{
+                string? assigned=(string?)state?["assigned"]?[side];
+                int idx=assigned!=null?profileIds.IndexOf(assigned):-1;
+                if(idx>=0&&picker.SelectedIndex!=idx)picker.SelectedIndex=idx;
+                picker.IsEnabled=Enabled;picker.Opacity=Enabled?1f:.45f;
+            });
+        }
+        if(!absent){
+            var repair=Button(box,"",()=>Open(Ready()=="provider"?"providers":"profiles"));Bind(()=>{
+                repair.Visibility=Ready()=="ready"?Visibility.Collapsed:Visibility.Visible;repair.Content=Ready()=="provider"?"Reconnect provider…":"Choose another model…";
+            });
+        }
+        if(side=="player"){
+            var startAllLabel=new TextBlock{Text="AI commands all player units at match start",FontSize=13,TextWrapping=TextWrapping.Wrap};
+            Check(box,startAllLabel,()=>(bool?)state?["startAllUnits"]!=false,()=>Enabled&&state!=null,v=>host.Send(new{action="startAllUnits",enabled=v}));
+            var hint=Text(box,"You can delegate selected unit/formation to AI in context menu.",12,0);
+            hint.Margin=new Thickness(20,0,0,2);hint.Opacity=.72f;
+            Bind(()=>hint.Visibility=(bool?)state?["startAllUnits"]==false?Visibility.Visible:Visibility.Collapsed);
+        }
     }
 }

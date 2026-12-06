@@ -15,7 +15,7 @@ import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 type FeedRowKey=string|ChatLine;
 type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
-function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel;showTechnical?:boolean}){
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
   const sent=()=>props.line.event==='agent_tool'&&props.line.text==='send_message';
   const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()?undefined:activity(props.line,actorName()));
@@ -32,15 +32,17 @@ function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;receive
     time={props.timeLabel(props.line.simulation_s)} status={status()}
     issue={props.line.event==='agent_failure'} input={props.line.event==='agent_prompt'&&!entry()}
     disclosure={entry()&&{title:entry()?.title,context:entry()?.context,open:open(),onToggle:toggle}}>
-    <Show when={entry()} fallback={<Show when={sent()} fallback={<MessageBody message={chatMessage(props.line,props.actorNames)} original={props.line.text}/>}>
+    <Show when={entry()} fallback={<Show when={sent()} fallback={<MessageBody message={chatMessage(props.line,props.actorNames)} original={props.line.text} showTechnical={props.showTechnical}/>}>
       <SentMessage text={props.peerText}/>
-    </Show>}>{item=><Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel}/>}>
-      <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
+    </Show>}>{item=><Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel} showTechnical={props.showTechnical}/>}>
+      <Show when={props.showTechnical} fallback={<p class="chat-text">{item().context||item().title||'Action recorded.'}</p>}>
+        <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
+      </Show>
     </Show>}</Show>
   </ChatRow>;
 }
 
-export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];owners?:Ownership;thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel}){
+export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];owners?:Ownership;thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel;showTechnical?:boolean}){
   const [draft,setDraft]=createSignal(''),[sending,setSending]=createSignal(false),[error,setError]=createSignal('');
   const [replacement,setReplacement]=createSignal<number>();
   const pending=createMemo(()=>props.lines.filter(l=>l.session===props.session&&l.event==='agent_prompt'&&l.data?.player_message===true&&l.data.placement==='queued'));
@@ -93,7 +95,7 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
   });
   function row(line:()=>ChatLine){
     return <LiveRow line={line()} timeLabel={props.timeLabel} opposing={props.opposing} peerText={sentText(line())}
-      received={receivedMessage(line())} promptSender={promptSender(line())} actorNames={props.actorNames}/>;
+      received={receivedMessage(line())} promptSender={promptSender(line())} actorNames={props.actorNames} showTechnical={props.showTechnical}/>;
   }
   function pin(){if(!following())return;viewport.scrollTop=viewport.scrollHeight;pinnedTop=viewport.scrollTop;}
   function toLatest(){setFollowing(true);pin();}

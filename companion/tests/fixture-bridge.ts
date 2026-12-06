@@ -45,7 +45,7 @@ export async function connectFixtureOffer(live:EventEmitter,dir:string,ticket:st
       const parts=[bytes];for await(const part of iter)parts.push(part);
       const trailing=Buffer.concat(parts);
       for(let offset=0;offset<trailing.length;offset+=6){
-        assert.equal(trailing.readUInt32BE(offset),2);assert.equal(trailing[offset+4],8);assert.match(String.fromCharCode(trailing[offset+5]),/^[0-3]$/);
+        assert.equal(trailing.readUInt32BE(offset),2);assert.equal(trailing[offset+4],8);assert.match(String.fromCharCode(trailing[offset+5]),/^[0-7]$/);
       }
     },
     async observation(row:Row){const done=once(live,'snapshot');publish(row);await done;},

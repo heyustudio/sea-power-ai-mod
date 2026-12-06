@@ -74,7 +74,7 @@ export async function receiveBridge(onFrame:(kind:number,row:Row)=>void,onClose:
     socket.cork();try{socket.write(header);socket.write(body);}finally{socket.uncork();}
   }
   return {port:addr.port,key,close,whenClosed,get authenticated(){return authenticated&&!closed;},sendCommand:(row:Row)=>send(3,row),sendReference:(row:Row)=>send(6,row),
-    sendPlayerMode:(commander:boolean,autoExit:boolean)=>send(8,(commander?1:0)|(autoExit?2:0)),sendCoastalShips:(watch:Row)=>{
+    sendPlayerMode:(commander:boolean,autoExit:boolean,startAllUnits=true)=>send(8,(commander?1:0)|(autoExit?2:0)|(startAllUnits?4:0)),sendCoastalShips:(watch:Row)=>{
       // The final buffered snapshot can finish decoding after the peer sends EOF.
       // A best-effort chart update must not interrupt delivery of the terminal frames.
       if(!closed&&authenticated&&socket?.writable&&!socket.readableEnded)send(9,watch);

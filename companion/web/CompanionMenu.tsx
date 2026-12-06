@@ -16,7 +16,7 @@ async function waitForReplacement(instance:string){
   throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
 }
 
-export function CompanionMenu(props:{autoExit?:boolean;gameManaged?:boolean;onStop:()=>void}){
+export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;onToggleTechnical?:()=>void;gameManaged?:boolean;onStop:()=>void}){
   let menu!:HTMLDivElement;
   const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
   const [saving,setSaving]=createSignal(false);
@@ -44,6 +44,8 @@ export function CompanionMenu(props:{autoExit?:boolean;gameManaged?:boolean;onSt
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title={props.gameManaged?'Quit Sea Power and its companion after victory or defeat':'Quit Sea Power after victory or defeat and leave the companion running'}><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
+      <Show when={props.onToggleTechnical}><button type="button" aria-pressed={props.showTechnical===true} onClick={()=>props.onToggleTechnical?.()}
+        title="Show raw model packets, tool payloads, and advanced compatibility options"><HugeiconsIcon icon={props.showTechnical?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Technical details</button></Show>
       <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
       <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
       <small class="menu-version">Commander v{import.meta.env.VITE_COMMANDER_VERSION}</small>

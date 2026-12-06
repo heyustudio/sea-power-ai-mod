@@ -185,7 +185,12 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     const saved=await post(origin,'/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(saved.status,200);const {provider}=await saved.json();
     const created=(await (await fetch(origin+'/api/commanders')).json()).library;
-    assert.equal(created.profiles.length,1);const profile=created.profiles[0];
+    assert.equal(created.profiles.length,3);
+    assert.deepEqual(created.profiles.map((p:Row)=>p.name),['Aggressive','Balanced','Cautious']);
+    const profile=created.profiles.find((p:Row)=>p.name==='Balanced')!;
+    assert.ok(created.profiles[0].settings.theater.instructions.length>50);
+    assert.equal(profile.settings.theater.instructions,'');
+    assert.ok(created.profiles[2].settings.theater.instructions.length>50);
     for(const role of ['theater','fleet']){
       assert.equal(profile.settings[role].provider,provider);assert.equal(profile.settings[role].model,'local-instruct');
       assert.equal(profile.settings[role].effort,'default');
@@ -201,14 +206,18 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     const save=await fetch(origin+'/api/commanders',{method:'POST',headers:{origin,'Content-Type':'application/json'},body});
     assert.equal(save.status,200);
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
-    assert.equal(reloaded.status,200);assert.deepEqual((await (await fetch(origin+'/api/commanders')).json()).library.profiles,[edit]);
+    assert.equal(reloaded.status,200);
+    const afterReload=(await (await fetch(origin+'/api/commanders')).json()).library.profiles;
+    assert.equal(afterReload.length,3);
+    assert.deepEqual(afterReload.find((p:Row)=>p.id===edit.id),edit);
     const removed=await post(origin,'/api/providers',{action:'clear_provider',provider});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:false});
     removedProvider=provider;
   });
   await withHost(dir,async origin=>{
     assert.ok(!(await (await fetch(origin+'/api/providers')).json()).some((p:Row)=>p.id===removedProvider));
     const library=(await (await fetch(origin+'/api/commanders')).json()).library;
-    assert.equal(library.profiles[0].name,'My team');assert.equal(library.profiles[0].settings.theater.provider,removedProvider);
+    const edited=library.profiles.find((p:Row)=>p.id===library.assigned.player);
+    assert.equal(edited?.name,'My team');assert.equal(edited?.settings.theater.provider,removedProvider);
   });
 });
 
@@ -474,11 +483,11 @@ test('native prompts reach only the current player Theater and retry through the
       {code:'companion_match_id',known:true,value:match},{code:'commander_prompt',known:true,value:'theater-v1'},
       {code:'commander_reports',known:true,value:'plain-text-v2'}]});
     try{
-      assert.equal(await bridge.playerMode(),0);
+      assert.equal(await bridge.playerMode(),4);
       bridge.publish({session_id:'fixture-link',scene_generation:7,execution_profile_id:'fixture-profile',snapshot_sequence:1,
         simulation_s:8,simulation_rate:0,contacts:[],own_units:[]});
       assert.equal((await putMode(origin,true)).status,200);
-      assert.equal(await bridge.playerMode(),1);
+      assert.equal(await bridge.playerMode(),5);
       const scope=await bridge.commanderPromptStatus();
       assert.deepEqual(scope,{session_id:'fixture-link',scene_generation:7,play_epoch:1});
       const prompt={...scope,request_id:crypto.randomUUID(),text:'Inspect the Røvær harbor.'};
@@ -496,9 +505,9 @@ test('native prompts reach only the current player Theater and retry through the
       assert.equal(calls.length,1);
       assert.ok(calls[0].messages.some((message:Row)=>message.role==='user'&&JSON.stringify(message.content).includes(prompt.text)));
 
-      assert.equal((await putMode(origin,false)).status,200);assert.equal(await bridge.playerMode(),0);
+      assert.equal((await putMode(origin,false)).status,200);assert.equal(await bridge.playerMode(),4);
       assert.match((await send()).reason,/changed/);
-      assert.equal((await putMode(origin,true)).status,200);assert.equal(await bridge.playerMode(),1);
+      assert.equal((await putMode(origin,true)).status,200);assert.equal(await bridge.playerMode(),5);
       const resumed=await bridge.commanderPromptStatus();assert.equal(resumed.play_epoch,3);
       assert.match((await send()).reason,/changed/);
       assert.match((await send({...resumed,request_id:crypto.randomUUID(),text:'  '})).reason,/Enter a message/);

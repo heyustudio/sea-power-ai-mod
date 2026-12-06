@@ -118,16 +118,18 @@ test('unloading after an opponent disconnect retires its orders before the next 
   side.setPreparedOpening('Next mission only');assert.equal(side.state.briefing,'Next mission only');
 });
 
-test('the player bridge receives independent commander and auto-exit settings at attach and while paused',{timeout:5000},async t=>{
+test('the player bridge receives independent commander, auto-exit, and start-all-units settings at attach and while paused',{timeout:5000},async t=>{
   const game=await mkdtemp(join(tmpdir(),'sp-briefing-mode-')),live=new LiveSession(game,game);
   t.after(async()=>{await live.close();await rm(game,{recursive:true,force:true});});
   live.playEnabled=true;live.autoExitOnCompletion=true;
   const bridge=await fixtureBridge(live,game);t.after(()=>bridge.socket.destroy());
-  assert.equal(await bridge.playerMode(),3);assert.equal(live.state.session,undefined);
+  assert.equal(await bridge.playerMode(),7);assert.equal(live.state.session,undefined);
   await bridge.observation({session_id:'a',execution_profile_id:'fixture-profile',snapshot_sequence:1,scene_generation:1,simulation_s:100,simulation_rate:0,own_units:[],contacts:[]});
-  live.playEnabled=false;assert.equal(await bridge.playerMode(),2);assert.equal(live.state.phase,'paused');
-  const epoch=live.playEpoch;live.autoExitOnCompletion=false;assert.equal(await bridge.playerMode(),0);assert.equal(live.playEpoch,epoch);
+  live.playEnabled=false;assert.equal(await bridge.playerMode(),6);assert.equal(live.state.phase,'paused');
+  const epoch=live.playEpoch;live.autoExitOnCompletion=false;assert.equal(await bridge.playerMode(),4);assert.equal(live.playEpoch,epoch);
+  live.startAllUnits=false;assert.equal(await bridge.playerMode(),0);assert.equal(live.playEpoch,epoch);
   live.playEnabled=true;assert.equal(await bridge.playerMode(),1);
+  live.startAllUnits=true;assert.equal(await bridge.playerMode(),5);
 });
 
 test('one game keeps player and opposing channels, briefs, orders and suspension independent',{timeout:8000},async()=>{

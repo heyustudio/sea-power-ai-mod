@@ -14,7 +14,7 @@ import {MessageBody} from './MessageBody.tsx';
 
 export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:Mark[];owners?:Ownership;time:number;scene:number;multiScene:boolean;thread:string;onThread:(name:string)=>void;timeLabel:(time:number,scene:number)=>string;
   selected?:Mark;detail?:Row;orderRecords:Row[];onExpand:(mark?:Mark)=>void;onBack:()=>void;notice:string;
-  logs:{label:string;time:number|null}[];onAttach:()=>void;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean;onLocateControl?:(locate?:()=>void)=>void}){
+  logs:{label:string;time:number|null}[];onAttach:()=>void;findingTacview:boolean;missingTacview:boolean;sideTabs?:JSX.Element;opposing:boolean;showTechnical?:boolean;onLocateControl?:(locate?:()=>void)=>void}){
   let viewport!:HTMLDivElement,frame=0,entrySeek:number|undefined;
   const elements=new Map<number,HTMLElement>(),groupElements=new Map<number,HTMLElement>();
   const sceneMarks=createMemo(()=>props.marks.filter(m=>!props.multiScene||m.scene===props.scene||m.scene===0));
@@ -77,27 +77,30 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
       rowRef={el=>elements.set(m.offset,el)} onTime={inline?seek:undefined} recordOpen={open()}
       disclosure={inline?undefined:{title:prompt?m.activity?.[0]?.label??label:label,context:context(),open:open(),onToggle:seek}}>
       <Show when={inline}>
-        <Show when={m.message} fallback={<SentMessage text={m.peerText}/>}>{message=><MessageBody message={message()}/>}</Show>
+        <Show when={m.message} fallback={<SentMessage text={m.peerText}/>}>{message=><MessageBody message={message()} showTechnical={props.showTechnical}/>}</Show>
       </Show>
       <Show when={open()}><section class="replay-details" aria-label="Recorded details">
         <Show when={props.detail} fallback={<p class="notice">Loading details…</p>}>{record=>{
           const automatic=()=>prompt?activity(record() as ChatLine):undefined;
           return <>
-            <Show when={prompt}><p>Prompt at playhead: <strong>{placement()}</strong></p></Show>
+            <Show when={prompt&&props.showTechnical}><p>Prompt at playhead: <strong>{placement()}</strong></p></Show>
             <Show when={automatic()} fallback={<>
               <Show when={m.kind==='command'}>
                 <p class="chat-text">{m.preview||'Order sent to the game bridge.'}</p>
-                <Show when={m.updates?.length} fallback={<p class="empty">No bridge updates recorded.</p>}>
+                <Show when={m.updates?.length} fallback={<p class="empty">No order updates recorded.</p>}>
                   <ul class="event-list"><For each={m.updates}>{u=><li><strong>{u.label}</strong><time>{formatTime(m,u.time)}</time></li>}</For></ul>
                 </Show>
               </Show>
-              <Show when={m.kind==='agent_tool'&&!sent&&record().data}><pre>{JSON.stringify(record().data,null,2)}</pre></Show>
-              <Show when={record().mission_session?.model_update}><details><summary>Exact model packet</summary><pre>{JSON.stringify(record().mission_session.model_update,null,2)}</pre></details></Show>
-              <details open={!['command','receipt'].includes(m.kind)&&!m.kind.startsWith('agent_')&&!record().mission_session?.model_update}>
-                <summary>Original record</summary><pre>{JSON.stringify(record(),null,2)}</pre>
-                <Show when={props.orderRecords.length}><details><summary>Bridge records</summary><pre>{JSON.stringify(props.orderRecords,null,2)}</pre></details></Show>
-              </details>
-            </>}>{review=><ReviewDetails line={record() as ChatLine} events={review().events} timeLabel={t=>formatTime(m,t)}/>}</Show>
+              <Show when={!props.showTechnical&&m.kind!=='command'&&!inline}><p class="chat-text">{m.preview||m.label||'Recorded entry.'}</p></Show>
+              <Show when={props.showTechnical}>
+                <Show when={m.kind==='agent_tool'&&!sent&&record().data}><pre>{JSON.stringify(record().data,null,2)}</pre></Show>
+                <Show when={record().mission_session?.model_update}><details><summary>Exact model packet</summary><pre>{JSON.stringify(record().mission_session.model_update,null,2)}</pre></details></Show>
+                <details open={!['command','receipt'].includes(m.kind)&&!m.kind.startsWith('agent_')&&!record().mission_session?.model_update}>
+                  <summary>Original record</summary><pre>{JSON.stringify(record(),null,2)}</pre>
+                  <Show when={props.orderRecords.length}><details><summary>Bridge records</summary><pre>{JSON.stringify(props.orderRecords,null,2)}</pre></details></Show>
+                </details>
+              </Show>
+            </>}>{review=><ReviewDetails line={record() as ChatLine} events={review().events} timeLabel={t=>formatTime(m,t)} showTechnical={props.showTechnical}/>}</Show>
           </>;
         }}</Show>
       </section></Show>
