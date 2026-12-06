@@ -45,7 +45,7 @@ export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;on
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title={props.gameManaged?'Quit Sea Power and its companion after victory or defeat':'Quit Sea Power after victory or defeat and leave the companion running'}><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
       <Show when={props.onToggleTechnical}><button type="button" aria-pressed={props.showTechnical===true} onClick={()=>props.onToggleTechnical?.()}
-        title="Show raw model packets, tool payloads, and advanced compatibility options"><HugeiconsIcon icon={props.showTechnical?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Technical details</button></Show>
+        title="Show raw model packets, records, and tool payloads in live and replay feeds"><HugeiconsIcon icon={props.showTechnical?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Technical details</button></Show>
       <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
       <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
       <small class="menu-version">Commander v{import.meta.env.VITE_COMMANDER_VERSION}</small>
