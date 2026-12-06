@@ -59,12 +59,12 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('jam_point'),destination:pointRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
   obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
   obj({op:lit('set_vertical_preset'),action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
-  obj({op:lit('silent_running'),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
-  obj({op:lit('set_emcon'),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
+  obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
+  obj({op:lit('set_emcon',{description:'on silences emitters; off only clears EMCON without re-enabling sensors.'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
   obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
-  obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes)}),
-  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions)}),
-  obj({op:lit('set_sonobuoy_mode'),mode:oneOf(sonobuoyModes)}),
+  obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes,{description:'Use this setting’s choices (on/off for the active-sonar group; active/passive for a device).'})}),
+  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions,{description:'Physical deploy/retract within reported deploy speed bounds.'})}),
+  obj({op:lit('set_sonobuoy_mode',{description:'Aircraft-wide depth mode for future sonobuoy drops.'}),mode:oneOf(sonobuoyModes)}),
   ...weaponActions,
   ...movementActions,
   obj({op:lit('release_engagement'),task_id:exactEngagementId}),
@@ -384,7 +384,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Set or replace a unit’s native route with legs (immediately replacing any existing route unless keep_active_leg: true). For an attack waypoint, put point and attack on the same leg. For a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged—repeating arrival settings triggers redundant wake notices. Speed and altitude/depth apply at leg start; sensors, emcon, and posture apply on arrival (and propagate natively on leaders). For an attack waypoint, put point and attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
@@ -469,7 +469,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         setting_id:a.op==='set_control_mode'?'formation-mode':a.op==='detach'?'detach-formation':'disband-formation',setting_value:'mode' in a?a.mode:'start'});
     });
   }});
-  const act=defineTool({name:'act',description:'Issue one immediate order using the unit’s advertised actions and choices. Check the next observation to verify its effect.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});

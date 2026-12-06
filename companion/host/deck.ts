@@ -7,7 +7,7 @@ export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('launch'),aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
     loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1,description:'Launch count within the aircraft and selected loadout max_launch_count.'})}),
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
-  obj({op:lit('cancel_launch'),
+  obj({op:lit('cancel_launch',{description:'Provide exactly one of launch_id or aircraft_actor_id.'}),
     launch_id:opt(reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')),
     aircraft_actor_id:opt(reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft. Force Recover clears its active launch.'))}),
 ])});

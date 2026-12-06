@@ -13,7 +13,7 @@ const subDepthBands=['surface','periscope','shallow','above_layer','below_layer'
 const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({track_id:opt(trackId),point:opt(pointRef),...salvo},
-  {description:'Provide one target: track_id or point.'});
+  {description:'Provide one target: track_id or point. Formation attacks require a non-local control mode.'});
 const returnToBase=lit('return_to_base',{description:'Start recovery. New routes are blocked during recovery.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
 const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
@@ -22,20 +22,21 @@ const waypoint=obj({
   speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),
   altitude_ft:opt(num({minimum:0,maximum:100000,description:'Aircraft altitude in feet.'})),
   vertical:opt(oneOf(subDepthBands,{description:'Submarine depth band only; use altitude_ft for aircraft.'})),
-  emcon:opt(bool()),air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),
+  emcon:opt(bool({description:'On arrival: true silences sensors (and retracts towed/dipping sonar); false does nothing.'})),
+  air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),
   posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
   attack:opt(attack),
   finish:opt(oneOf(['return_to_base','refuel'],{description:'Final-leg arrival order: return_to_base starts recovery (blocks new routes); refuel requires tanker_id before BingoFuel.'})),
   tanker_id:opt(tankerId),
 });
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:oneOf([1,2,4,5,8,10])},
-  {description:'The approach and each drop count toward the leg limit.'})});
+  {description:'Unit-scope aircraft with sonobuoy_line option; approach and each drop count toward the 8-leg limit.'})});
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,
   movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
   keep_active_leg:opt(bool({description:'Revise only the unstarted legs of an existing commander route. Keep its active leg, or pass legs: [] to clear just its unstarted legs.'})),
-  legs:arr(leg,{maxItems:8,description:'Replaces the unit’s route and other tasks in its user-order queue unless keep_active_leg: true. An empty list requires keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
-  loop:opt(bool({description:'Repeat a navigation circuit of 2–8 legs.'}))});
+  legs:arr(leg,{maxItems:8,description:'Replaces the unit’s user-order queue unless keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
+  loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, or sonobuoy_line).'}))});
 export const movementActions=[
   obj({op:returnToBase}),
   obj({op:returnToStation}),
