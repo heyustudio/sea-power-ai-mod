@@ -44,7 +44,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
   }}</For></dl>;
 }
 
-function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;showTechnical?:boolean}){
+function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean}){
   const provider=()=>props.providers.find(p=>p.id===props.value.provider),model=()=>provider()?.models.find(m=>m.id===props.value.model);
   const [minutesText,setMinutesText]=createSignal(formatReviewMinutes(props.value.reviewIntervalSeconds));
   createEffect(()=>{
@@ -52,7 +52,6 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
     const current=untrack(minutesText);
     if(minutesToSeconds(Number(current))!==seconds)setMinutesText(formatReviewMinutes(seconds));
   });
-  const showAdvanced=()=>Boolean((model()?.maxOutputTokens||model()?.toolSchema)&&(props.showTechnical||props.value.maxOutputTokens!==undefined||props.value.toolSchema!==undefined));
   function select(providerId:string,modelId:string){
     if(providerId===props.value.provider&&modelId===props.value.model)return;
     const choice=props.providers.find(p=>p.id===providerId)?.models.find(m=>m.id===modelId);
@@ -84,7 +83,7 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
         const seconds=props.value.reviewIntervalSeconds;
         if(seconds>0)setMinutesText(formatReviewMinutes(seconds));
       }}/></label>
-    <Show when={showAdvanced()}>
+    <Show when={model()?.maxOutputTokens||model()?.toolSchema}>
       <details class="profile-advanced"><summary>Advanced</summary><div class="profile-fields">
         <Show when={model()?.maxOutputTokens}>{max=><label>Max output tokens<input type="number" min={minTurnOutputTokens} max={max()} step="1"
           title="Cap each model response during a turn. Leave blank to use the model limit."
@@ -102,15 +101,15 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
   </fieldset>;
 }
 
-function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean;showTechnical?:boolean}){
+function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean}){
   return <div class="role-columns">
-    <ModelFields value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} showTechnical={props.showTechnical}/>
+    <ModelFields value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit}/>
     <textarea class="role-instructions" aria-label={`${roleName[props.role]} additional instructions`} placeholder={`Additional ${roleName[props.role].toLowerCase()} instructions`} rows={4} maxLength={4000} value={props.value.instructions} onInput={e=>props.change({instructions:e.currentTarget.value})}/>
   </div>;
 }
 
 type BeforeLeave=(handler?:(()=>Promise<boolean>))=>void;
-function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadProviders:()=>Promise<unknown>;side?:CommanderSide;showTechnical?:boolean;update:(library:Library)=>void;beforeLeave?:BeforeLeave;onDismiss:()=>void}){
+function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadProviders:()=>Promise<unknown>;side?:CommanderSide;update:(library:Library)=>void;beforeLeave?:BeforeLeave;onDismiss:()=>void}){
   const initial=(props.side&&assignedProfile(props.library,props.side))||props.library.profiles[0];
   const [base,setBase]=createSignal<NamedProfile|undefined>(initial),[draft,setDraft]=createSignal(structuredClone(initial));
   const [revision,setRevision]=createSignal(props.library.revision);
@@ -229,7 +228,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
       <section class="profile-role" aria-labelledby="profile-role-theater">
         <h3 id="profile-role-theater"><CommanderIcon role="theater"/>Theater Commander</h3>
         <p>{roleDescription.theater}</p>
-        <RoleFields role="theater" value={draft().settings.theater} providers={props.providers} change={update=>change('theater',update)} addProviders={()=>setAddingProviders(true)} showTechnical={props.showTechnical}/>
+        <RoleFields role="theater" value={draft().settings.theater} providers={props.providers} change={update=>change('theater',update)} addProviders={()=>setAddingProviders(true)}/>
       </section>
       <Show when={!liteOnly()} fallback={<section class="profile-role"><p>Task commanders are off in Single Commander mode. Their settings are kept.</p></section>}>
         <section class="profile-role" aria-label="Task commanders">
@@ -246,7 +245,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
           </div>
           <p>{roleDescription[activeTask()]}</p>
           <RoleFields role={activeTask()} value={resolveProfile(draft().settings,activeTask())} inherit={taskInherits()}
-            providers={props.providers} change={update=>change(activeTask(),update)} addProviders={()=>setAddingProviders(true)} showTechnical={props.showTechnical}/>
+            providers={props.providers} change={update=>change(activeTask(),update)} addProviders={()=>setAddingProviders(true)}/>
         </section>
       </Show>
     </fieldset></form></div>
@@ -258,7 +257,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   </ModalDialog>;
 }
 
-export function CommandersPage(props:{sessions:string;showTechnical?:boolean;beforeLeave?:BeforeLeave}){
+export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave}){
   const [teams,{mutate,refetch}]=createResource(()=>props.sessions,()=>commanderRequest<Assignments>('commanders'));
   const [providers,{refetch:reloadProviders}]=createResource(()=>commanderRequest<ProviderChoice[]>('providers'));
   const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|'endpoint'|undefined>(location.hash==='#providers'?'providers':location.hash==='#profiles'?'library':undefined),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
@@ -299,8 +298,8 @@ export function CommandersPage(props:{sessions:string;showTechnical?:boolean;bef
           <For each={activeRoles(team())}>{role=>{
             const raw=()=>team()[role],profile=()=>resolveProfile(team(),role),inherited=()=>isSpecialtyRole(role)&&isInheritedProfile(raw());
             return <small>{roleName[role]}: {inherited()?'Same model & review interval as Fleet':`${profile().effort} effort`}
-              <Show when={props.showTechnical&&!inherited()&&profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>
-              <Show when={props.showTechnical&&!inherited()&&profile().toolSchema}>{mode=>` · Tool schema: ${schemaLabel[mode()]}`}</Show>
+              <Show when={!inherited()&&profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>
+              <Show when={!inherited()&&profile().toolSchema}>{mode=>` · Tool schema: ${schemaLabel[mode()]}`}</Show>
               {` · ${profile().instructions||'No additional instructions'}`}</small>;
           }}</For>
         </details>}</Show>
@@ -321,7 +320,7 @@ export function CommandersPage(props:{sessions:string;showTechnical?:boolean;bef
       <Show when={sides.some(lite)}><aside class="lite-banner bolted-panel"><div><strong>Single Commander is optimized for local models.</strong><p>One Theater commander per enabled side, with fewer tools and batched updates. Hosted models work too.</p></div><button type="button" class="label-button" onClick={()=>open('endpoint')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true"/>Add endpoint URL</button></aside></Show>
       </Show>
       <Show when={panel()==='providers'||panel()==='endpoint'}><ModalDialog title="Model Providers" close={()=>setPanel(undefined)}><ProvidersPanel startEndpoint={panel()==='endpoint'} providers={catalog()} reload={reload} completed={async id=>{setPickedProvider(id);await reload();setPanel(undefined);}}/></ModalDialog></Show>
-      <Show when={profilesReady()&&(panel()==='library'||panel()==='player'||panel()==='opponent')}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={reload} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined} showTechnical={props.showTechnical}
+      <Show when={profilesReady()&&(panel()==='library'||panel()==='player'||panel()==='opponent')}><ProfilePicker library={state()!.library} providers={catalog()} reloadProviders={reload} side={panel()==='player'||panel()==='opponent'?panel() as CommanderSide:undefined}
         update={library=>mutate(v=>v&&({...v,library,warning:undefined}))} beforeLeave={props.beforeLeave} onDismiss={()=>setPanel(undefined)}/></Show>
     </Show><Show when={message()}><p role="status">{message()}</p></Show>
   </section>;
