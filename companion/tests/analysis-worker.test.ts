@@ -105,3 +105,73 @@ test('both commanders can keep taking turns while read-only analysis runs past t
     live.close();await bridge.assertNoMoreCommandsAfterClose();
   }finally{release();finishBusy();await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
+
+test('sleeping analysis task survives host restart via SubmissionSettled and aborts cleanly when commander turns off',{timeout:15000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-analysis-sleep-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  let workerStarted!:()=>void,cancelStarted!:()=>void,releaseWorker!:()=>void;
+  const started=new Promise<void>(r=>{workerStarted=r;}),cancelBegan=new Promise<void>(r=>{cancelStarted=r;}),hold=new Promise<void>(r=>{releaseWorker=r;});
+  const lines:ChatLine[]=[];live.on('chat',line=>lines.push(line));
+  function waitFor(match:(line:ChatLine)=>boolean){
+    const seen=lines.find(match);if(seen)return Promise.resolve(seen);
+    return new Promise<ChatLine>(resolve=>{const check=(line:ChatLine)=>{if(match(line)){live.off('chat',check);resolve(line);}};live.on('chat',check);});
+  }
+  try{
+    const frame=(seq:number)=>({schema_version:1,session_id:'sleep-link',scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,own_units:[{actor_id:'unit-1',kind:1,speed_knots:12}],contacts:[]});
+    await bridge.observation(frame(1));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    let workerAttempts=0;
+    fake.setResponses(Array.from({length:12},()=>async(context,options)=>{
+      const user=context.messages.findLast(m=>m.role==='user');
+      const text=typeof user?.content==='string'?user.content:user?.content.flatMap(b=>b.type==='text'?[b.text]:[]).join('')??'';
+      const last=context.messages.findLast(m=>m.role!=='system');
+      if(text==='Start persistent analysis'){
+        return last?.role==='toolResult'?fauxAssistantMessage('Delegated.'):fauxAssistantMessage(fauxToolCall('delegate_analysis',{question:'Compute closing time.'}),{stopReason:'toolUse'});
+      }
+      if(text==='Compute closing time.'){
+        workerAttempts++;
+        if(workerAttempts===1){
+          workerStarted();
+          await new Promise<void>(r=>{options?.signal?.addEventListener('abort',()=>r(),{once:true});});
+          return fauxAssistantMessage('',{stopReason:'aborted',errorMessage:'aborted'});
+        }
+        return fauxAssistantMessage('Closing time is 14 minutes.');
+      }
+      if(text==='Start cancelled analysis'){
+        return last?.role==='toolResult'?fauxAssistantMessage('Delegated cancel.'):fauxAssistantMessage(fauxToolCall('delegate_analysis',{question:'Hold until cancelled.'}),{stopReason:'toolUse'});
+      }
+      if(text==='Hold until cancelled.'){
+        cancelStarted();
+        await new Promise<void>(r=>{
+          hold.then(()=>r());
+          options?.signal?.addEventListener('abort',()=>r(),{once:true});
+        });
+        if(options?.signal?.aborted)return fauxAssistantMessage('',{stopReason:'aborted',errorMessage:'aborted'});
+        return fauxAssistantMessage('Should not report.');
+      }
+      return fauxAssistantMessage('Acknowledged.');
+    }));
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
+    await theater.send('Start persistent analysis','start-1');
+    await started;
+    // Close host while the analysis task is sleeping on SubmissionSettled and the worker is mid-turn.
+    await theater.close();theater=undefined;
+    // Reopen: the worker reruns and settles, waking the sleeping analysis task to deliver its report once.
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
+    const delivered=await waitFor(l=>l.data?.sender==='Analysis worker'&&l.text.includes('Closing time is 14 minutes.'));
+    assert.equal(delivered.thread,'Theater');
+    assert.equal(lines.filter(l=>l.data?.sender==='Analysis worker'&&l.text.includes('Closing time is 14 minutes.')).length,1);
+    assert.equal(workerAttempts,2);
+    // Turning AI Commander off while a second analysis task is sleeping aborts cleanly without reporting.
+    await theater.send('Start cancelled analysis','start-2');
+    await Promise.all([waitFor(l=>l.event==='agent_reply'&&l.text==='Delegated cancel.'),cancelBegan]);
+    live.playEnabled=false;
+    releaseWorker();
+    await new Promise(r=>setTimeout(r,100));
+    assert.equal(lines.some(l=>l.text.includes('Should not report.')),false);
+    await theater.close();theater=undefined;
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+  }finally{releaseWorker();await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

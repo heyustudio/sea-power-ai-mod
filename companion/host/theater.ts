@@ -29,7 +29,7 @@ import {ReportCursor} from '../shared/report-delta.ts';
 import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
-import {requestDeadlineMs,withModelDeadline} from './model-deadline.ts';
+import {requestDeadlineMs,retryAfterDelayMs,withModelDeadline} from './model-deadline.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
@@ -571,7 +571,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       episode.failures++;
       const signal=AbortSignal.any([w.stop.signal,...[context.abortSignal,playRun.context.abortSignal].filter((s):s is AbortSignal=>!!s)]);
       try{
-        await delay(Math.min(60_000,timing.backoffMs*2**Math.min(episode.failures-1,8)),undefined,{signal});
+        const backoffMs=Math.min(60_000,timing.backoffMs*2**Math.min(episode.failures-1,8));
+        const hintedMs=retryAfterDelayMs(message);
+        const waitMs=hintedMs!==undefined?Math.max(backoffMs,Math.min(60_000,hintedMs)):backoffMs;
+        await delay(waitMs,undefined,{signal});
         const c=await harness.conversation(id,context);if(!c)return;
         while(active()&&!signal.aborted){
           if(!(live.snapshot!.simulation_rate>0)||live.compressionHeld){await once(live,'snapshot',{signal});continue;}
