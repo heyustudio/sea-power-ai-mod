@@ -27,8 +27,10 @@ async function withHost(dir:string,check:(origin:string)=>Promise<void>,staged?:
     const exit=once(child,'exit'),log=createInterface({input:child.stdout});
     try{
       const [line]=await Promise.race([once(log,'line'),exit.then(()=>{throw Error('Host did not start');})]);
-      const match=/^Sea Power Commander: (http:\/\/127\.0\.0\.1:\d+)\/$/.exec(line);assert.ok(match);
-      await check(match[1]);
+      let origin:string;
+      if(staged){const state=JSON.parse(line);assert.equal(typeof state.port,'number');origin=`http://127.0.0.1:${state.port}`;}
+      else{const match=/^Sea Power Commander: (http:\/\/127\.0\.0\.1:\d+)\/$/.exec(line);assert.ok(match);origin=match[1];}
+      await check(origin);
     }finally{log.close();if(staged)child.stdin.end();else child.kill();await exit;}
 }
 const putMode=(origin:string,enabled:boolean)=>fetch(origin+'/api/play',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
