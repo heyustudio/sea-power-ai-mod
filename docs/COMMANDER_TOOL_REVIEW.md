@@ -85,12 +85,14 @@ Immediate movement orders (`return_to_base`, `cancel_rtb`, `return_to_station`, 
 
 ### Fields on each leg
 
+Omit optional leg fields to keep the unit’s current settings unchanged; repeating arrival settings triggers redundant wake notices.
+
 | When | Fields | Meaning |
 | --- | --- | --- |
 | Destination | **Either** a waypoint leg (`point`) **or** `sonobuoy_line` | A point can be coordinates, a published area center, or a current contact estimate. A buoy line is a separate leg form. |
 | Leg start | `speed` | `stop`, `slow`, `half`, `standard`, `full`, `flank`, `reverse`. |
 | Leg start | `altitude_ft` or `vertical` | Aircraft use numeric `altitude_ft` (0–100,000 ft); submarines use depth presets (`vertical`): `surface`, `periscope`, `shallow`, `above_layer`, `below_layer`, `deep`, `very_deep`. These are input bounds, not a promise of platform performance. |
-| Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `emcon` | Optional booleans. The fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence; `false` does not automatically enable emitters. Use explicit sensor settings for that. |
+| Leg completion | `air_radar`, `surface_radar`, `active_sonar`, `emcon` | Optional booleans. The fitted sensor fields explicitly switch on or off. `emcon: true` requests native silence (and retracts towed/dipping sonar); `false` does nothing. Use explicit sensor settings to enable emitters. |
 | Leg completion | `posture` | Stock weapons posture `hold`, `tight`, or `free`, without changing the surface auto-attack override. Put sensor/posture preparation on an earlier leg if it must precede the attack. |
 | Final leg only | `finish` | `return_to_base`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
 | Native attack trigger | `attack` | Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
@@ -146,7 +148,7 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `set_unit_speed` | `speed_knots`; `movement_scope: "formation"` on a leader. |
 | `set_vertical_preset` | `action`: `set_height` or `set_depth`; `preset_id`. |
 | `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
-| `set_emcon`, `silent_running` | `state`: `on` or `off`. |
+| `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters; `off` only clears EMCON without re-enabling sensors. `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
 | `set_submarine_mast` | `action`: `raise` or `lower`. |
 | `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |
 | `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. |
