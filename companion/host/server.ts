@@ -12,7 +12,7 @@ import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {nextMatchSettings,activeRoles,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
-import {defaultProfileSettings} from '../shared/default-profile.ts';
+import {starterProfiles} from '../shared/default-profile.ts';
 import {LiveSession,gamePath,type LiveState} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 import {browserEvents} from './browser-events.ts';
@@ -74,7 +74,7 @@ const cinema=new Cinematic(live,data);await cinema.start();
 const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false,preferOpponent=false;
-try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;saveSnapshots=saved?.saveSnapshots===true;
+try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;live.startAllUnits=saved?.startAllUnits!==false;saveSnapshots=saved?.saveSnapshots===true;
   if(nativeMenu&&typeof saved?.master==='boolean')captureEnabled=saved.master;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
@@ -229,15 +229,16 @@ function snapshotEncoder(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
   };
 }
 const playerSnapshotText=snapshotEncoder(live,playerLosses),opponentSnapshotText=snapshotEncoder(opposing,opponentLosses,'opponent_');
-type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots';
+type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots'|'startAllUnits';
 function savePreference(key:Preference,enabled:boolean,brief=''){
   const ids=[live.state.session,opposing.state.session];
   const save=playWrites.then(async()=>{
     if(key==='opponent'&&!opposing.acceptsOpponent(enabled,brief))throw new CommanderConfigError('An attached mission keeps its opening orders (up to 4,000 characters).');
-    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,[key]:enabled};
+    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,[key]:enabled};
     await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();
     await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
     if(key==='autoExitOnCompletion')live.autoExitOnCompletion=enabled;
+    else if(key==='startAllUnits')live.startAllUnits=enabled;
     else if(key==='saveSnapshots'){
       saveSnapshots=enabled;for(const id of ids)if(id)retention.set(id,enabled);
       live.emit('save_snapshots');
@@ -259,6 +260,7 @@ function nativeState(error?:string){
   const modelName=({provider,model}:{provider:string;model:string})=>models.getModel(provider,model)?.name??model;
   const active=(current:typeof playerCommander.current)=>current?{model:modelName(current.theater),lite:!!current.lite}:undefined;
   const text=JSON.stringify({port:addr.port,master:captureEnabled,player:live.playEnabled,opponent:opposing.playEnabled,
+    startAllUnits:live.startAllUnits,
     current:{player:active(playerCommander.current),opponent:active(opponentCommander.current)},
     cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,lite:lib.lite,
     profiles:lib.profiles.map(({id,name,settings})=>({id,name,model:modelName(settings.theater)})),
@@ -302,9 +304,9 @@ function refreshSetup(providerId?:string,modelId?:string){
     catalogState=(await providerCatalog(models,hasSavedCredentials)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
     if(library.value.profiles.length||library.warning&&!modelId)return;
     const connected=catalogState.filter(p=>p.configured&&(!providerId||p.id===providerId));
-    const settings=defaultProfileSettings(connected,modelId);
-    if(settings){
-      await library.change({revision:library.value.revision,profile:{id:crypto.randomUUID(),name:'Default',settings}});return;
+    const seeded=starterProfiles(connected,modelId);
+    if(seeded){
+      await library.change({revision:library.value.revision,seedProfiles:seeded});return;
     }
     if(modelId)throw new ProfileError(connected.length?'Choose an available model.':'Connect the provider first.');
   }).then(restoreTeamsBeforeMission);catalogWrites=task.catch(()=>{});return task;
@@ -356,13 +358,14 @@ async function nativeRequest(line:string){
       await library.change(v.action==='lite'?{revision:v.revision,side:v.side,lite:v.enabled}:{revision:v.revision,side:v.side,id:v.id});
       restoreTeamsBeforeMission();
       break;
-    case 'player':case 'opponent':case 'cinematic':case 'snapshots':
+    case 'player':case 'opponent':case 'cinematic':case 'snapshots':case 'startAllUnits':
       if(!captureEnabled||typeof v.enabled!=='boolean')throw Error('Enable Commander in Sea Power first.');
       if(v.enabled&&(v.action==='player'||v.action==='opponent'))await validateWorkshopTeam(v.action);
       if(v.action==='player')await savePreference('enabled',v.enabled);
       if(v.action==='opponent')await savePreference('opponent',v.enabled);
       if(v.action==='cinematic')await cinema.set({enabled:v.enabled});
       if(v.action==='snapshots')await savePreference('saveSnapshots',v.enabled);
+      if(v.action==='startAllUnits')await savePreference('startAllUnits',v.enabled);
       break;
     default:throw Error('Unknown Commander setting');
   }
@@ -396,7 +399,7 @@ const listener=createServer(async(req,res)=>{
     if(req.method==='POST'&&(url.pathname==='/api/game/launch'||/^\/api\/scenarios\/[^/]+\/launch$/.test(url.pathname))&&(workshop||!await isDevelopmentGame(game))){
       res.writeHead(409).end('Launch missions in Sea Power. Browser launch is available only in the isolated development environment.');return;
     }
-    if(!captureEnabled&&['/api/play','/api/cinematic','/api/save-snapshots','/api/game/reconnect','/api/theater/prompt'].includes(url.pathname)&&req.method!=='GET'){
+    if(!captureEnabled&&['/api/play','/api/cinematic','/api/save-snapshots','/api/start-all-units','/api/game/reconnect','/api/theater/prompt'].includes(url.pathname)&&req.method!=='GET'){
       res.writeHead(409).end('Enable Commander in Sea Power first.');return;
     }
     if(req.method==='GET'&&url.pathname===companionHealthPath){
@@ -505,10 +508,11 @@ const listener=createServer(async(req,res)=>{
     }
     const changingAutoExit=url.pathname==='/api/auto-exit';
     const changingSnapshots=url.pathname==='/api/save-snapshots';
-    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots)&&req.method==='PUT'){
-      const sharedSetting=changingAutoExit||changingSnapshots,checkOrigin=sharedSetting||req.headers.origin!==undefined;
+    const changingStartAllUnits=url.pathname==='/api/start-all-units';
+    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits)&&req.method==='PUT'){
+      const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits,checkOrigin=sharedSetting||req.headers.origin!==undefined;
       if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
-      if(sharedSetting&&side===opposing){res.writeHead(400).end('This setting applies to both sides');return;}
+      if(sharedSetting&&side===opposing){res.writeHead(400).end(changingStartAllUnits?'This setting applies to the player commander only.':'This setting applies to both sides');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
       if(!sharedSetting&&value.enabled){try{await validateWorkshopTeam(side===opposing?'opponent':'player');}
@@ -519,7 +523,7 @@ const listener=createServer(async(req,res)=>{
         if(nativeMenu)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
         json(playMode(opposing));return;
       }
-      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':'enabled',value.enabled));return;
+      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':changingStartAllUnits?'startAllUnits':'enabled',value.enabled));return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches,recordingActive));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
@@ -581,7 +585,7 @@ const listener=createServer(async(req,res)=>{
         await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?catalogState:{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}
@@ -597,6 +601,8 @@ const listener=createServer(async(req,res)=>{
           if(input.action==='initialize'){
             if(typeof input.provider!=='string'||!input.provider||typeof input.model!=='string'||!input.model)throw new ProfileError('Choose a provider and an available model.');
             await refreshSetup(input.provider,input.model);json(library.value);
+          }else if('seedProfiles' in input){
+            throw new ProfileError('Starter profiles are managed automatically.');
           }
            else {const updated=await library.change(input);restoreTeamsBeforeMission();json(updated);}
         }else if(input.action==='save_endpoint'){
@@ -646,7 +652,7 @@ listener.listen(port,'127.0.0.1',()=>{
     const changed=()=>nativeState();
     const cinemaChanged=()=>{if(cinema.prefs.enabled!==lastCinemaEnabled){lastCinemaEnabled=cinema.prefs.enabled;nativeState();}};
     live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('state',changed);opposing.on('state',changed);
-    live.on('save_snapshots',changed);cinema.on('display',cinemaChanged);
+    live.on('save_snapshots',changed);live.on('start_all_units',changed);cinema.on('display',cinemaChanged);
   }
   if(workshop){
     const input=createInterface({input:process.stdin});

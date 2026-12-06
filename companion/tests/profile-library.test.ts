@@ -4,8 +4,8 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
-import {assignedProfile as assigned,defaults,findProfile,nextMatchSettings,readiness,resolveProfile,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
-import {suggestModel} from '../shared/default-profile.ts';
+import {assignedProfile as assigned,defaults,findProfile,formatReviewMinutes,minutesToSeconds,nextMatchSettings,readiness,resolveProfile,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
+import {starterProfiles,suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
 test('starter choice ranks stable families then falls back to an available chat model',()=>{
@@ -120,4 +120,34 @@ test('Lite belongs to the side, survives restart and stays frozen with the missi
   assert.deepEqual(freezeProfiles(dir,'old',player),defaults);
   freezeProfiles(dir,'new',player);assert.deepEqual(freezeProfiles(dir,'new',defaults),player);
   await assert.rejects(store.change({revision:3,id:'balanced',lite:true,side:'player'}));
+});
+
+test('review interval minute conversion rounds decimals to whole seconds and starter presets seed Aggressive, Balanced, and Cautious',async t=>{
+  assert.equal(minutesToSeconds(5),300);
+  assert.equal(minutesToSeconds(2),120);
+  assert.equal(minutesToSeconds(0.5),30);
+  assert.equal(minutesToSeconds(1.25),75);
+  assert.equal(minutesToSeconds(0.01),1);
+  assert.equal(minutesToSeconds(0),0);
+  assert.equal(minutesToSeconds(-1),0);
+  assert.equal(minutesToSeconds(Number.NaN),0);
+  assert.equal(formatReviewMinutes(300),'5');
+  assert.equal(formatReviewMinutes(90),'1.5');
+  assert.equal(formatReviewMinutes(30),'0.5');
+
+  const dir=await mkdtemp(join(tmpdir(),'commander-starter-presets-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const providers=[{id:'fixture',name:'Fixture',configured:true,methods:[],dynamic:false,models:[{id:'gpt-6.2-terra',name:'Terra',efforts:['default','medium']}]}];
+  const seeded=starterProfiles(providers);assert.ok(seeded);
+  assert.deepEqual(seeded.profiles.map(p=>p.name),['Aggressive','Balanced','Cautious']);
+  const [aggressive,balanced,cautious]=seeded.profiles;
+  assert.equal(seeded.assignedId,balanced.id);
+  assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
+  assert.equal(balanced.settings.theater.instructions,'');
+  assert.ok(cautious.settings.theater.instructions.includes('calculated risk'));
+  const store=await profileLibrary(dir);
+  await store.change({revision:0,seedProfiles:seeded});
+  assert.equal(store.value.profiles.length,3);
+  assert.equal(assignedProfile(store.value,'player').name,'Balanced');
+  assert.equal(assignedProfile(store.value,'opponent').name,'Balanced');
+  await assert.rejects(store.change({revision:1,seedProfiles:seeded}),/empty library/);
 });

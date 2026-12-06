@@ -49,15 +49,29 @@ export async function profileLibrary(directory:string){
     try{library=readLibrary(raw);}catch{warning='Could not read profiles.json. Set up a profile to continue; the original file will be backed up.';console.warn(warning);}
   }
   let writes=Promise.resolve();
-  function change(input:{revision:number;profile?:NamedProfile;side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string;lite?:boolean}){
+  function change(input:{revision:number;profile?:NamedProfile;seedProfiles?:{profiles:NamedProfile[];assignedId:string};side?:CommanderSide;sides?:CommanderSide[];id?:string;deleteId?:string;lite?:boolean}){
     const operation=writes.then(async()=>{
       if(input.revision!==library.revision)throw new ProfileError('Profiles changed. Reload the library before saving.');
       const next=structuredClone(library);
       const targets=input.sides??(input.side===undefined?[]:[input.side]);
       if(!Array.isArray(targets)||targets.some(s=>!sides.includes(s))||new Set(targets).size!==targets.length||input.sides!==undefined&&input.side!==undefined)throw new ProfileError('Choose valid commander sides.');
-      if(input.lite!==undefined){
+      if(input.seedProfiles!==undefined){
+        if(next.profiles.length||input.profile||input.deleteId||input.id||input.lite!==undefined||targets.length)throw new ProfileError('Starter profiles can only initialize an empty library.');
+        if(!input.seedProfiles||typeof input.seedProfiles!=='object'||Array.isArray(input.seedProfiles))throw new ProfileError('Invalid starter profiles.');
+        const {profiles:seeded,assignedId}=input.seedProfiles;
+        if(!Array.isArray(seeded)||!seeded.length||!seeded.every(p=>validProfileShape(p)))throw new ProfileError('Invalid starter profiles.');
+        const seenNames=new Set<string>(),seenIds=new Set<string>();
+        for(const p of seeded){
+          const key=p.name.trim().toLowerCase();
+          if(seenNames.has(key)||seenIds.has(p.id))throw new ProfileError('Starter profiles must have distinct names and IDs.');
+          seenNames.add(key);seenIds.add(p.id);
+          next.profiles.push({...p,name:p.name.trim(),settings:normalizeSavedSettings(p.settings)});
+        }
+        if(!findProfile(next,assignedId))throw new ProfileError('Choose a starter profile to assign.');
+        next.assigned={player:assignedId,opponent:assignedId};
+      }else if(input.lite!==undefined){
         if(!next.profiles.length)throw new ProfileError('Connect a provider first.');
-        if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Lite mode.');
+        if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Single Commander mode.');
         next.lite??={player:false,opponent:false};
         for(const side of targets)next.lite[side]=input.lite;
       }else if(input.deleteId!==undefined){

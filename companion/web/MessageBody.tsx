@@ -13,7 +13,7 @@ export function MessageText(props:{text:string}){
   </>;
 }
 
-export function MessageBody(props:{message:ChatMessage;original?:string}){
+export function MessageBody(props:{message:ChatMessage;original?:string;showTechnical?:boolean}){
   const packet=()=>props.message.packet;
   const assignment=()=>{const p=packet();return p?.kind==='assignment'?p:undefined;};
   const analysis=()=>{const p=packet();return p?.kind==='analysis'?p:undefined;};
@@ -32,7 +32,7 @@ export function MessageBody(props:{message:ChatMessage;original?:string}){
           <dt>Result</dt><dd><MessageText text={a().result}/></dd>
         </>}</Show>
       </dl>
-      <Show when={props.original!==undefined}><details onToggle={e=>setShowRaw(e.currentTarget.open)}><summary>Original packet</summary>
+      <Show when={props.showTechnical&&props.original!==undefined}><details onToggle={e=>setShowRaw(e.currentTarget.open)}><summary>Original packet</summary>
         <Show when={showRaw()}><pre>{props.original}</pre></Show>
       </details></Show>
     </div>

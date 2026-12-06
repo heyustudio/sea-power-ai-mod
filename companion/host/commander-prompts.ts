@@ -19,9 +19,9 @@ const referenceLookup=`Use lookup_reference for missing Sea Power platform or we
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
 const radioStyle=`Make your final reply a short radio report for the player's command staff. Keep it in character and leave tool names, payloads, and internal reasoning out of the report.`;
 const playerControlledBase=`Units with commander: "Player" (and their flight decks) are under direct player control and cannot receive AI orders; existing orders continue. Coordinate your remaining units around the player`;
-const playerControlledTheater=`${playerControlledBase}, and resume commanding or assigning units if the player returns them to Theater.`;
+const playerControlledTheater=`${playerControlledBase}, and command or assign units if the player delegates them to Theater.`;
 const playerControlledTask=`${playerControlledBase}.`;
-const playerControlledLite=`${playerControlledBase}, and resume commanding units if the player returns them to Theater.`;
+const playerControlledLite=`${playerControlledBase}, and command units if the player delegates them to Theater.`;
 
 // Native work: deck orders belong to Theater and Lite; maneuver orders belong to Task and Lite.
 const unitOrders=`Use the unit ID as actor_id, the current link_id, and advertised actions, IDs and choices. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.`;

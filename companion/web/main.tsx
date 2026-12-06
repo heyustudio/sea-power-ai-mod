@@ -43,6 +43,7 @@ const ActionCatalog=import.meta.env.MODE==='development'?lazy(()=>import('./Acti
 const playerPages=[['live','Play'],['replays','Replays'],['commanders','Commanders']] as const;
 const pages=development?[...playerPages,['catalog','Catalog']] as const:playerPages;
 const clockKey='sea-power.clock-mode';
+const technicalKey='sea-power.technical-details';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
 const disconnectReason=(code?:string)=>{
@@ -118,6 +119,9 @@ function Workspace(props:{onStop:()=>void}){
   let savedClock:string|null=null;try{savedClock=localStorage.getItem(clockKey);}catch{/* Browser storage is optional. */}
   const [clockMode,setClockMode]=createSignal<ClockMode>(savedClock==='zulu'||savedClock==='local'?savedClock:'elapsed');
   function changeClock(mode:ClockMode){setClockMode(mode);try{localStorage.setItem(clockKey,mode);}catch{/* Applies for this page. */}}
+  let savedTechnical:string|null=null;try{savedTechnical=localStorage.getItem(technicalKey);}catch{/* Browser storage is optional. */}
+  const [showTechnical,setShowTechnical]=createSignal(savedTechnical==='true');
+  function toggleTechnical(){const next=!showTechnical();setShowTechnical(next);try{localStorage.setItem(technicalKey,String(next));}catch{/* Applies for this page. */}}
   const [replayClocks,setReplayClocks]=createSignal<Record<number,ClockChange[]>>({}),[tacviewClock,setTacviewClock]=createSignal<MissionClock>();
   const [replayMissions,setReplayMissions]=createSignal<Trace['missions']>({});
   const replayMission=()=>replayMissions()[scene()];
@@ -200,7 +204,7 @@ function Workspace(props:{onStop:()=>void}){
   const [saveSnapshots,setSaveSnapshots]=createSignal<boolean>(),[savingSnapshots,setSavingSnapshots]=createSignal(false),[snapshotsError,setSnapshotsError]=createSignal('');
   async function snapshotPreference(enabled:boolean){setSavingSnapshots(true);setSnapshotsError('');
     try{const r=await fetch('/api/save-snapshots',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
-    catch{setSnapshotsError('Could not save snapshot preference.');}finally{setSavingSnapshots(false);}}
+    catch{setSnapshotsError('Could not save tactical replay preference.');}finally{setSavingSnapshots(false);}}
   async function setPlay(enabled:boolean){setSavingPlay(true);setPlayError('');try{const r=await fetch('/api/play',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}catch{setPlayError('Could not change AI Commander mode.');}finally{setSavingPlay(false);}}
   async function setOpponentPlay(enabled:boolean){
     setOpponentBusy(true);setOpponentError('');
@@ -420,7 +424,7 @@ function Workspace(props:{onStop:()=>void}){
   async function removeReplay(entry:SavedRecording){
     if(deletingReplay())return;
     const {id,player,opponent}=entry,recorded=player||opponent;
-    const detail=recorded?'This permanently deletes the companion recording, including snapshots from both sides if present. Sea Power’s Tacview file is kept.'
+    const detail=recorded?'This permanently deletes the recorded replay, including tactical maps from both sides if present. Sea Power’s Tacview file is kept.'
       :'This removes the imported copy from the replay library. The original files are kept.';
     if(!window.confirm(`Delete “${entry.title}”?\n\n${detail}`))return;
     setDeletingReplay(id);setNotice('');
@@ -491,7 +495,7 @@ function Workspace(props:{onStop:()=>void}){
    const playerControl=()=><LiveToggle control="player" pressed={captureEnabled()&&playEnabled()} disabled={!captureEnabled()||streamDown()||savingPlay()} onToggle={setPlay}/>;
    const cinemaControl=()=><LiveToggle control="cinematic" pressed={captureEnabled()&&film()?.enabled} disabled={!captureEnabled()||savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
    const snapshotsControl=()=><LiveToggle control="snapshots" pressed={captureEnabled()&&saveSnapshots()} disabled={!captureEnabled()||savingSnapshots()||streamDown()}
-    title="Save side-specific battlefield picture for replay (~300 MB/hr per recorded side)" onToggle={snapshotPreference}/>;
+    title="Record side-specific tactical map for replay (~300 MB/hr per recorded side)" onToggle={snapshotPreference}/>;
    const opponentControl=()=><LiveToggle control="opponent" pressed={captureEnabled()&&opponentEnabled()} disabled={!captureEnabled()||streamDown()||opponentBusy()}
     onToggle={enabled=>{if(enabled&&!opponent().briefing){setOpponentError('');setEditingOpponent(v=>!v);}else void setOpponentPlay(enabled);}}/>;
   return <main style={{'--player-ink':sideColors.player,'--opponent-ink':sideColors.opponent}} classList={{'map-fullscreen':mapFull(),'opponent-view':activeSide()==='opponent'}}><header class="topbar bolted-panel"><strong class="app-brand"><i class="app-icon" aria-hidden="true"/><span>SEA POWER COMMANDER</span></strong>
@@ -504,14 +508,14 @@ function Workspace(props:{onStop:()=>void}){
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
        <Show when={!referencePage()&&!showSetup()&&replayHasPicture()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
         <Show when={page()==='live'&&!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
-        <CompanionMenu autoExit={streamDown()?undefined:autoExit()} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
+        <CompanionMenu autoExit={streamDown()?undefined:autoExit()} showTechnical={showTechnical()} onToggleTechnical={toggleTechnical} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean bolted-panel" id="mission-map" hidden={!showMap()}>
     <div ref={node} class="chart"/>
      <Show when={!chartError()} fallback={<p class="map-error">The map requires WebGL. Messages and replays are still available.</p>}><Show when={showMap()}>
        <div class="mapbar"><Show when={match()&&counts()[0]>0&&counts()[1]>0}><div class="map-sources" role="group" aria-label="Map source">
-         <button type="button" aria-pressed={source()==='snapshot'} onClick={()=>{setObject('');setSource('snapshot');}}>Snapshot</button>
+         <button type="button" aria-pressed={source()==='snapshot'} onClick={()=>{setObject('');setSource('snapshot');}}>Side plot</button>
          <button type="button" aria-pressed={source()==='tacview'} onClick={()=>{setObject('');setSource('tacview');}}>Tacview</button>
       </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><HugeiconsIcon icon={FocusIcon} aria-hidden="true"/></IconButton>
         <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<HugeiconsIcon icon={FullScreenIcon} aria-hidden="true"/>}><HugeiconsIcon icon={SquareArrowShrink01Icon} aria-hidden="true"/></Show></IconButton>
@@ -537,7 +541,7 @@ function Workspace(props:{onStop:()=>void}){
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
              <label for="opposing-orders">Opposing orders (optional)</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
               placeholder="Give the opposing commander its objective and limits." onInput={e=>setOpponentBrief(e.currentTarget.value)}/>
-              <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()}>Enable Opponent AI</button></div>
+              <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()}>Enable Opponent commander</button></div>
           </form></Show>
            <Show when={playError()||opponentError()||filmError()||snapshotsError()}><p class="inline-error" role="alert">{playError()||opponentError()||filmError()||snapshotsError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
@@ -557,12 +561,12 @@ function Workspace(props:{onStop:()=>void}){
          </Show>
         </Show></Show>
       </div>}>
-           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} owners={viewOwners()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime}/>}
+           {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} owners={viewOwners()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime} showTechnical={showTechnical()}/>}
      </Show>
         </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
       <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
-        opposing={replaySide()==='opponent'} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
+        opposing={replaySide()==='opponent'} showTechnical={showTechnical()} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
        onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()}
        findingTacview={indexed()&&findingTacview()&&!counts()[0]} missingTacview={indexed()&&!!match()?.capture&&!counts().some(Boolean)&&!attachingTacview()&&!findingTacview()}
@@ -577,7 +581,7 @@ function Workspace(props:{onStop:()=>void}){
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
          onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        </div></div></Show></Show>
-      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
+      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`} showTechnical={showTechnical()}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
      <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel" ref={el=>{el.addEventListener('wheel',onFooterWheel,{passive:false});onCleanup(()=>el.removeEventListener('wheel',onFooterWheel));}}><div class="transport">

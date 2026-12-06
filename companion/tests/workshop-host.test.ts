@@ -65,7 +65,10 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   await post('/api/providers',{action:'cancel',id:login.id});
   const {provider}=await post('/api/providers',{action:'save_endpoint',url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
   do{state=await next();}while(!state.profiles.length);
-  assert.equal(state.profiles.length,1);assert.equal(state.profiles[0].name,'Default');assert.equal(state.assigned.player,state.assigned.opponent);
+  assert.equal(state.profiles.length,3);assert.deepEqual(state.profiles.map((p:{name:string})=>p.name),['Aggressive','Balanced','Cautious']);
+  const balanced=state.profiles.find((p:{name:string})=>p.name==='Balanced');assert.ok(balanced);
+  assert.equal(state.assigned.player,balanced.id);assert.equal(state.assigned.opponent,balanced.id);
+  assert.equal(state.startAllUnits,true);
   assert.equal(state.readiness.player,'ready');assert.equal(state.player,false);assert.equal(state.opponent,false);
   const role={...defaults.theater,provider,model:'fixture',effort:'default'};
   const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,fleet:role,strike:{inheritFleet:true as const,instructions:''},submarine:{inheritFleet:true as const,instructions:''}}};
@@ -74,6 +77,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   send({action:'opponent',enabled:true});assert.equal((await next()).opponent,true);
   assert.equal((await put('/api/cinematic',{enabled:true})).status,200);assert.equal((await next()).cinematic,true);
   send({action:'snapshots',enabled:true});assert.equal((await next()).snapshots,true);
+  send({action:'startAllUnits',enabled:false});assert.equal((await next()).startAllUnits,false);
   send({action:'profile',revision:state.revision,side:'player',id:profile.id});state=await next();assert.equal(state.assigned.player,profile.id);
   send({action:'lite',revision:state.revision,side:'player',enabled:true});assert.equal((await next()).lite.player,true);
   send({action:'master',enabled:false});do{state=await next();}while(state.master);
@@ -86,7 +90,8 @@ test('Workshop: replay-only startup, native and browser controls, private origin
       if(!line.startsWith('{'))continue;
       const restored=JSON.parse(line);assert.equal(restored.master,true);assert.equal(restored.player,false);
       assert.equal(restored.opponent,true);assert.equal(restored.cinematic,true);assert.equal(restored.snapshots,true);
-      assert.equal(restored.lite.player,true);assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,2);break;
+      assert.equal(restored.startAllUnits,false);
+      assert.equal(restored.lite.player,true);assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,4);break;
     }
   }finally{again.stdin.end();assert.deepEqual(await closed,[0,null]);}
 });

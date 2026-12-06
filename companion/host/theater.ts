@@ -718,7 +718,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const knownOwnUnits=new Set<string>(snapshot.own_units.filter((u:Row)=>!isSpottingAircraft(u)).map((u:Row)=>u.actor_id));
   const pendingPlayerTaken=new Set<string>(),pendingPlayerReturned=new Set<string>();
   const pendingGroupLosses=new Map<ConversationId,{group:Assignment;lost:Set<string>;ended:boolean}>();
-  const playerControlEvent=(s:Row,kind:'player_took_control'|'player_returned_control',id:string,extra:Row={}):MissionEvent=>{
+  let theaterIdleNoUnits=false;
+  const playerControlEvent=(s:Row,kind:'player_took_control'|'player_delegated_control',id:string,extra:Row={}):MissionEvent=>{
     const u=s.own_units.find((x:Row)=>x.actor_id===id);
     return {kind,simulation_s:s.simulation_s,actor_id:id,...(u?.identity?.display_name?{name:u.identity.display_name}:{}),
       ...(u?.tactical_state?.flight_deck?{includes_flight_deck:true}:{}),...extra};
@@ -790,9 +791,24 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         }));
       }
     }
-    for(const id of returned)theaterTriggers.push(playerControlEvent(s,'player_returned_control',id));
-    if(theaterTriggers.length)
-      await deliver(root,'Theater',reviewPrompt(true,false,theaterTriggers,undefined,[],reviewMode),`${key}-theater`,'Game events',epoch,{triggers:theaterTriggers});
+    for(const id of returned)theaterTriggers.push(playerControlEvent(s,'player_delegated_control',id));
+    if(theaterTriggers.length){
+      const needsReport=returned.length>0&&(!cursors.has(root.id)||theaterIdleNoUnits);
+      const roster=needsReport?await current():undefined;
+      const latest=missionEvents.cursor,generation=clock.generation;
+      const update=needsReport?prepareReport(root.id,s,roster!,cursors.get(root.id)?.sequence):undefined;
+      if(returned.length>0)theaterIdleNoUnits=false;
+      await deliver(root,'Theater',reviewPrompt(true,false,theaterTriggers,update?.packet,[],reviewMode),`${key}-theater`,'Game events',epoch,{
+        triggers:theaterTriggers,
+        ...(update?{placed:()=>{
+          if(!playing(epoch))return;
+          update.placed();
+          eventCursors.set(root.id,latest);
+          const interval=reviewInterval('theater');
+          if(clock.generation===generation)clock.schedule(root.id,wallSeconds(),interval,s.simulation_s,rosterInterval(roster!),roster!.length+1);
+        }}:{}),
+      });
+    }
   }
   const brief=snapshot.mission_briefing;
   let missionOpening=lite?openingMarker+[...new Set([live.state.title,live.state.description||brief?.scenario_description_chunks?.join(''),
@@ -871,11 +887,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           tickAgain=true;return true;
         };
         const snapUnits=new Map<string,Row>(snap.own_units.map((u:Row)=>[u.actor_id,u]));
+        let liveOwnCount=0,aiDelegatedCount=0;
+        for(const u of snap.own_units){
+          if(u.tactical_state?.damage_state==='destroyed')continue;
+          liveOwnCount++;
+          if(u.player_controlled!==true)aiDelegatedCount++;
+        }
+        const allPlayerControlled=!live.opposing&&liveOwnCount>0&&aiDelegatedCount===0;
         const operationalRoster=roster.filter(g=>hasOperationalUnits(snap,g,snapUnits));
         const now=wallSeconds(),activeCount=operationalRoster.length+1,baseReviewInterval=rosterInterval(operationalRoster),generation=clock.generation;
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
+          if(isTheater&&allPlayerControlled){theaterIdleNoUnits=true;pausedOrders.delete(id);clock.forget(id);continue;}
+          if(isTheater)theaterIdleNoUnits=false;
           if(!isTheater&&!hasOperationalUnits(snap,group,snapUnits)){pausedOrders.delete(id);clock.forget(id);continue;}
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
@@ -889,6 +914,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
+          if(isTheater&&allPlayerControlled&&operationalRoster.length===0){eventCursors.set(id,missionEvents.cursor);continue;}
           const name=group?.name??'Theater',interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           if(!playing(epoch)||live.compressionHeld)break;
           const s=fresh();if(s.simulation_rate<=0)break;

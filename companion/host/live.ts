@@ -35,7 +35,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-34';
+export const bridgeRevision='companion-35';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -72,13 +72,19 @@ export class LiveSession extends EventEmitter{
   private promptInFlight?:LiveSession['wire'];
   onCommanderPrompt?: (text:string,id:string,current:()=>boolean)=>Promise<CommanderPromptRejection|undefined>;
   private autoExit=false;
+  private delegateAllAtStart=true;
   get autoExitOnCompletion(){return this.autoExit;}
   set autoExitOnCompletion(enabled:boolean){
     if(this.opposing||this.autoExit===enabled)return;
     this.autoExit=enabled;this.syncPlayerMode();this.emit('auto_exit');
   }
+  get startAllUnits(){return this.delegateAllAtStart;}
+  set startAllUnits(enabled:boolean){
+    if(this.opposing||this.delegateAllAtStart===enabled)return;
+    this.delegateAllAtStart=enabled;this.syncPlayerMode();this.emit('start_all_units');
+  }
   private syncPlayerMode(){if(this.wire?.authenticated){
-    try{this.wire.sendPlayerMode(this.enabled,this.autoExit);}catch{this.drop();this.disconnected('disconnected');}
+    try{this.wire.sendPlayerMode(this.enabled,this.autoExit,this.delegateAllAtStart);}catch{this.drop();this.disconnected('disconnected');}
   }}
   private opponentBrief='';
   private opponentStarted=false;

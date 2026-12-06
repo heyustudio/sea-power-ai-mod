@@ -156,6 +156,54 @@ internal static class PlayerUnitControlChecks
         Check(broker.ApplyNext(2200) && broker.TryTakeFeedback(out var allowedFb) && allowedFb!=null && allowedFb.Stage==FeedbackStage.TaskAdmitted,
             "Broker admits AI command once player returns control");
 
+        // 4. DefaultToAi=false (opt-in delegation): units start under player control (even before first Observe),
+        // pre-start toggle applies immediately, post-start toggle waits for next mission, aircraft launched from
+        // a delegated deck inherit AI control, and explicit manual takeover is never reverted by deck propagation.
+        var optIn=new PlayerUnitControl();
+        Check(optIn.SetDefaultToAi(false),"SetDefaultToAi(false) applies before mission starts");
+        Check(optIn.IsExcluded("opt-cvn") && optIn.IsAnyExcluded(new[]{"opt-cvn","opt-ship"}),"Units report excluded before first Observe when DefaultToAi is false");
+        var optCvn=Unit("opt-cvn",UnitKind.Surface);
+        var optShip=Unit("opt-ship",UnitKind.Surface);
+        var optSnap0=Snap(1,1,0,new[]{optCvn,optShip});
+        optIn.Observe(optSnap0);
+        Check(optCvn.PlayerControlled && optShip.PlayerControlled,"Units start under player control when DefaultToAi is false");
+
+        // Flipping back at t=0 before manual override re-applies immediately.
+        Check(optIn.SetDefaultToAi(true),"Pre-start toggle applies at t=0");
+        var optSnap0b=Snap(1,2,0,new[]{Unit("opt-cvn",UnitKind.Surface),Unit("opt-ship",UnitKind.Surface)});
+        optIn.Observe(optSnap0b);
+        Check(!optSnap0b.OwnUnits[0].PlayerControlled && !optSnap0b.OwnUnits[1].PlayerControlled,"Pre-start toggle restores AI delegation immediately");
+
+        Check(optIn.SetDefaultToAi(false),"Pre-start toggle back to opt-in applies at t=0");
+        var optSnap1=Snap(1,3,5,new[]{Unit("opt-cvn",UnitKind.Surface),Unit("opt-ship",UnitKind.Surface)});
+        optIn.Observe(optSnap1);
+        Check(optSnap1.OwnUnits[0].PlayerControlled && optSnap1.OwnUnits[1].PlayerControlled,"Mission begins with units under player control");
+
+        // Post-start toggle does not hijack active units; waits until Clear().
+        Check(!optIn.SetDefaultToAi(true),"Post-start toggle defers to next mission");
+        var optSnap2=Snap(1,4,6,new[]{Unit("opt-cvn",UnitKind.Surface),Unit("opt-ship",UnitKind.Surface)});
+        optIn.Observe(optSnap2);
+        Check(optSnap2.OwnUnits[0].PlayerControlled && optSnap2.OwnUnits[1].PlayerControlled,"Active mission keeps current player control after mid-mission toggle");
+
+        // Delegating the carrier lets aircraft launched from it inherit AI control even while defaultToAi is false,
+        // while an explicit manual takeover on a spotting aircraft is NOT reverted by subsequent takeoff propagation.
+        optIn.SetExcluded(new[]{"opt-cvn"},false);
+        optIn.SetExcluded(new[]{"opt-air-manual"},true);
+        optIn.RecordDeckLaunchAircraft("opt-cvn","opt-air-1");
+        optIn.RecordDeckLaunchAircraft("opt-cvn","opt-air-manual");
+        var optSnap3=Snap(1,5,10,new[]{Unit("opt-cvn",UnitKind.Surface),Unit("opt-ship",UnitKind.Surface),Unit("opt-air-1",UnitKind.Aircraft),Unit("opt-air-manual",UnitKind.Aircraft)},new[]{
+            new BattlefieldEvent {Sequence=1,SimulationSeconds=10,Kind="own_aircraft_took_off",ActorId="opt-air-manual",DeckActorId="opt-cvn"}
+        });
+        optIn.Observe(optSnap3);
+        Check(!optSnap3.OwnUnits[0].PlayerControlled && optSnap3.OwnUnits[1].PlayerControlled && !optSnap3.OwnUnits[2].PlayerControlled && optSnap3.OwnUnits[3].PlayerControlled,
+            "Delegated deck propagates AI to new aircraft without overriding explicit manual player takeover");
+
+        // Clear() on mission unload adopts the deferred next-mission default (true).
+        optIn.Clear();
+        var optSnapNext=Snap(2,1,0,new[]{Unit("opt-cvn",UnitKind.Surface)});
+        optIn.Observe(optSnapNext);
+        Check(!optSnapNext.OwnUnits[0].PlayerControlled,"Clear() adopts next-mission DefaultToAi=true");
+
         Console.WriteLine("Player unit control exclusion invariants passed (authored, offline).");
     }
 }

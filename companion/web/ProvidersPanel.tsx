@@ -35,9 +35,11 @@ function EndpointForm(props:{provider?:ProviderChoice;done:(id:string)=>Promise<
     <h3>{initial?'Endpoint settings':'Add endpoint URL'}</h3><p>{initial?'Profiles use this server address. To change servers, add a new endpoint and select it in the profile.':'Connect a local or hosted OpenAI-compatible endpoint. Saving reads its model list.'}</p>
     <label class="provider-field">API base URL<input required autofocus type="url" readOnly={!!initial} value={url()} placeholder="http://localhost:8080/v1" onInput={e=>setUrl(e.currentTarget.value)}/></label>
     <label class="provider-field">API key (optional)<input type="password" autocomplete="off" placeholder={initial?'Leave blank to keep the saved key':''} value={key()} onInput={e=>setKey(e.currentTarget.value)}/></label>
-    <label class="provider-field">Context window (tokens)<input type="number" min="2" step="1" placeholder="Auto" value={windowSize()??''} onInput={e=>setWindowSize(e.currentTarget.value===''?undefined:e.currentTarget.valueAsNumber)}/></label>
-    <small>Auto uses each model’s reported limit, or 32,768 tokens if unknown.</small>
-    <label class="provider-field">Reasoning control<select value={reasoning()} onChange={e=>setReasoning(e.currentTarget.value as EndpointConfig['reasoning'])}><option value="server">Server default</option><option value="openai">OpenAI reasoning effort</option><option value="qwen">Qwen chat template (off / low to enable)</option></select></label>
+    <details class="profile-advanced"><summary>Advanced endpoint options</summary>
+      <label class="provider-field">Context window (tokens)<input type="number" min="2" step="1" placeholder="Auto" value={windowSize()??''} onInput={e=>setWindowSize(e.currentTarget.value===''?undefined:e.currentTarget.valueAsNumber)}/></label>
+      <small>Auto uses each model’s reported limit, or 32,768 tokens if unknown.</small>
+      <label class="provider-field">Reasoning control<select value={reasoning()} onChange={e=>setReasoning(e.currentTarget.value as EndpointConfig['reasoning'])}><option value="server">Server default</option><option value="openai">OpenAI reasoning effort</option><option value="qwen">Qwen chat template (off / low to enable)</option></select></label>
+    </details>
     <Show when={error()}><p role="alert">{error()}</p></Show><button class="primary" disabled={busy()}>{busy()?'Reading models…':'Save endpoint and load models'}</button>
   </form>;
 }
@@ -185,6 +187,6 @@ export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Prom
         <div class="provider-actions"><button type="button" disabled={busy()} onClick={()=>void run('cancel')}>Cancel</button>
           <Show when={s().prompt}><button class="primary provider-continue" type="submit" disabled={busy()}>Continue</button></Show></div>
       </form>}</Show>
-    </>}</Show><Show when={message()||tested()||busy()}><p role="status">{message()||(tested()?`Tested: ${tested()} · fixture tool call passed.`:'Working…')}</p></Show></Show>
+    </>}</Show><Show when={message()||tested()||busy()}><p role="status">{message()||(tested()?`Tested: ${tested()} · connection check passed.`:'Working…')}</p></Show></Show>
   </section>;
 }

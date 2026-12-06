@@ -40,7 +40,7 @@ test('player-controlled units stay separate in formation checks, prompts, events
     assert.match(text,/commander: "Player"/);
   for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true),liteTheaterPolicy(true)])
     assert.doesNotMatch(text,/commander: "Player"/);
-  assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Excluded from AI');
+  assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Player controlled');
 });
 
 test('excluding a unit removes it from AI ownership, notifies affected commanders, blocks AI orders, and returns it to Theater on uncheck',{timeout:10000},async()=>{
@@ -174,12 +174,12 @@ test('excluding a unit removes it from AI ownership, notifies affected commander
     live.emit('snapshot',live.snapshot);
     await waitForReply('Theater',3);
 
-    const theaterReturn=theaterPrompts.find(p=>p.startsWith('Event notice\n')&&p.includes('player_returned_control'));
-    assert.ok(theaterReturn,'Theater receives structured Event notice when player returns ship-1');
+    const theaterReturn=theaterPrompts.find(p=>p.startsWith('Event notice\n')&&p.includes('player_delegated_control'));
+    assert.ok(theaterReturn,'Theater receives structured Event notice when player delegates ship-1');
     assert.deepEqual(parseNotice(theaterReturn!),{
       scheduled_review_due:false,
       triggering_events:[
-        {kind:'player_returned_control',simulation_s:46,actor_id:'ship-1',name:'USS Spruance'},
+        {kind:'player_delegated_control',simulation_s:46,actor_id:'ship-1',name:'USS Spruance'},
       ],
     });
     assert.deepEqual(wireCommands,['speed:ship-2','speed:ship-1'],'Theater can command ship-1 once returned');
