@@ -12,7 +12,7 @@ import {streamSimple} from '@earendil-works/pi-ai/api/openai-responses';
 import {normalizeContext} from '@earendil-works/pi-ai/utils/transcript';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {withModelDeadline,deadlineError} from '../host/model-deadline.ts';
+import {withModelDeadline,deadlineError,parseRetryAfterMs} from '../host/model-deadline.ts';
 import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -91,4 +91,57 @@ test('successive failures back off, late tool calls are dropped, and suspension 
     assert.deepEqual(live.chat.filter(l=>l.event==='agent_status').map(l=>l.data?.state),['delayed','timed_out']);
     assert.equal(live.chat.filter(l=>l.data?.sender==='Recovery').length,2);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('parseRetryAfterMs parses retry-after-ms, seconds, and HTTP dates',()=>{
+  const now=Date.UTC(2026,11,6,12,0,0);
+  assert.equal(parseRetryAfterMs({'Retry-After-Ms':'250','Retry-After':'5'},now),250);
+  assert.equal(parseRetryAfterMs({'retry-after':'1.5'},now),1500);
+  assert.equal(parseRetryAfterMs({'retry-after':'Sun, 06 Dec 2026 12:00:07 GMT'},now),7000);
+  assert.equal(parseRetryAfterMs({'retry-after':'Sun, 06 Dec 2026 11:59:55 GMT'},now),0);
+  assert.equal(parseRetryAfterMs({'retry-after':'nonsense'},now),undefined);
+  assert.equal(parseRetryAfterMs({},now),undefined);
+});
+
+test('requestHealth honors HTTP 429 Retry-After headers before dispatching recovery review',{timeout:10_000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-retry-after-'));await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);
+  live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'retry-after'};live.playEnabled=true;
+  live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]};
+  const requestTimes:number[]=[];
+  const sse=(event:string,data:object)=>`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const server=createServer((req,res)=>{
+    requestTimes.push(performance.now());
+    req.resume();
+    if(requestTimes.length===1){
+      res.writeHead(429,{'content-type':'application/json','retry-after-ms':'180'});
+      res.end(JSON.stringify({error:{message:'Rate limit reached'}}));
+      return;
+    }
+    const item={id:'msg-1',type:'message',status:'completed',role:'assistant',content:[{type:'output_text',text:'Recovered after throttle.',annotations:[]}]};
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    res.end([
+      sse('response.output_item.added',{type:'response.output_item.added',output_index:0,item:{...item,status:'in_progress',content:[]}}),
+      sse('response.output_text.delta',{type:'response.output_text.delta',item_id:'msg-1',output_index:0,content_index:0,delta:'Recovered after throttle.'}),
+      sse('response.output_item.done',{type:'response.output_item.done',output_index:0,item}),
+      sse('response.completed',{type:'response.completed',response:{id:'resp-ok',status:'completed',output:[item],usage:{input_tokens:10,output_tokens:5,total_tokens:15}}}),
+    ].join(''));
+  });
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  t.after(async()=>{server.closeAllConnections();server.close();await live.close();await rm(dir,{recursive:true,force:true});});
+  const addr=server.address();assert.ok(addr&&typeof addr!=='string');
+  const models=createModels();models.setProvider(githubCopilotProvider());
+  const base=models.getModels('github-copilot').find(m=>m.api==='openai-responses')!;
+  const model={...base,id:defaults.theater.model,api:'openai-responses' as const,baseUrl:`http://127.0.0.1:${addr.port}`};
+  const origGetModel=models.getModel.bind(models);
+  models.getModel=(p,id)=>id===defaults.theater.model?model:origGetModel(p,id);
+  models.streamSimple=(_,context,options)=>streamSimple(model,normalizeContext(context),{...options,apiKey:'loopback-fixture'});
+  const lines:ChatLine[]=[];live.on('chat',l=>lines.push(l));
+  const theater=await openTheater(live,dir,models,defaults,'retry-after',()=>0,{deadlineMs:4000,delayedMs:2000,backoffMs:20});
+  t.after(()=>theater.close());
+  await theater.send('Check status.','begin');
+  while(!lines.some(l=>l.event==='agent_reply'&&l.text==='Recovered after throttle.'))await once(live,'chat',{signal:t.signal});
+  assert.equal(requestTimes.length,2);
+  assert.ok(requestTimes[1]-requestTimes[0]>=160,`expected Retry-After delay (>=160ms), got ${Math.round(requestTimes[1]-requestTimes[0])}ms`);
+  assert.equal(lines.filter(l=>l.data?.state==='recovered').length,1);
 });

@@ -1,12 +1,13 @@
-import {AssistantEntry,configure,defineDoc,defineExtension,defineTask,defineTool,type AgentChange,type ConversationId,type TaskId,type Tx} from '@earendil-works/pi-durable';
+import {AssistantEntry,SubmissionSettled,configure,defineDoc,defineExtension,defineTask,defineTool,type AgentChange,type ConversationId,type SettledSubmissionRecord,type TaskId,type Tx} from '@earendil-works/pi-durable';
 import {obj,str} from '@earendil-works/pi-schema';
 
 export const workerOwner=defineDoc<{requester?:ConversationId}>({kind:'commander.analysis-owner',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({}),checkpointWhen:()=>false});
 const launchedJob=defineDoc<{id?:TaskId<null>}>({kind:'commander.analysis-launch',version:1,scope:'task',initial:()=>({}),checkpointWhen:()=>false});
 
 type Job={question:string};
-type Phase={phase:'start'}|{phase:'analyze';worker:ConversationId}|{phase:'report';text:string};
+type Phase={phase:'start'}|{phase:'analyze';worker:ConversationId}|{phase:'collect';worker:ConversationId}|{phase:'report';text:string};
 const analysisKind='commander.analysis';
+const signalKey='done';
 
 /** Restore the worker's model settings before a pending analysis turn can resume. */
 export async function restoreAnalysisWorkers(tx:Tx,agent:AgentChange){
@@ -21,6 +22,16 @@ export async function restoreAnalysisWorkers(tx:Tx,agent:AgentChange){
   }
 }
 
+async function settledText(tx:Tx,settled:SettledSubmissionRecord|undefined){
+  if(!settled)return 'Analysis worker could not finish.';
+  if(settled.status==='done'&&settled.type==='input'){
+    const answer=await tx.entry(AssistantEntry,settled.answer);
+    const text=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.flatMap(b=>b.type==='text'?[b.text]:[]):[]).join('\n').trim().slice(0,6000);
+    return text||'Analysis worker returned no text.';
+  }
+  return `Analysis worker did not answer (${settled.status==='unanswered'?settled.reason:settled.status}).`;
+}
+
 export function analysisJobs(options:{
   agent:()=>AgentChange;
   active:(id:ConversationId)=>Promise<boolean>;
@@ -29,7 +40,8 @@ export function analysisJobs(options:{
   launched:(requester:ConversationId,jobId:TaskId<null>,question:string)=>Promise<void>;
 }){
   const task=defineTask<Job,Phase,null>({
-    name:analysisKind,version:1,initial:()=>({phase:'start'}),
+    name:analysisKind,version:2,initial:()=>({phase:'start'}),
+    migrate:(input,checkpoint)=>({input:input as Job,checkpoint:checkpoint as Phase}),
     phases:{
       start:async(job,run,context)=>{
         const active=await options.active(run.conversationId);
@@ -44,33 +56,62 @@ export function analysisJobs(options:{
       analyze:async(job,run,context)=>{
         const {worker}=job.state.checkpoint;
         const child=(await run.conversation(worker,context))!;
-        let text='Analysis worker was cancelled.';
         const report=(text:string)=>({status:'running',checkpoint:{phase:'report',text}} as const);
-        try{
-          if(!await options.active(run.conversationId))await child.abort(context);
-          else{
-            const submission=await child.submit({type:'input',requestId:`analysis:${job.id}`,content:job.input.question},context);
-            const settled=await submission.wait(context);
-            if(settled.status==='done'&&settled.type==='input'){
-              await run.commit(async tx=>{
-                const answer=await tx.entry(AssistantEntry,settled.answer);
-                const text=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.flatMap(b=>b.type==='text'?[b.text]:[]):[]).join('\n').trim().slice(0,6000);
-                return report(text||'Analysis worker returned no text.');
-              },context);
-              return;
+        if(!await options.active(run.conversationId)){
+          try{await child.abort(context);}
+          catch(e){if(context.abortSignal?.aborted)throw e;}
+          finally{options.finished(worker);}
+          await run.commit(()=>report('Analysis worker was cancelled.'),context);
+          return;
+        }
+        const requestId=`analysis:${job.id}`;
+        const outcome:{mode:'sleep'|'done'|'legacy'}={mode:'sleep'};
+        await run.commit(async tx=>{
+          outcome.mode='sleep';
+          const existing=await tx.submissionByRequest(worker,requestId);
+          if(existing){
+            if(existing.status==='done'||existing.status==='unanswered'){
+              outcome.mode='done';
+              return report(await settledText(tx,existing));
             }
-            text=`Analysis worker did not answer (${settled.status==='unanswered'?settled.reason:settled.status}).`;
+            if(existing.notify?.taskId===run.taskId&&existing.notify.key===signalKey){
+              return {status:'sleeping',signals:[SubmissionSettled.key(signalKey)],checkpoint:{phase:'collect',worker}};
+            }
+            // Pre-v2 submission without notify still in flight: fall back to waiting once.
+            outcome.mode='legacy';
+            return undefined;
           }
-        }catch(e){if(context.abortSignal?.aborted)throw e;text='Analysis worker could not finish.';}
+          await child.admit(tx,{type:'input',requestId,content:job.input.question,notify:{taskId:run.taskId,key:signalKey}});
+          return {status:'sleeping',signals:[SubmissionSettled.key(signalKey)],checkpoint:{phase:'collect',worker}};
+        },context);
+        if(outcome.mode==='done'){options.finished(worker);return;}
+        if(outcome.mode==='sleep')return;
+        let text='Analysis worker could not finish.';
+        try{
+          const submission=await child.submit({type:'input',requestId,content:job.input.question},context);
+          const settled=await submission.wait(context);
+          await run.commit(async tx=>report(await settledText(tx,settled)),context);
+          return;
+        }catch(e){if(context.abortSignal?.aborted)throw e;}
         finally{options.finished(worker);}
         await run.commit(()=>report(text),context);
+      },
+      collect:async(job,run,context)=>{
+        const {worker}=job.state.checkpoint;
+        const signal=await run.readSignal(SubmissionSettled,signalKey,context);
+        const settled=signal?.kind==='value'?signal.value:undefined;
+        options.finished(worker);
+        await run.commit(async tx=>({status:'running',checkpoint:{phase:'report',text:await settledText(tx,settled)}}),context);
       },
       report:async(job,run,context)=>{
         await options.report(run.conversationId,job.id,JSON.stringify({job_id:job.id,question:job.input.question,result:job.state.checkpoint.text}));
         await run.commit(()=>({status:'terminal',outcome:{status:'completed',result:null}}),context);
       }
     },
-    abort:(_job,run,context)=>run.commit(()=>({status:'terminal',outcome:{status:'aborted'}}),context)
+    abort:(job,run,context)=>{
+      if('worker' in job.state.checkpoint)options.finished(job.state.checkpoint.worker);
+      return run.commit(()=>({status:'terminal',outcome:{status:'aborted'}}),context);
+    }
   });
   const launch=defineTool({
     name:'delegate_analysis',description:'Give a read-only background worker one Sea Power analysis question. It can fetch your side’s plot or stock references and calculate in JavaScript. Returns a job ID now. Continue your turn; the answer arrives later in your feed.',
