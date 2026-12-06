@@ -245,11 +245,12 @@ test('endpoint context windows preserve old overrides, detect per-model limits, 
   let models=companionModels(dir),store=await endpointProviders(models,dir);
   const id=models.getProviders().find(p=>p.name===input.url)!.id;
   const limits=()=>models.getModels(id).map(m=>m.contextWindow);
-  assert.deepEqual(limits(),[16384]);assert.equal(store.config(id)?.contextWindow,16384);
-  await store.save({...input,provider:id});assert.deepEqual(limits(),[64000,4096,32768]);
+  const outputLimits=()=>models.getModels(id).map(m=>m.maxTokens);
+  assert.deepEqual(limits(),[16384]);assert.deepEqual(outputLimits(),[16384]);assert.equal(store.config(id)?.contextWindow,16384);
+  await store.save({...input,provider:id});assert.deepEqual(limits(),[64000,4096,32768]);assert.deepEqual(outputLimits(),[32768,4096,32768]);
   models=companionModels(dir);store=await endpointProviders(models,dir);
-  assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[64000,4096,32768]);
-  await store.save({...input,provider:id,contextWindow:65536});assert.deepEqual(limits(),[65536,65536,65536]);
+  assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[64000,4096,32768]);assert.deepEqual(outputLimits(),[32768,4096,32768]);
+  await store.save({...input,provider:id,contextWindow:65536});assert.deepEqual(limits(),[65536,65536,65536]);assert.deepEqual(outputLimits(),[32768,32768,32768]);
   await assert.rejects(store.save({...input,provider:id,contextWindow:0}),/at least 2/);
 });
 
