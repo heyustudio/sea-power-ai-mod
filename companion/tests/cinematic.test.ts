@@ -986,4 +986,24 @@ test('player unit selection locks cinematic focus for 30s, cycles suitable shots
   ws.own_weapons_in_flight=[];
   const afterGone=we.observe(ws,5)!;
   assert.notEqual(afterGone.subject,'shot-77','director releases focus once focused weapon disappears');
+  // Player focus must still cut immediately and cycle even when another narrative is hot or sustained.
+  const he=new FilmEditor(),hs=frame();
+  hs.own_units[1]={...hs.own_units[1],position:{latitude_deg:3,longitude_deg:4}};
+  he.applied(he.observe(hs,0)!.id,0);
+  const hotShot=he.detail('ship','missile-release','shot-9',3)!;
+  assert.deepEqual([hotShot.subject,hotShot.reason],['ship','launch']);
+  he.applied(hotShot.id,3);
+  const hotFocus=he.focus('air',6)!;
+  assert.deepEqual([hotFocus.subject,hotFocus.reason,hotFocus.focus],['air','focus',true],'focus cuts away from a hot engagement in another narrative');
+  he.applied(hotFocus.id,6);
+  const hotCycled=he.expire(18)!;
+  assert.deepEqual([hotCycled.subject,hotCycled.reason],['air','focus'],'focus continues cycling shots during the 30s window');
+  const se=new FilmEditor(),ss=frame();
+  ss.own_units[1]={...ss.own_units[1],position:{latitude_deg:3,longitude_deg:4}};
+  se.applied(se.observe(ss,0)!.id,0);
+  const aswShot=se.native('air','buoy',8,1)!;
+  assert.deepEqual([aswShot.subject,aswShot.reason],['air','buoy']);
+  se.applied(aswShot.id,8);
+  const sustainedFocus=se.focus('ship',10)!;
+  assert.deepEqual([sustainedFocus.subject,sustainedFocus.reason,sustainedFocus.focus],['ship','focus',true],'focus cuts away from a sustained narrative');
 });

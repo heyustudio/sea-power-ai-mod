@@ -474,7 +474,7 @@ export class FilmEditor{
         // A related follow-up has an edge, but a recent picture needn't beat a fresh subject.
         score=(r==='reframe'?16:10)+6*this.pictureScore(b.subject,this.pictureClass(b.subject),now);
       }else{
-        if(!same&&!combat(r)&&!(resolving&&r==='roster'))score-=hot?35:sustained?18:0;
+        if(!same&&!combat(r)&&r!=='focus'&&!(resolving&&r==='roster'))score-=hot?35:sustained?18:0;
         if(r==='reframe'&&(resolving||hot&&review))score+=40;
       }
       const quickCut=outcome||b.hull&&(r==='loss'||r==='sinking')||r==='weapon-follow'&&exact&&this.isSub(b.other);
