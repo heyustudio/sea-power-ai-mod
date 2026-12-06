@@ -128,6 +128,7 @@ internal sealed class WorkshopMenu
         });
         if(state==null){Text(panel,host.Error??"Starting companion…",14,6);if(host.Error!=null)Button(panel,"Retry",()=>host.Send(new{action="status"}));}
         else{
+            bool running=InMission&&window is not MissionBriefView;
             if(!HasProfiles){
                 bool connected=(bool?)state["providerConnected"]==true;
                 Text(panel,connected?"Check provider setup to finish your first AI profile.":"Connect a model provider to enable AI play.",15,16);
@@ -138,10 +139,10 @@ internal sealed class WorkshopMenu
                 Side("player","Player AI",Color.FromRgb(0x94,0xc6,0xe8));
                 Side("opponent","Opponent AI",Color.FromRgb(0xeb,0x88,0x83));
                 Button(panel,InMission?"Providers & profiles in browser…":"Providers & profiles…",()=>Open("commanders"));
-                if(InMission&&window is not MissionBriefView)Text(panel,"Profile edits apply next mission.",13);
+                if(running)Text(panel,"Profile edits apply next mission.",13);
             }
             Text(panel,"Camera & recording",17,18);Toggle(panel,"Cinematic camera","cinematic");Toggle(panel,"Save snapshots","snapshots");
-            Button(panel,"Open replays",()=>host.OpenBrowser("replays"));
+            Button(panel,running?"Open live game":"Open replays",()=>host.OpenBrowser(running?"live":"replays"));
             if(failedPage is string page){Text(panel,"In-game setup could not open.",14,4);Button(panel,"Open in browser",()=>host.OpenBrowser(page));}
             if(host.Error!=null)Text(panel,host.Error,14,4);
         }
