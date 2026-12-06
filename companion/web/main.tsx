@@ -536,14 +536,14 @@ function Workspace(props:{onStop:()=>void}){
           </div>
            <div class="session-controls">
                <Show when={!captureEnabled()}><p>Enable Commander in Sea Power.</p></Show>
-              <div class="live-toggles" role="group" aria-label="Live controls"><Show when={hasProfile()} fallback={<button onClick={()=>navigate('commanders')}>Set up AI commanders</button>}>{playerControl()}{opponentControl()}</Show>{cinemaControl()}{snapshotsControl()}</div>
+              <div class="live-toggles" role="group" aria-label="Live controls"><Show when={hasProfile()} fallback={<button onClick={()=>navigate('commanders')}>Set up AI commanders</button>}>{playerControl()}{opponentControl()}</Show>{cinemaControl()}</div>
           </div>
            <Show when={editingOpponent()&&!opponent().briefing}><form class="opponent-controls side-opponent" onSubmit={e=>{e.preventDefault();void setOpponentPlay(true);}}>
              <label for="opposing-orders">Opposing orders (optional)</label><textarea id="opposing-orders" rows={2} maxLength={4000} value={opponentBrief()}
               placeholder="Give the opposing commander its objective and limits." onInput={e=>setOpponentBrief(e.currentTarget.value)}/>
               <div><button type="button" onClick={()=>setEditingOpponent(false)}>Cancel</button><button type="submit" class="primary" disabled={opponentBusy()||streamDown()}>Enable Opponent commander</button></div>
           </form></Show>
-           <Show when={playError()||opponentError()||filmError()||snapshotsError()}><p class="inline-error" role="alert">{playError()||opponentError()||filmError()||snapshotsError()}</p></Show>
+           <Show when={playError()||opponentError()||filmError()}><p class="inline-error" role="alert">{playError()||opponentError()||filmError()}</p></Show>
         <Show when={scenarioLaunch()?.error&&!native()}><p class="inline-error" role="alert">{scenarioLaunch()?.error}</p></Show>
        <Show when={(native()?.simulation_rate??0)>10}><p class="inline-error" role="status">{native()!.simulation_rate>(live().commandRateLimit??10)
          ?`New AI orders are held above ${live().commandRateLimit??10}×. Live observations continue.`:'Experimental compression: Sea Power uses approximate physics and orders may expire faster.'}</p></Show>
