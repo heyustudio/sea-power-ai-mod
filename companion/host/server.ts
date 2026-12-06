@@ -512,7 +512,7 @@ const listener=createServer(async(req,res)=>{
     if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits)&&req.method==='PUT'){
       const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits,checkOrigin=sharedSetting||req.headers.origin!==undefined;
       if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
-      if(sharedSetting&&side===opposing){res.writeHead(400).end('This setting applies to both sides');return;}
+      if(sharedSetting&&side===opposing){res.writeHead(400).end(changingStartAllUnits?'This setting applies to the player commander only.':'This setting applies to both sides');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
       if(!sharedSetting&&value.enabled){try{await validateWorkshopTeam(side===opposing?'opponent':'player');}
@@ -601,6 +601,8 @@ const listener=createServer(async(req,res)=>{
           if(input.action==='initialize'){
             if(typeof input.provider!=='string'||!input.provider||typeof input.model!=='string'||!input.model)throw new ProfileError('Choose a provider and an available model.');
             await refreshSetup(input.provider,input.model);json(library.value);
+          }else if('seedProfiles' in input){
+            throw new ProfileError('Starter profiles are managed automatically.');
           }
            else {const updated=await library.change(input);restoreTeamsBeforeMission();json(updated);}
         }else if(input.action==='save_endpoint'){

@@ -1,4 +1,4 @@
-import {createEffect,createResource,createSignal,For,onCleanup,onMount,Show} from 'solid-js';
+import {batch,createEffect,createResource,createSignal,For,onCleanup,onMount,Show,untrack} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, HistoryIcon} from '@hugeicons/core-free-icons';
 import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleName,roles,sameSettings,sideName,sides,taskRoles,validSettings,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
@@ -49,7 +49,8 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
   const [minutesText,setMinutesText]=createSignal(formatReviewMinutes(props.value.reviewIntervalSeconds));
   createEffect(()=>{
     const seconds=props.value.reviewIntervalSeconds;
-    if(minutesToSeconds(Number(minutesText()))!==seconds)setMinutesText(formatReviewMinutes(seconds));
+    const current=untrack(minutesText);
+    if(minutesToSeconds(Number(current))!==seconds)setMinutesText(formatReviewMinutes(seconds));
   });
   const showAdvanced=()=>Boolean((model()?.maxOutputTokens||model()?.toolSchema)&&(props.showTechnical||props.value.maxOutputTokens!==undefined||props.value.toolSchema!==undefined));
   function select(providerId:string,modelId:string){
@@ -70,12 +71,18 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
       <For each={provider()?.models}>{m=><option value={m.id} selected={props.value.model===m.id}>{m.name}</option>}</For></select></label>
     <label>Reasoning effort<select onChange={e=>props.change({effort:e.currentTarget.value})}>
       <Show when={!model()?.efforts.includes(props.value.effort)}><option value={props.value.effort} selected>{props.value.effort} (unavailable)</option></Show><For each={model()?.efforts}>{v=><option value={v} selected={props.value.effort===v}>{v==='default'?'Model default':v}</option>}</For></select></label>
-    <label>Review interval (real-world min)<input type="number" min="0.01" step="any" required
+    <label>Review interval (real-world min)<input type="text" inputMode="decimal" required
       title="Real-world minutes between routine reviews (not in-game time). Decimals are rounded to the nearest second."
       placeholder="e.g. 2 or 0.5" value={minutesText()} onInput={e=>{
         const raw=e.currentTarget.value;
-        setMinutesText(raw);
-        props.change({reviewIntervalSeconds:minutesToSeconds(Number(raw))});
+        const parsed=/^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/.test(raw)?Number(raw):NaN;
+        batch(()=>{
+          setMinutesText(raw);
+          props.change({reviewIntervalSeconds:minutesToSeconds(parsed)});
+        });
+      }} onBlur={()=>{
+        const seconds=props.value.reviewIntervalSeconds;
+        if(seconds>0)setMinutesText(formatReviewMinutes(seconds));
       }}/></label>
     <Show when={showAdvanced()}>
       <details class="profile-advanced"><summary>Advanced</summary><div class="profile-fields">

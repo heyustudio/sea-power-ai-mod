@@ -43,11 +43,11 @@ public sealed class PlayerUnitControl
         return true;
     }
 
-    public bool IsExcluded(string actorId)=>excludedActors.Contains(actorId);
+    public bool IsExcluded(string actorId)=>excludedActors.Contains(actorId) || (!defaultToAi && !knownActors.Contains(actorId));
 
     public bool IsAnyExcluded(IReadOnlyList<string> actorIds)
     {
-        for (int i=0;i<actorIds.Count;i++) if (excludedActors.Contains(actorIds[i])) return true;
+        for (int i=0;i<actorIds.Count;i++) if (IsExcluded(actorIds[i])) return true;
         return false;
     }
 
@@ -59,13 +59,10 @@ public sealed class PlayerUnitControl
             string id=actorIds[i];
             if (string.IsNullOrEmpty(id)) continue;
             knownActors.Add(id);
+            // Remember any explicit player choice so later deck propagation never reverts it.
+            deckPropagatedActors.Add(id);
             if (excluded) excludedActors.Add(id);
-            else
-            {
-                excludedActors.Remove(id);
-                // Remember explicit player return so still-spotting/launching deck propagation won't revert it.
-                deckPropagatedActors.Add(id);
-            }
+            else excludedActors.Remove(id);
         }
     }
 

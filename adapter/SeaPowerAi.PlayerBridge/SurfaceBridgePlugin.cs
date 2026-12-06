@@ -95,7 +95,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public volatile bool StopRequested;
         public volatile bool PlayerMode;
         public volatile bool AutoExitOnCompletion;
-        public volatile bool StartAllUnits=true;
+        // Tri-state: -1 unset, 0 false, 1 true; written by transport worker, applied on Unity main thread.
+        public volatile int StartAllUnits=-1;
+        public bool ResetPlayerControlSequence;
         public volatile NativeTacviewReplay.MissionRecording? ReplayMission;
         public ConcurrentQueue<CommanderReport>? CommanderReports;
         public volatile CommanderPromptStatus? PromptScope;
@@ -183,6 +185,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
         menu?.Start();
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
+        if(!inEncyclopedia&&player.Active==null&&workshopHost?.State?["startAllUnits"]?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean)
+            player.PlayerControl?.SetDefaultToAi((bool)workshopHost.State["startAllUnits"]!);
         menu?.SetWorking(CaptureEnabled);
         if(menu!=null){
             commanderTraffic??=new CommanderTraffic(Logger,QueueCommanderPrompt);
@@ -303,10 +307,15 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             catch (Exception exception) when (!(exception is OutOfMemoryException))
             {StopMain(link,"opponent_boundary_fault",exception.GetType().Name);DrainStopping(link);return;}
         }
-        if(link.PlayerControl is { } unitControl && unitControl.SetDefaultToAi(link.StartAllUnits))
+        if(link.PlayerControl is { } unitControl)
         {
-            link.PublishedPause=false;
-            link.NextTick=0;
+            if(link.ResetPlayerControlSequence){unitControl.ResetLinkSequence();link.ResetPlayerControlSequence=false;}
+            int startAll=link.StartAllUnits;
+            if(startAll>=0 && unitControl.SetDefaultToAi(startAll==1))
+            {
+                link.PublishedPause=false;
+                link.NextTick=0;
+            }
         }
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
@@ -674,9 +683,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                   companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing,openings:preview?.Openings);
             if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease();
             if(!channel.Opposing&&companionRoot!=null&&channel.PlayerControl is {} control){
-                control.ResetLinkSequence();
                 link.PlayerControl=control;
-                link.StartAllUnits=control.DefaultToAi;
+                link.ResetPlayerControlSequence=true;
                 link.RecordDeckLaunchAircraft=control.RecordDeckLaunchAircraft;
             }
             link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerControl);
@@ -695,7 +703,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                    companionRoot!=null?new Action<bool,bool,bool>((commander,autoExit,startAllUnits)=>{
                        if(!commander)link.PromptScope=null;
                        link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;
-                       if(!channel.Opposing)link.StartAllUnits=startAllUnits;
+                       if(!channel.Opposing)link.StartAllUnits=startAllUnits?1:0;
                    }):null,
                      link.Navigation.HasTerrainMap?new Action<HashSet<string>>(ids=>link.CoastalShips=ids):null,compressObservations:companionRoot!=null,
                      onCommanderReport:link.CommanderReports is {} reports?report=>{

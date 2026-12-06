@@ -718,6 +718,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const knownOwnUnits=new Set<string>(snapshot.own_units.filter((u:Row)=>!isSpottingAircraft(u)).map((u:Row)=>u.actor_id));
   const pendingPlayerTaken=new Set<string>(),pendingPlayerReturned=new Set<string>();
   const pendingGroupLosses=new Map<ConversationId,{group:Assignment;lost:Set<string>;ended:boolean}>();
+  let theaterIdleNoUnits=false;
   const playerControlEvent=(s:Row,kind:'player_took_control'|'player_delegated_control',id:string,extra:Row={}):MissionEvent=>{
     const u=s.own_units.find((x:Row)=>x.actor_id===id);
     return {kind,simulation_s:s.simulation_s,actor_id:id,...(u?.identity?.display_name?{name:u.identity.display_name}:{}),
@@ -792,16 +793,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }
     for(const id of returned)theaterTriggers.push(playerControlEvent(s,'player_delegated_control',id));
     if(theaterTriggers.length){
-      const needsBaseline=!cursors.has(root.id)&&returned.length>0;
-      const update=needsBaseline?prepareReport(root.id,s,await current()):undefined;
+      const needsReport=returned.length>0&&(!cursors.has(root.id)||theaterIdleNoUnits);
+      const roster=needsReport?await current():undefined;
+      const latest=missionEvents.cursor,generation=clock.generation;
+      const update=needsReport?prepareReport(root.id,s,roster!,cursors.get(root.id)?.sequence):undefined;
+      if(returned.length>0)theaterIdleNoUnits=false;
       await deliver(root,'Theater',reviewPrompt(true,false,theaterTriggers,update?.packet,[],reviewMode),`${key}-theater`,'Game events',epoch,{
         triggers:theaterTriggers,
         ...(update?{placed:()=>{
           if(!playing(epoch))return;
           update.placed();
-          eventCursors.set(root.id,missionEvents.cursor);
+          eventCursors.set(root.id,latest);
           const interval=reviewInterval('theater');
-          clock.schedule(root.id,wallSeconds(),interval,s.simulation_s,interval,1);
+          if(clock.generation===generation)clock.schedule(root.id,wallSeconds(),interval,s.simulation_s,rosterInterval(roster!),roster!.length+1);
         }}:{}),
       });
     }
@@ -895,7 +899,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         let routineWinner:ConversationId|undefined,earliestDue=Infinity;
         for(const group of [undefined,...roster]){
           const id=group?.id??root.id,isTheater=!group;
-          if(isTheater&&allPlayerControlled){pausedOrders.delete(id);clock.forget(id);continue;}
+          if(isTheater&&allPlayerControlled){theaterIdleNoUnits=true;pausedOrders.delete(id);clock.forget(id);continue;}
+          if(isTheater)theaterIdleNoUnits=false;
           if(!isTheater&&!hasOperationalUnits(snap,group,snapUnits)){pausedOrders.delete(id);clock.forget(id);continue;}
           if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));

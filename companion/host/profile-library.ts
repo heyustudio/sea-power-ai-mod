@@ -57,6 +57,7 @@ export async function profileLibrary(directory:string){
       if(!Array.isArray(targets)||targets.some(s=>!sides.includes(s))||new Set(targets).size!==targets.length||input.sides!==undefined&&input.side!==undefined)throw new ProfileError('Choose valid commander sides.');
       if(input.seedProfiles!==undefined){
         if(next.profiles.length||input.profile||input.deleteId||input.id||input.lite!==undefined||targets.length)throw new ProfileError('Starter profiles can only initialize an empty library.');
+        if(!input.seedProfiles||typeof input.seedProfiles!=='object'||Array.isArray(input.seedProfiles))throw new ProfileError('Invalid starter profiles.');
         const {profiles:seeded,assignedId}=input.seedProfiles;
         if(!Array.isArray(seeded)||!seeded.length||!seeded.every(p=>validProfileShape(p)))throw new ProfileError('Invalid starter profiles.');
         const seenNames=new Set<string>(),seenIds=new Set<string>();
@@ -70,7 +71,7 @@ export async function profileLibrary(directory:string){
         next.assigned={player:assignedId,opponent:assignedId};
       }else if(input.lite!==undefined){
         if(!next.profiles.length)throw new ProfileError('Connect a provider first.');
-        if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Lite mode.');
+        if(typeof input.lite!=='boolean'||!targets.length||input.id!==undefined||input.profile!==undefined||input.deleteId!==undefined)throw new ProfileError('Choose the sides for Single Commander mode.');
         next.lite??={player:false,opponent:false};
         for(const side of targets)next.lite[side]=input.lite;
       }else if(input.deleteId!==undefined){

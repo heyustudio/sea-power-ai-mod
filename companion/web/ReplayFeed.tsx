@@ -67,26 +67,27 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const detail=issue?'Issue':m.kind==='agent_status'?'Model status':undefined;
     const label=issue?`${m.thread} · Issue`:m.label;
     const open=()=>isSelectedRow(m.offset);
-    const seek=(button:HTMLButtonElement)=>expand(button,open()?undefined:m);
+    const hasDetails=()=>!inline||props.showTechnical===true;
+    const seek=(button:HTMLButtonElement)=>expand(button,open()&&hasDetails()?undefined:m);
     const update=()=>m.updates?.length?m.updates.findLast(u=>u.time<=props.time)?.label:undefined;
     const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
     const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
     return <ChatRow sender={address?.sender??m.thread} recipient={address?.recipient} detail={inline?detail:undefined} opposing={props.opposing} time={formatTime(m)} status={placement()}
       input={prompt&&inline} issue={issue} current={isNearRow(m.offset)}
-      rowRef={el=>elements.set(m.offset,el)} onTime={inline?seek:undefined} recordOpen={open()}
+      rowRef={el=>elements.set(m.offset,el)} onTime={inline?seek:undefined} recordOpen={open()&&hasDetails()}
       disclosure={inline?undefined:{title:prompt?m.activity?.[0]?.label??label:label,context:context(),open:open(),onToggle:seek}}>
       <Show when={inline}>
         <Show when={m.message} fallback={<SentMessage text={m.peerText}/>}>{message=><MessageBody message={message()} showTechnical={props.showTechnical}/>}</Show>
       </Show>
-      <Show when={open()}><section class="replay-details" aria-label="Recorded details">
+      <Show when={open()&&hasDetails()}><section class="replay-details" aria-label="Recorded details">
         <Show when={props.detail} fallback={<p class="notice">Loading details…</p>}>{record=>{
           const automatic=()=>prompt?activity(record() as ChatLine):undefined;
           return <>
             <Show when={prompt&&props.showTechnical}><p>Prompt at playhead: <strong>{placement()}</strong></p></Show>
             <Show when={automatic()} fallback={<>
               <Show when={m.kind==='command'}>
-                <p class="chat-text">{m.preview||'Order sent to the game bridge.'}</p>
+                <p class="chat-text">{m.preview||'Order sent to Sea Power.'}</p>
                 <Show when={m.updates?.length} fallback={<p class="empty">No order updates recorded.</p>}>
                   <ul class="event-list"><For each={m.updates}>{u=><li><strong>{u.label}</strong><time>{formatTime(m,u.time)}</time></li>}</For></ul>
                 </Show>
