@@ -384,7 +384,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   })});
-  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged—repeating arrival settings triggers redundant wake notices. Speed and altitude/depth apply at leg start; sensors, emcon, and posture apply on arrival (and propagate natively on leaders). For an attack waypoint, put point and attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. Speed and altitude/depth apply at leg start; sensors, emcon, and posture apply on arrival. For an attack waypoint, put point and attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
