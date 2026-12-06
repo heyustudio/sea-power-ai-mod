@@ -18,8 +18,8 @@ const schemaLabel:Record<ToolSchemaMode,string>={original:'Original',typed:'Type
 const roleDescription:Record<Role,string>={
   theater:'Sets priorities for the whole side, commands flight decks, runs analysis workers, and assigns task groups.',
   fleet:'General task commander for surface groups, air defense/CAP, ASW, escorts, patrols, and mixed tasks.',
-  strike:'Offensive air or missile strike packages, coordinated saturation attacks, SEAD/jamming, and dedicated escorts.',
-  submarine:'Submarine operations, stealth and thermal-layer positioning, passive triangulation, and counter-launch evasion.',
+  strike:'Commander for air & missile strikes, saturation attacks, SEAD, etc.',
+  submarine:'Commander for submarine warfare.',
 };
 
 function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){

@@ -107,7 +107,7 @@ internal sealed class WorkshopHost : IDisposable
     internal void OpenBrowser(string section)
     {
         if(State?["port"]?.Value<int>() is not int port)return;
-        if(section!="providers"&&section!="profiles"&&section!="replays"&&section!="commanders")return;
+        if(section!="live"&&section!="providers"&&section!="profiles"&&section!="replays"&&section!="commanders")return;
         var uri=$"http://127.0.0.1:{port}/#{section}";
         new Thread(()=>{try{Process.Start(new ProcessStartInfo(uri){UseShellExecute=true})?.Dispose();}
             catch(Exception e) when(!(e is OutOfMemoryException)){Error="Open "+uri+" in your browser.";}}){IsBackground=true}.Start();
