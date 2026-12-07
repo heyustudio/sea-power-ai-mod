@@ -19,11 +19,24 @@ export type StoreBody={kind:5;rounds:number;weapon_id?:string;track_id?:string;w
 export function storeReport(unit:Row){
   const inv=unit.surface_weapons;
   if(!inv&&!unit.engage_contact)return {};
+  const weapons=inv?.known?Object.fromEntries(inv.entries.map((w:Row)=>{const {weapon_id,...rest}=w;return [weapon_id,rest];})):null;
   return {engage_contact:unit.engage_contact??null,
-    weapons:inv?.known?inv.entries:null,remaining_request_budget:inv?.remaining_request_budget??null};
+    weapons,remaining_request_budget:inv?.remaining_request_budget??null};
+}
+const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
+const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
+const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
+function projectWeaponInFlight(w:Row,i:number){
+  const {shot_id,...rest}=w;
+  return [typeof shot_id==='string'&&shot_id?shot_id:String(i),{...rest,
+    ...(rest.position?{position:{latitude_deg:round4(rest.position.latitude_deg),longitude_deg:round4(rest.position.longitude_deg)}}:{}),
+    ...(rest.heading_deg!==undefined?{heading_deg:roundInt(rest.heading_deg)}:{}),
+    ...(rest.height_m!==undefined?{height_m:round1(rest.height_m)}:{})}];
 }
 export function storeObservations(s:Row,actors?:readonly string[]){
-  return {own_weapons_in_flight:s.own_weapons_in_flight?.filter((e:Row)=>!actors||actors.includes(e.launcher_id))??null,
+  const list=s.own_weapons_in_flight?.filter((e:Row)=>!actors||actors.includes(e.launcher_id));
+  const inFlight=list?Object.fromEntries(list.map(projectWeaponInFlight)):null;
+  return {own_weapons_in_flight:inFlight,
     recent_store_events:s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)))??null};
 }
 

@@ -53,7 +53,7 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(blue.slotReady(520,120,5),true);
 });
 
-test('simultaneous opening tasks stagger routine reviews, defer during slow sim, and reset timers after full-report event turns',{timeout:10000},async()=>{
+test('simultaneous opening tasks stagger routine reviews, defer during slow sim, and keep routine timers after scoped event turns',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-stagger-')),session='stagger';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Stagger fixture',briefing:'',description:'',session};
   const advance=(t:number,battlefield_events:Row[]=[])=>{
@@ -90,14 +90,14 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     const alphaReview=nextReply('Alpha');advance(70);await alphaReview;
     assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70]]);
 
-    // An event-triggered full-report turn on Bravo at wall=135 resets Bravo's routine timer to 135+120=255.
+    // A scoped event turn on Bravo at wall=135 does not advance the full report cursor or starve Bravo's scheduled review at wall=140.
     const bravoEvent=nextReply('Bravo');wall=135;advance(75,[{sequence:1,kind:'own_unit_hit',actor_id:'B',simulation_s:75}]);await bravoEvent;
-    wall=145;advance(120);await new Promise<void>(ok=>setImmediate(ok));
-    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70]]);
+    const bravoReview=nextReply('Bravo');wall=145;advance(120);await bravoReview;
+    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Bravo',120]]);
 
-    // Charlie still fires cleanly at its staggered wall=160 slot.
-    const charlieReview=nextReply('Charlie');wall=160;advance(130);await charlieReview;
-    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Charlie',130]]);
+    // Charlie still fires cleanly after Bravo's slot (145 + 20 = 165).
+    const charlieReview=nextReply('Charlie');wall=165;advance(150);await charlieReview;
+    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Bravo',120],['Charlie',150]]);
 
     // Both roles are now due; Theater cannot jump an older task deadline on a delayed tick.
     const overdueTask=nextReply('Alpha');wall=1000;advance(230);await overdueTask;

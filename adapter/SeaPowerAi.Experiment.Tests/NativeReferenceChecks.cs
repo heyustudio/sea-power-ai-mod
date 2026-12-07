@@ -82,6 +82,21 @@ namespace SeaPowerAi.Experiment.Tests
                 ready.UnitsLoaded=true;
                 book.ProjectRanges(frame,(1,1));
                 Check(store.ReferenceRangeNmi==12 && plot.Classification.PossibleWeaponRanges is {Length:2},"bubble uses owned stock and published class definition without a tool request");
+                // Mid-mission INI cache revision bumps must stage re-indexing without dropping active ranges.
+                for(int i=0;i<160;i++)ready.WeaponMuseumEntries.Add(new SeaPower.MuseumWeaponEntry {IniRef="filler-"+i,DisplayName="Filler "+i});
+                var mid1=new SurfaceWeapon {AmmunitionCode="reference-round",WeaponId="fixture",AvailableRounds=1,WeaponType="Missile"};
+                var midPlot1=new ContactObservation {Affiliation=ContactAffiliation.Hostile,Details=new ContactDetails {Identification=ContactIdentification.Identified},
+                    Classification=new ContactClassification {CatalogKey="vessels:reference-frigate",Label="Fixture class",Basis=ClassificationBasis.ControlledSidePlot}};
+                var midFrame1=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {SurfaceWeapons=new SurfaceWeapons {Known=true,Entries=new[]{mid1}}}},Contacts=new[]{midPlot1}};
+                book.ProjectRanges(midFrame1,(2,1));
+                Check(mid1.ReferenceRangeNmi==12 && midPlot1.Classification.PossibleWeaponRanges is {Length:2},"mid-mission revision bump preserves ranges while staging incremental re-index");
+                var mid2=new SurfaceWeapon {AmmunitionCode="reference-round",WeaponId="fixture",AvailableRounds=1,WeaponType="Missile"};
+                var midPlot2=new ContactObservation {Affiliation=ContactAffiliation.Hostile,Details=new ContactDetails {Identification=ContactIdentification.Identified},
+                    Classification=new ContactClassification {CatalogKey="vessels:reference-frigate",Label="Fixture class",Basis=ClassificationBasis.ControlledSidePlot}};
+                var midFrame2=new ObservationEnvelope {OwnUnits=new[]{new OwnUnitObservation {SurfaceWeapons=new SurfaceWeapons {Known=true,Entries=new[]{mid2}}}},Contacts=new[]{midPlot2}};
+                book.ProjectRanges(midFrame2,(2,1));
+                Check(mid2.ReferenceRangeNmi==12 && midPlot2.Classification.PossibleWeaponRanges is {Length:2},"completed staged re-index keeps ranges populated without flicker");
+                ready.WeaponMuseumEntries.RemoveRange(2,ready.WeaponMuseumEntries.Count-2);
                 var wire=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(frame));
                 Check(wire.Contacts[0].Classification?.CatalogKey==null && wire.OwnUnits[0].SurfaceWeapons!.Entries[0].AmmunitionCode==null &&
                     wire.Contacts[0].Classification!.PossibleWeaponRanges![0].RangeNmi==12,"only nominal evidence survives wire round trip");

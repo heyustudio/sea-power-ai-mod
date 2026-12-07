@@ -17,21 +17,26 @@ export const canCancelAction=(unit:Row)=>unit.platform_controls?.can_cancel_acti
 const classificationBasis=['unknown','controlled_side_plot','released_intelligence','operator_designation'];
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
 export const reportedAffiliationBasis=(c:Row)=>affiliationBasis[c.affiliation_basis]??'unknown';
+const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
+const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
+const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
 const point=(p?:Row)=>p&&{latitude_deg:p.latitude_deg,longitude_deg:p.longitude_deg};
+const roundedPoint=(p?:Row)=>p&&{latitude_deg:round4(p.latitude_deg),longitude_deg:round4(p.longitude_deg)};
 
-export function contactGeometry(c:Row,includeUncertainty=false){
+export function contactGeometry(c:Row,includeUncertainty=false,quantize=false){
+  const pt=quantize?roundedPoint:point;
   const estimate=reportedContactPoint(c);
   if(estimate){
     const e=c.uncertainty_ellipse;
-    return {location_kind:'position_estimate' as const,position_estimate:estimate,...(includeUncertainty?{uncertainty_radius_nmi:c.uncertainty_radius_nmi,
+    return {location_kind:'position_estimate' as const,position_estimate:pt(estimate),...(includeUncertainty?{uncertainty_radius_nmi:c.uncertainty_radius_nmi,
       uncertainty_ellipse:e&&{semi_major_nmi:e.semi_major_nmi,semi_minor_nmi:e.semi_minor_nmi,major_axis_true_deg:e.major_axis_true_deg,confidence_probability:e.confidence_probability}}:{})};
   }
   // The stock player bridge can report a bearing fan even when location_kind is Unknown.
   // Its origin is the vertex of the fan. Its display extent is not a measured range.
   const s=c.bearing_sector;
   if(c.location_kind===2||s)return {location_kind:'bearing_only' as const,
-    ...(c.location_kind===2?{bearing_from_actor_id:c.bearing_from_actor_id,bearing_deg:c.bearing_deg}:{}),
-    ...(s?{bearing_sector:{origin_estimate:point(s.origin_estimate),bearing_true_deg:s.bearing_true_deg,half_width_deg:s.half_width_deg,display_range_nmi:s.display_range_nmi}}:{})};
+    ...(c.location_kind===2?{bearing_from_actor_id:c.bearing_from_actor_id,bearing_deg:quantize?roundInt(c.bearing_deg):c.bearing_deg}:{}),
+    ...(s?{bearing_sector:{origin_estimate:pt(s.origin_estimate),bearing_true_deg:quantize?roundInt(s.bearing_true_deg):s.bearing_true_deg,half_width_deg:quantize?round1(s.half_width_deg):s.half_width_deg,display_range_nmi:quantize?round1(s.display_range_nmi):s.display_range_nmi}}:{})};
   return {location_kind:'unknown' as const};
 }
 
@@ -44,16 +49,16 @@ export function contactFacts(c:Row){
     hail_attempted:d?.hail_attempted};
 }
 
-const motionSummary=(m?:Row)=>m&&{speed_knots:m.speed_knots,course_over_ground_deg:m.course_over_ground_deg};
+const motionSummary=(m?:Row)=>m&&{speed_knots:round1(m.speed_knots),course_over_ground_deg:roundInt(m.course_over_ground_deg)};
 
 /** Routine plot: keep stable decision inputs and a cue to inspect the signature evidence. */
 export function contactsByTrack(contacts:Row[],simulation_s:number,motion?:(contact:Row)=>Row|undefined){
   return Object.fromEntries(contacts.map(c=>{
     const d=c.details,m=c.reported_motion,{hail_attempted:_,...facts}=contactFacts(c);
     const recent=motion?.(c);
-    return [c.track_id,{...contactGeometry(c),...facts,reported_height_ft:d?.reported_height_ft,electronic_warfare:electronicWarfare(c,false),
+    return [c.track_id,{...contactGeometry(c,false,true),...facts,reported_height_ft:roundInt(d?.reported_height_ft),electronic_warfare:electronicWarfare(c,false),
       last_detection_sim_s:Number.isFinite(c.age_sim_s)&&c.age_sim_s>=0?Math.round((simulation_s-c.age_sim_s)*10)/10:undefined,
-      detected_signature_count:d?.detected_signatures?.length,reported_motion:m&&{speed_knots:m.speed_knots},
+      detected_signature_count:d?.detected_signatures?.length,reported_motion:m&&{speed_knots:round1(m.speed_knots)},
       apparent_motion:motionSummary(recent?.apparent_motion),shared_report_motion:motionSummary(recent?.shared_report_motion)}];
   }));
 }

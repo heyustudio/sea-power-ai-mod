@@ -48,10 +48,13 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   await started;
   const one={kind:'message',text_chunks:['Port update\nKeep pier one clear.']},two={kind:'briefing',text_chunks:['Use pier two.']};
   const firstReport=++seq;frame(seq,[one]);frame(++seq,[one,two]);release();await waitReply(1);
-  wall+=10;frame(++seq,[one,two]);await waitReply(2);
+  // Lite holds non-routine event notices inside its 30s batching window.
+  wall+=10;frame(++seq,[one,two]);await new Promise<void>(ok=>setImmediate(ok));
+  assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,1);
+  wall+=20;frame(++seq,[one,two]);await waitReply(2);
   assert.deepEqual(requests[0].tools.sort(),['act','contact_info','flight_deck','lookup_reference','plan','read_changes','read_fuel_range','read_report']);
   for(const text of ['Survey area.','Survey at noon.','Dockside briefing.','Name the pier.',liteTheaterPolicy(opposing)])assert.ok(requests[0].system.includes(text));
-  assert.ok(requests[0].system.includes('Read again only if missing or stale facts would change your decision. Otherwise finish the turn; do not poll for effects.'));
+  assert.ok(requests[0].system.includes('do not poll—orders take minutes of sim time, so finish your turn.'));
   assert.match(requests[0].system,/If no further action is warranted, reply briefly with your decision and end the turn\./);
   assert.match(requests[0].system,/On an event-only turn, intervene only if a trigger changes a decision/);
   assert.match(requests[0].system,/Waypoint actions report orders triggered\./);
@@ -64,8 +67,10 @@ for(const side of ['player','opponent'] as const)test(`Lite ${side} loads only i
   assert.match(requests[0].planDescription??'',/For an attack waypoint, put point and attack on the same leg\./);
   assert.doesNotMatch(requests[0].system,/Use movement_scope: formation when routing a native leader\.|assign_task_group|delegate_analysis/);
   assert.ok(!requests[0].system.includes('XML preview only.'));if(opposing)assert.ok(requests[0].system.includes('Opposing survey orders.'));
-  const packet=JSON.parse(requests[1].input.split('\n')[1]);assert.equal(packet.battlefield_delta.snapshot_sequence,seq);
+  const packet=JSON.parse(requests[1].input.split('\n')[1]);
+  assert.equal(packet.battlefield_delta,undefined);
+  assert.equal(packet.event_context.snapshot_sequence,seq);
+  assert.equal(packet.event_context.link_id,'wire');
   assert.deepEqual(packet.triggering_events.map((e:Row)=>[e.simulation_s,e.text]),[[30+firstReport,one.text_chunks[0]],[31+firstReport,two.text_chunks[0]]]);
-  assert.deepEqual(packet.battlefield_delta.state_changes.set.mission_reports.map((e:Row)=>e.text),[one.text_chunks[0],two.text_chunks[0]]);
   assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,2);
 });

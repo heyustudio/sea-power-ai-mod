@@ -13,7 +13,8 @@ public sealed partial class NativeReferenceBook
     private object? rangeCatalog;
     private (int,int?) rangeRevision;
     private IEnumerator<object>? indexing;
-    private readonly Dictionary<string,object?> definitions=new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string,object?> definitions=new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string,object?>? stagingDefinitions;
     private readonly Dictionary<string,(double? Max,double? Air)> ownRanges=new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string,ReferenceReach[]?> possibleRanges=new(StringComparer.OrdinalIgnoreCase);
     private bool rangesReady;
@@ -27,24 +28,39 @@ public sealed partial class NativeReferenceBook
     {
         var catalog=Existing(exists,instance);
         if(catalog!=null && loaded.GetValue(catalog) is not true)catalog=null;
-        if(!ReferenceEquals(catalog,rangeCatalog)||revision!=rangeRevision){
-            indexing?.Dispose();indexing=null;rangeCatalog=catalog;rangeRevision=revision;rangesReady=false;
+        if(catalog==null){
+            indexing?.Dispose();indexing=null;stagingDefinitions=null;rangeCatalog=null;rangeRevision=revision;rangesReady=false;
             definitions.Clear();ownRanges.Clear();possibleRanges.Clear();
-            if(catalog!=null)indexing=DefaultEntries(catalog).GetEnumerator();
+            return false;
+        }
+        bool catalogChanged=!ReferenceEquals(catalog,rangeCatalog);
+        if(catalogChanged||revision!=rangeRevision){
+            indexing?.Dispose();indexing=null;rangeCatalog=catalog;rangeRevision=revision;
+            if(catalogChanged){rangesReady=false;definitions.Clear();ownRanges.Clear();possibleRanges.Clear();}
+            stagingDefinitions=new Dictionary<string,object?>(StringComparer.OrdinalIgnoreCase);
+            indexing=DefaultEntries(catalog).GetEnumerator();
         }
         if(indexing==null)return rangesReady;
+        var target=stagingDefinitions!;
         for(int i=0;i<128;i++){
             if(!indexing.MoveNext()){
-                indexing.Dispose();indexing=null;rangesReady=true;
+                indexing.Dispose();indexing=null;
+                bool changed=!rangesReady||target.Count!=definitions.Count;
+                if(!changed){
+                    foreach(var kv in target)
+                        if(!definitions.TryGetValue(kv.Key,out var prev)||!ReferenceEquals(prev,kv.Value)){changed=true;break;}
+                }
+                if(changed){definitions=target;ownRanges.Clear();possibleRanges.Clear();}
+                stagingDefinitions=null;rangesReady=true;
                 return true;
             }
             var entry=indexing.Current;
             if(entry==null || Read(entry,"VariantIndex") is int v&&v>0 || Read(entry,"IsLoadoutUnit") is true ||
                 Read(entry,"HiddenInEncyclopedia") is not false || Read(entry,"IsGroupNode") is true || Id(entry) is not string key)continue;
-            if(definitions.ContainsKey(key))definitions[key]=null; // No guessed variant on ambiguity.
-            else definitions.Add(key,entry);
+            if(target.ContainsKey(key))target[key]=null; // No guessed variant on ambiguity.
+            else target.Add(key,entry);
         }
-        return false;
+        return rangesReady;
     }
     private double? Range(object entry,string field)
     {
