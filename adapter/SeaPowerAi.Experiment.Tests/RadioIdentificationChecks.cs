@@ -148,6 +148,24 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(ContractValidation.Feedback(invalidFb)=="invalid_radio_batch_result","plot identity is rejected on non-reply_received outcomes");
                 row=source.Capture(1002).Observation!;radio.ProjectCapabilities(row);
                 Check(row.Contacts[0].Details!.HailAttempted,"in-range hail marks hail_attempted");
+                // Deferred ECS plot refresh: broker waits for PollPendingRadio until Identified arrives, or publishes on deadline.
+                var target2=new SeaPower.Vessel {Owned=false};target2._ai!.CurrentCompliance=SeaPower.AI.Compliance.Follow;
+                var contact2=new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=target2};
+                side.PlottingTable.Vehicles.Add(contact2);
+                SeaPower.RadioFixture.OnReveal=null; // Simulate ECS fusion occurring on a subsequent frame, not synchronously.
+                row=source.Capture(1003).Observation!;nav.ProjectCapabilities(row);radio.ProjectCapabilities(row);
+                var deferBroker=new SurfaceCommandBroker(nav,radio:radio) {DeferRadioPlotMs=500};deferBroker.Retain(row,1003);
+                var deferCmd=SurfaceCommandBrokerChecks.Command(row,"defer-hail");deferCmd.Kind=CommandKind.RadioIdentify;deferCmd.ActorId=row.OwnUnits[1].ActorId;
+                deferCmd.Waypoints=null;deferCmd.NavigationPolicy=NavigationPolicy.Unspecified;deferCmd.TrackIds=new[]{"track-7002"};
+                Check(deferBroker.Submit(ContractJson.Encode(deferCmd),1004).Stage==FeedbackStage.Queued && deferBroker.ApplyNext(1005),"deferred radio hail applied");
+                Check(deferBroker.HasPendingRadio && !deferBroker.TryTakeFeedback(out _),"receipt deferred while waiting for ECS plot fusion");
+                Check(!deferBroker.PollPendingRadio(1050) && deferBroker.HasPendingRadio,"still pending before plot updates or deadline");
+                contact2.ReportedRelation=SeaPower.RelationsState.Neutral;contact2.Identified.Value=true;contact2.CachedClass=new SeaPower.SourcedProperty<string>("merchant_code");
+                Check(deferBroker.PollPendingRadio(1100) && !deferBroker.HasPendingRadio && deferBroker.TryTakeFeedback(out var deferFb) &&
+                    deferFb!.RadioIdentifications![0].Outcome==RadioIdentificationOutcome.ReplyReceived &&
+                    deferFb.RadioIdentifications[0].Affiliation==ContactAffiliation.Neutral &&
+                    deferFb.RadioIdentifications[0].Identification==ContactIdentification.Identified &&
+                    deferFb.RadioIdentifications[0].Classification?.Label=="Neutral Merchant","PollPendingRadio publishes receipt with fused plot identity once Identified");
             }
             Console.WriteLine("Radio-identification checks passed (authored native doubles; no game/hail/model).");
         }

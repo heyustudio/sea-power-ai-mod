@@ -317,6 +317,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.NextTick=0;
             }
         }
+        if (link.Selected && link.Broker.HasPendingRadio) link.Broker.PollPendingRadio(lifetime.ElapsedMilliseconds);
         bool captureDue=now>=link.NextTick,commandDue=link.Selected && now>=link.NextCommandTick;
         if (!captureDue && !commandDue) return;
         var reader=link.Source;var executor=link.Navigation;var commands=link.Broker;
@@ -687,7 +688,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.ResetPlayerControlSequence=true;
                 link.RecordDeckLaunchAircraft=control.RecordDeckLaunchAircraft;
             }
-            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerControl);
+            link.Broker=new SurfaceCommandBroker(link.Navigation,link.Engagement,link.Radio,link.Controls,link.PlayerControl) {DeferRadioPlotMs=2000};
             if(companionRoot!=null)
                 try {link.Reference=new NativeReferenceBook(game);}
                 catch(MissingMemberException) {Logger.LogWarning("resolved_reference_bindings_unavailable");}

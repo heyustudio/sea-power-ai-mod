@@ -89,6 +89,18 @@ public sealed class NativeRadioIdentification
         outcome=result?.Outcome ?? RadioIdentificationOutcome.Unknown;
         return ok;
     }
+    public bool RefreshPlotIdentity(long scene,RadioIdentificationResult item)
+    {
+        if (item.Outcome!=RadioIdentificationOutcome.ReplyReceived) return true;
+        if (!source.TryResolveCurrentReportedVehicle(scene,item.TrackId,out object? plot) || plot==null) return true;
+        source.ReadReportedPlotIdentity(plot,out var aff,out var id,out var cls,out _,beginCapture:true);
+        if (aff!=ContactAffiliation.Unknown || id!=ContactIdentification.Detected || cls!=null)
+        {
+            item.Affiliation=aff;item.Identification=id;
+            item.Classification=cls==null ? null : new ContactClassification {Label=cls.Label,Basis=cls.Basis,DetailLabel=cls.DetailLabel};
+        }
+        return id==ContactIdentification.Identified;
+    }
     public bool TryRequestResult(long scene,string actorId,string trackId,out RadioIdentificationResult? result,out string reason)
     {
         result=null;
@@ -96,7 +108,6 @@ public sealed class NativeRadioIdentification
         object? caller=Caller(scene,actorId);if (caller==null) return false;
         if (!BatchMode && issued!=0) {reason="radio_request_budget_exhausted";return false;}
         if (!source.TryResolveCurrentReportedVehicle(scene,trackId,out object? vehicle)) {reason="current_side_contact_required";return false;}
-        ContactAffiliation? affiliation=null;ContactIdentification? identification=null;ContactClassification? classification=null;
         try
         {
             object? recipient=target.Read(vehicle);
@@ -125,21 +136,19 @@ public sealed class NativeRadioIdentification
                     {
                         reveal.Invoke(null,new[] {caller,recipient,"Comms",3});
                         outcome=RadioIdentificationOutcome.ReplyReceived;
-                        object plot=source.TryResolveCurrentReportedVehicle(scene,trackId,out object? refreshed) && refreshed!=null ? refreshed : vehicle!;
-                        source.ReadReportedPlotIdentity(plot,out var aff,out var id,out var cls,out _,beginCapture:true);
-                        if (aff!=ContactAffiliation.Unknown || id!=ContactIdentification.Detected || cls!=null)
-                        {
-                            affiliation=aff;identification=id;
-                            classification=cls==null ? null : new ContactClassification {Label=cls.Label,Basis=cls.Basis,DetailLabel=cls.DetailLabel};
-                        }
                     }
                 }
             }
             reason="radio_identification_completed";
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))
-        {outcome=RadioIdentificationOutcome.EffectsUnconfirmed;affiliation=null;identification=null;classification=null;reason="radio_native_effects_unconfirmed";}
-        result=new RadioIdentificationResult {TrackId=trackId,Outcome=outcome,Affiliation=affiliation,Identification=identification,Classification=classification};
+        {outcome=RadioIdentificationOutcome.EffectsUnconfirmed;reason="radio_native_effects_unconfirmed";}
+        result=new RadioIdentificationResult {TrackId=trackId,Outcome=outcome};
+        if (outcome==RadioIdentificationOutcome.ReplyReceived)
+        {
+            try {RefreshPlotIdentity(scene,result);}
+            catch (Exception exception) when (!(exception is OutOfMemoryException)) {result.Affiliation=null;result.Identification=null;result.Classification=null;}
+        }
         return true;
     }
 }
