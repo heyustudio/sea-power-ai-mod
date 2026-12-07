@@ -53,6 +53,7 @@ export function storeCommand(s:Row,o:NativeOrder):StoreBody{
     if(item.weapon_type==='Chaff'&&item.ready_to_launch===false)throw Error('Chaff mount is currently reloading');
     return {kind:5,weapon_id:o.weapon_id,rounds:1};
   }
+  if(item.ready_to_launch===false)throw Error('Weapon mount is inoperable or offline');
   if('destination' in o){
     const p=resolvePoint(s,o.destination);if(!p)throw Error('Current published point required');
     if(!item.accepts_point)throw Error('Store does not accept a point');

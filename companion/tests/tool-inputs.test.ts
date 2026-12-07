@@ -229,6 +229,21 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
     {kind:5,weapon_id:'w-missile',rounds:1,waypoints:[point]});
   // Reloading chaff mount is rejected before dispatch and omitted from available_actions.
   assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
+  // Inoperable non-chaff weapon mount (ready_to_launch: false) is also rejected before dispatch and excluded from available_actions.
+  const brokenSnap={...snap,own_units:[{...snap.own_units[0],surface_weapons:{known:true,remaining_request_budget:10,entries:[
+    {weapon_id:'w-gun',weapon_type:'Projectile',available_rounds:289,gun_window_sim_s:30,accepts_point:true,ready_to_launch:false}]}}]};
+  assert.throws(()=>storeCommand(brokenSnap,{op:'engage_track',actor_id:'A',link_id:'link',track_id:'track-1',weapon_id:'w-gun'}),/inoperable or offline/);
+  const brokenActions=playerReport(brokenSnap).own_units[0].available_actions;
+  assert.equal(brokenActions.includes('engage_track'),false);
+  assert.equal(brokenActions.includes('attack_track'),false);
+  assert.equal(brokenActions.includes('engage_point'),false);
+  // return_to_base schema allows optional speed: 'cruise' while defaulting to native behavior when omitted.
+  check(actToolArgs,[
+    {...unit,action:{op:'return_to_base'}},
+    {...unit,action:{op:'return_to_base',speed:'cruise'}},
+  ],[
+    {...unit,action:{op:'return_to_base',speed:'flank'}},
+  ],validateActInput);
   assert.deepEqual(storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-ready'}),
     {kind:5,weapon_id:'w-chaff-ready',rounds:1});
   const rep=playerReport(snap);

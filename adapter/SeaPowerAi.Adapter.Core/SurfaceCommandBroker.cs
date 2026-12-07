@@ -666,9 +666,11 @@ public sealed class SurfaceCommandBroker
             retired=engagement.TryRelease(actor,inspection.TaskId,out string releaseReason);
             bool processed=inspection.SalvoProcessed || inspection.NativeExecutionAccepted || inspection.GunExecutionObserved;
             string reason=!retired ? "native_engagement_cleanup_unconfirmed" :
+                !processed && inspection.ReasonCode.StartsWith("native_engagement_cancelled",StringComparison.Ordinal) ? inspection.ReasonCode :
                 releaseReason=="exact_native_gun_request_ended" ? releaseReason :
                 inspection.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" :
-                inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" : "native_point_request_absent_not_launch_proof";
+                inspection.SalvoProcessed ? "native_salvo_processed_request_released_not_launch_proof" :
+                "native_point_request_absent_not_launch_proof";
             update=Outcome(entry.Command,retired && processed ? FeedbackStage.Completed : FeedbackStage.Interrupted,
                 reason,simulation,taskId);
         }

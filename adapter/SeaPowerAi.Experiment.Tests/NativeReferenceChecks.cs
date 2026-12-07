@@ -73,6 +73,23 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(json.GetProperty("section_lookup").GetProperty("reference").GetProperty("sections").GetProperty("sensors_ew").GetProperty("systems").GetArrayLength()==4,"section lookup returns one table");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="ammunition:hidden"})["status"]=="not_found","hidden game entry is excluded");
                 Check((string?)book.Lookup(new ReferenceRequest {ReferenceId="track-1"})["status"]=="not_found","contact handles are not resolved");
+                // Alias / token-prefix matching: unprefixed IniRef, weapon LongName, and multi-variant candidate lists.
+                ready.MuseumObjectEntries.Add(new SeaPower.MuseumAircraftEntry {IniRef="wp_mig-25p",DisplayName="MiG-25P Foxbat",DisplayClassName="Interceptor"});
+                ready.MuseumObjectEntries.Add(new SeaPower.MuseumSurfaceEntry {IniRef="wp_nanuchka_1",DisplayName="Nanuchka I",DisplayClassName="Missile Corvette"});
+                ready.MuseumObjectEntries.Add(new SeaPower.MuseumSurfaceEntry {IniRef="wp_nanuchka_3",DisplayName="Nanuchka III",DisplayClassName="Missile Corvette"});
+                ready.WeaponMuseumEntries.Add(new SeaPower.MuseumWeaponEntry {IniRef="wp_sa-n-4a",DisplayName="SA-N-4A",LongName="9M33 Osa-M"});
+                ready.WeaponMuseumEntries.Add(new SeaPower.MuseumWeaponEntry {IniRef="wp_sa-n-4b",DisplayName="SA-N-4B",LongName="9M33M2 Osa-M"});
+                var mig=book.Lookup(new ReferenceRequest {Name="MiG-25P",Kind="platform"});
+                Check((string?)mig["status"]=="found" && (string?)((Dictionary<string,object?>)mig["reference"]!)["reference_id"]=="aircraft:wp_mig-25p","unprefixed IniRef resolves report class name MiG-25P");
+                var nanuchka=book.Lookup(new ReferenceRequest {Name="Nanuchka",Kind="platform"});
+                Check((string?)nanuchka["status"]=="ambiguous" && (int)nanuchka["candidate_count"]! ==2,"multi-variant class prefix returns ambiguous candidates");
+                var san4=book.Lookup(new ReferenceRequest {Name="SA-N-4",Kind="weapon"});
+                Check((string?)san4["status"]=="ambiguous" && (int)san4["candidate_count"]! ==2,"multi-variant weapon prefix returns ambiguous candidates");
+                var osa=book.Lookup(new ReferenceRequest {Name="9M33M2",Kind="weapon"});
+                Check((string?)osa["status"]=="found" && (string?)((Dictionary<string,object?>)osa["reference"]!)["reference_id"]=="ammunition:wp_sa-n-4b","weapon LongName token prefix resolves directly");
+                Check((string?)book.Lookup(new ReferenceRequest {Name="G-25",Kind="platform"})["status"]=="not_found","mid-word substring does not false-match");
+                ready.MuseumObjectEntries.RemoveRange(1,ready.MuseumObjectEntries.Count-1);
+                ready.WeaponMuseumEntries.RemoveRange(2,ready.WeaponMuseumEntries.Count-2);
                 var store=new SurfaceWeapon {AmmunitionCode="reference-round",WeaponId="fixture",AvailableRounds=1,WeaponType="Missile"};
                 var plot=new ContactObservation {Affiliation=ContactAffiliation.Hostile,Details=new ContactDetails {Identification=ContactIdentification.Identified},
                     Classification=new ContactClassification {CatalogKey="vessels:reference-frigate",Label="Fixture class",Basis=ClassificationBasis.ControlledSidePlot}};
@@ -120,14 +137,21 @@ namespace SeaPower
     {
         public static readonly EncyclopedicDataManager Fixture=new EncyclopedicDataManager();
         public bool UnitsLoaded {get;set;}
-        public List<MuseumSurfaceEntry> MuseumObjectEntries {get;}=new List<MuseumSurfaceEntry>();
+        public List<object> MuseumObjectEntries {get;}=new List<object>();
         public List<MuseumWeaponEntry> WeaponMuseumEntries {get;}=new List<MuseumWeaponEntry>();
+    }
+    public sealed class MuseumAircraftEntry
+    {
+        public string IniRef {get;set;}="wp_mig-25p";
+        public string DisplayName {get;set;}="MiG-25P Foxbat";
+        public string DisplayClassName {get;set;}="Interceptor";
+        public bool HiddenInEncyclopedia {get;set;}
     }
     public sealed class MuseumSurfaceEntry
     {
-        public string IniRef=>"reference-frigate";
-        public string DisplayName=>"Test frigate";
-        public string DisplayClassName=>"Test class";
+        public string IniRef {get;set;}="reference-frigate";
+        public string DisplayName {get;set;}="Test frigate";
+        public string DisplayClassName {get;set;}="Test class";
         public int Speed=>24;
         public bool HiddenInEncyclopedia=>false;
         public object[] WeaponSystemEntries=>new object[]{new {DisplayName="Test launcher",FireRateText="Fixture fire rate",AmmoRefs=new[]{"reference-round"}}};
@@ -144,6 +168,7 @@ namespace SeaPower
     {
         public string IniRef {get;set;}="reference-round";
         public string DisplayName {get;set;}="Reference round";
+        public string? LongName {get;set;}
         public string GuidanceTypeText=>"Fixture Guidance";
         public string Type=>"Missile";
         public string TargetType=>"ASuW";

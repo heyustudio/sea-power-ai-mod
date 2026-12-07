@@ -204,7 +204,78 @@ test('threat warnings coalesce per formation within cooldown while keeping disti
   events.acknowledgeWarnings([w3],owner);
   assert.deepEqual(events.pending(events.cursor,()=>true,false,undefined,owner).immediate,[],'a later acknowledgement does not revive an old deferred warning');
   events.setOwners({a1:owner,a2:'CAP',a3:owner,b1:owner});
-  assert.deepEqual(events.pending(events.cursor,id=>id==='a2',false,undefined,'CAP').immediate,[w2],'a deferred warning can still follow its actor to a new owner');
+  assert.deepEqual(events.pending(events.cursor,id=>id==='a2',false,undefined,'CAP').immediate,[w2],'a fresh deferred warning can still follow its actor to a new owner');
+  // Stale throttled warnings (>= 45s old) are retired on ownership transfer instead of waking the new owner.
+  const w4={sequence:8,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:160};
+  events.observe({...base,simulation_s:160,battlefield_events:[w4]},true);
+  assert.deepEqual(events.pending(events.cursor-1,id=>id==='a1',false,undefined,owner).immediate,[w4]);
+  events.acknowledgeWarnings([w4],owner);
+  const w5={sequence:9,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:170};
+  events.observe({...base,simulation_s:170,battlefield_events:[w5]},true);
+  assert.deepEqual(events.pending(events.cursor-1,id=>id==='a1',false,undefined,owner).deferred,[w5]);
+  events.observe({...base,simulation_s:230,battlefield_events:[]},true);
+  events.setOwners({a2:'CAP',a3:owner,b1:owner}); // a1 released back to Theater 60s after w5
+  assert.deepEqual(events.pending(events.cursor,id=>id==='a1',true,undefined,undefined).immediate,[],'stale deferred warning does not replay on ownership handoff');
+});
+
+test('own_unit_hit bursts collapse and throttle within cooldown while damage changes and distinct units stay immediate',()=>{
+  const events=new MissionEvents();
+  const site=(id:string,dmg='undamaged')=>({actor_id:id,kind:5,position:point(0),tactical_state:{damage_state:dmg}});
+  const base=(sim:number,dmgA='undamaged',dmgB='undamaged',evs:Row[]=[]):Row=>({session_id:'link',scene_generation:1,simulation_s:sim,
+    own_units:[site('A',dmgA),site('B',dmgB)],contacts:[],battlefield_events:evs});
+  events.setOwners({A:'SAM',B:'SAM'});
+  events.observe(base(1),true);
+  const c0=events.cursor;
+  // Multi-submunition burst in one snapshot collapses to 1 immediate hit + deferred repeats.
+  const h1={sequence:1,kind:'own_unit_hit',actor_id:'A',simulation_s:10};
+  const h2={sequence:2,kind:'own_unit_hit',actor_id:'A',simulation_s:10.5};
+  const h3={sequence:3,kind:'own_unit_hit',actor_id:'A',simulation_s:11};
+  events.observe(base(11,'undamaged','undamaged',[h1,h2,h3]),true);
+  const p1=events.pending(c0,()=>true,false,undefined,'SAM');
+  assert.deepEqual(p1,{immediate:[h1],deferred:[h2,h3]});
+  events.acknowledgeHits(p1.immediate,'SAM');
+  const c1=events.cursor;
+  // Repeat hit on A within 30s is deferred; damage change on A and first hit on B stay immediate.
+  const h4={sequence:4,kind:'own_unit_hit',actor_id:'A',simulation_s:25};
+  const hB={sequence:5,kind:'own_unit_hit',actor_id:'B',simulation_s:26};
+  events.observe(base(26,'light','undamaged',[h4,hB]),true);
+  const p2=events.pending(c1,()=>true,false,undefined,'SAM');
+  assert.deepEqual(p2.immediate.map(e=>[e.kind,e.actor_id]),[['own_unit_damage_changed','A'],['own_unit_hit','B']]);
+  assert.deepEqual(p2.deferred,[h4]);
+  events.acknowledgeHits(p2.immediate,'SAM');
+  const c2=events.cursor;
+  // After 30s cooldown from h1 (10 -> 41), a new hit on A wakes immediately again.
+  const h5={sequence:6,kind:'own_unit_hit',actor_id:'A',simulation_s:41};
+  events.observe(base(41,'light','undamaged',[h5]),true);
+  assert.deepEqual(events.pending(c2,()=>true,false,undefined,'SAM'),{immediate:[h5],deferred:[]});
+});
+
+test('ContactBubbles coalesces staggered missile salvo potential_target wakes and ignores inoperable weapon mounts',()=>{
+  const events=new MissionEvents();
+  const cap=(ready:boolean)=>({actor_id:'cap',kind:3,position:point(0),surface_weapons:{known:true,entries:[
+    {weapon_id:'phx',weapon_type:'Missile',target_roles:'AAW',available_rounds:4,reference_range_nmi:80,ready_to_launch:ready},
+  ]}});
+  const missile=(id:string,lon:number)=>({...contact(id,lon,3,3),age_sim_s:1,details:{identification:3,track_state:1,reported_type:'missile'}});
+  events.setOwners({cap:'CAP'});
+  // Inoperable mount (ready_to_launch: false) must not trigger a potential_target wake.
+  events.observe({session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,own_units:[cap(false)],contacts:[]},true);
+  const c0=events.cursor;
+  events.observe({session_id:'link',scene_generation:1,simulation_s:2,snapshot_sequence:2,own_units:[cap(false)],contacts:[missile('m0',0.5)]},true);
+  assert.deepEqual(events.pending(c0,id=>id==='cap',false,undefined,'CAP').immediate,[],'inoperable weapon mount does not expand potential_target bubble');
+  // Operational mount wakes on the first missile in a salvo, then defers trailing missiles in the same ~30 nmi cell within 30s.
+  events.observe({session_id:'link',scene_generation:1,simulation_s:3,snapshot_sequence:3,own_units:[cap(true)],contacts:[]},true);
+  const c1=events.cursor;
+  events.observe({session_id:'link',scene_generation:1,simulation_s:10,snapshot_sequence:4,own_units:[cap(true)],contacts:[missile('m1',0.5)]},true);
+  assert.deepEqual(events.pending(c1,id=>id==='cap',false,undefined,'CAP').immediate.map(e=>e.track_id),['m1']);
+  const c2=events.cursor;
+  events.observe({session_id:'link',scene_generation:1,simulation_s:15,snapshot_sequence:5,own_units:[cap(true)],contacts:[missile('m1',0.5),missile('m2',0.52),missile('m3',0.54)]},true);
+  const p2=events.pending(c2,id=>id==='cap',false,undefined,'CAP');
+  assert.deepEqual(p2.immediate,[],'trailing missiles in the same salvo cell stay deferred');
+  assert.deepEqual(p2.deferred.map(e=>e.track_id),['m2','m3']);
+  // After 30s salvo cooldown, a new missile wakes immediately again.
+  const c3=events.cursor;
+  events.observe({session_id:'link',scene_generation:1,simulation_s:42,snapshot_sequence:6,own_units:[cap(true)],contacts:[missile('m4',0.5)]},true);
+  assert.deepEqual(events.pending(c3,id=>id==='cap',false,undefined,'CAP').immediate.map(e=>e.track_id),['m4']);
 });
 
 test('Theater groups comparable air and surface notices after two delivered turns; upgrades and close contacts still wake',()=>{

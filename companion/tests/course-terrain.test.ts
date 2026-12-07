@@ -90,6 +90,11 @@ test('land ahead wakes only inside 5 nmi, respects waypoints stopping short of s
   events.observe(frame(40,{status:'clear'}),true);
   events.observe(frame(95,{...terrain,observed_simulation_s:95}),true);
   assert.equal(events.since(afterUrgent,owns,false).length,1,'re-arms after cooldown');
+  // Ownership handoff clears landWarnings so a newly assigned commander receives the coastal warning.
+  const beforeHandoff=events.cursor;
+  events.setOwners({ship:'Coastal'});
+  events.observe(frame(100,{...terrain,observed_simulation_s:100}),true);
+  assert.equal(events.pending(beforeHandoff,owns,false,undefined,'Coastal').immediate.length,1,'new owner receives land_ahead warning after handoff');
 });
 
 test('own_unit_hit events after own_unit_destroyed are suppressed',()=>{

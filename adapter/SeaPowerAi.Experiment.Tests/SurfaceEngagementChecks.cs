@@ -454,6 +454,27 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(broker.Submit(ContractJson.Encode(rel),1011).Stage==FeedbackStage.Queued && broker.ApplyNext(1012) && broker.TryTakeFeedback(out var r1) && r1!.Stage==FeedbackStage.Cancelled,"exact release cancels only target engagement");
                 row=Snap(1015);
                 Check(row.OwnUnits[0].OwnedTasks.Length==1 && row.OwnUnits[0].OwnedTasks[0].TaskId==f2!.TaskId && ship._currentEngageTasks.Count==1,"second engagement remains intact after releasing first");
+                // Inoperable / offline weapon mounts report ready_to_launch=false and reject engage_track / attack waypoints cleanly.
+                var m1=new SeaPower.WeaponSystem();var m2=new SeaPower.WeaponSystem();
+                ship._ammunitionToWeaponSystemsDictionary["asm"]=new System.Collections.Generic.List<SeaPower.WeaponSystem>{m1,m2};
+                m1.Inoperable.Value=true;
+                row=Snap(1018);
+                Check(Array.Find(row.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Missile")!.ReadyToLaunch==null,"one operable mount keeps weapon available");
+                m2._isOffline=true;
+                row=Snap(1020);
+                Check(Array.Find(row.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Missile")!.ReadyToLaunch==false,"all mounts inoperable/offline reports ready_to_launch false");
+                Check(!eng.TryStart(row.SceneGeneration,row.OwnUnits[0].ActorId,"track-7001",asmId,1,out _,out var mountReason) && mountReason=="no_operable_weapon_mount","inoperable mounts reject engage_track with no_operable_weapon_mount");
+                m2._isOffline=false;
+                // Incompatible weapon/target (e.g. HARM against silent radar) rejects engage_track with weapon_incompatible_with_target.
+                ((SeaPower.Vessel)v2.ExecutionTarget!).RangeCompatible=false;
+                Check(!eng.TryStart(row.SceneGeneration,row.OwnUnits[0].ActorId,"track-7002",asmId,1,out _,out var compatReason) && compatReason=="weapon_incompatible_with_target","incompatible target rejects engage_track with weapon_incompatible_with_target");
+                ((SeaPower.Vessel)v2.ExecutionTarget!).RangeCompatible=true;
+                // Native engagement cancellation (ReportCancelledEngagement) surfaces specific reason instead of generic absence.
+                var cancelledTask=ship._currentEngageTasks[0];
+                eng.RecordNativeCancellation(cancelledTask,"Weapon_TargetIsNotInFiringArcs");
+                ship._currentEngageTasks.Remove(cancelledTask);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var cancelFb) && cancelFb!.Stage==FeedbackStage.Interrupted &&
+                    cancelFb.ReasonCode=="native_engagement_cancelled_not_in_firing_arc","recorded native cancellation surfaces exact reason on broker retirement");
                 Check(broker.TryStop(out _) && ship._currentEngageTasks.Count==0,"stop cleans up remaining concurrent engagement");
             }
         }
@@ -495,9 +516,17 @@ namespace SeaPower
         public BoolValue IsOn {get;}=new BoolValue();
         public BoolValue Inoperable {get;}=new BoolValue();
         public StringValue DisplayName {get;}=new StringValue {Value="Authored sensor"};
+        public bool _isSubmarineMast;
+        public bool TowedSpeedOk=true,TowedAltitudeOk=true,TooShallow,SurfacedSub,SubNearBottom;
+        public bool isTowedSystemSpeedWithinDeployConditions(ObjectBase actor)=>TowedSpeedOk;
+        public bool isTowedSystemAltitudeWithinDeployConditions(ObjectBase actor)=>TowedAltitudeOk;
+        public bool itIsTooShallow(ObjectBase actor)=>TooShallow;
+        public bool isSurfacedSubmarine(ObjectBase actor)=>SurfacedSub;
+        public bool isSubmarineNearBottom(ObjectBase actor)=>SubNearBottom;
     }
     public class SensorSystem : BaseSystem
     {
+        public readonly System.Collections.Generic.List<ObjectBase> _associatedTargets=new System.Collections.Generic.List<ObjectBase>();
         public TowedSystem? _parentTowedSystem;
         public bool IsTowedSensor=>_parentTowedSystem!=null;
         public bool IsActiveSensor {get;set;}
@@ -533,6 +562,8 @@ namespace SeaPower
     public sealed class ECMParameters {public int _type=1;}
     public class WeaponSystem
     {
+        public BoolValue Inoperable {get;}=new BoolValue();
+        public bool _isOffline;
         public bool _executingEngageTask;public int _alignmentUID,EndCalls;
         public bool _isAutoEngaging;
         public ObjectBase? _targetObject;
@@ -553,8 +584,14 @@ namespace SeaPower
         public ObjectBase? Target;
         public ObjectBase? TargetUnit=>Target;
         public int SetOrderCalls;
+        public bool RejectIdentify;
         public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
-        public void setOrder(Type order,ObjectBase? target,GeoPosition position,bool display) {SetOrderCalls++;OrderType=order;Target=target;}
+        public void setOrder(Type order,ObjectBase? target,GeoPosition position,bool display)
+        {
+            SetOrderCalls++;
+            if (RejectIdentify && order==Type.Identify) {OrderType=Type.None;Target=null;return;}
+            OrderType=order;Target=target;
+        }
     }
     public enum AerialRefuelingSystemType {Boom}
     public sealed class AerialRefuelingEquipment
@@ -571,8 +608,11 @@ namespace SeaPower
             if (display || !execute) throw new Exception("wrong jam request");
             foreach(var device in actor._obp._ecmSystems)if(device.IsOn.Value && !device.Inoperable.Value && device._ecm._ep._type is 1 or 2)
             {
-                if (target!=null) {device._geoPositionTargeted=false;device._associatedTarget=target;}
-                else {device._geoPositionTargeted=true;device._associatedTarget=null;device._associatedTargetPosition=point;}
+                // Mirror stock JamTask toggle-off when an active emitter already targets the same contact.
+                if (target!=null && (ReferenceEquals(device._associatedTarget,target) || device._associatedTargets.Contains(target)))
+                {device._associatedTarget=null;device._associatedTargets.Remove(target);continue;}
+                if (target!=null) {device._geoPositionTargeted=false;device._associatedTarget=target;device._associatedTargets.Add(target);}
+                else {device._geoPositionTargeted=true;device._associatedTarget=null;device._associatedTargets.Clear();device._associatedTargetPosition=point;}
             }
         }
     }

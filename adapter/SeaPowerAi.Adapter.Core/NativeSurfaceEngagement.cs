@@ -47,8 +47,8 @@ public sealed class NativeSurfaceEngagement
     private readonly object missileType,surfaceTarget,airTarget;
     private readonly Member? hasSecondaryTarget,secondaryTarget,ammoSubtype;
     private readonly object? projectileType;
-    private readonly Member? actorParameters,gunMounts,mountExecuting,mountUid;
-    private readonly MethodInfo? endMountTask;
+    private readonly Member? actorParameters,gunMounts,mountExecuting,mountUid,mountInoperable,inoperableValue,mountOffline;
+    private readonly MethodInfo? endMountTask,ammoSystems,ammoCompatible;
     private readonly ConstructorInfo makeGeo,makeTask;
     private readonly ConstructorInfo makeContactTask;
     private readonly Member? contactTarget;
@@ -58,6 +58,7 @@ public sealed class NativeSurfaceEngagement
     private readonly Type? helicopter;
     private readonly AirDefenseActivity? airDefense;
     private ConditionalWeakTable<object,Dictionary<string,string>> weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();
+    private readonly ConditionalWeakTable<object,string> cancelledReasons=new ConditionalWeakTable<object,string>();
     private readonly Dictionary<string,List<Owned>> owned=new Dictionary<string,List<Owned>>(StringComparer.Ordinal);
     private long cacheScene,nextWeapon;private int issued,nextTask;
     private sealed class Owned
@@ -113,12 +114,32 @@ public sealed class NativeSurfaceEngagement
             chaffMounts=Bind(actorParameters!.ValueType,"_chaffWeapons");chaffAmmo=Bind(chaff,"_ammoInUse");
             chaffReady=chaff.GetMethod("readyToLaunch",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_readiness");
             launchChaff=chaff.GetMethod("launchChaff",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_launch");
+            ammoSystems=actor.GetMethod("GetWeaponSystemsForAmmunition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool)},null);
+            ammoCompatible=actor.GetMethod("DoesAmmoMatchTarget",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),actor,typeof(bool)},null);
+            Type weaponSystem=game.GetType("SeaPower.WeaponSystem",true)!;
+            mountInoperable=TryBind(weaponSystem,"Inoperable");
+            if (mountInoperable!=null) inoperableValue=TryBind(mountInoperable.ValueType,"Value");
+            mountOffline=TryBind(weaponSystem,"_isOffline");
         }
         add=actor.GetMethod("AddEngageTask",new[] {request}) ?? throw new MissingMethodException("add_exact_engagement_request");
         remove=actor.GetMethod("RemoveEngageTask",new[] {request}) ?? throw new MissingMethodException("remove_exact_engagement_request");
         if (PlatformCommand && observeNativeEngagements) airDefense=new AirDefenseActivity(game,source,actor,request,queue,shots,destroyed,ammoType,missileType);
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
+    private bool HasOperableMount(object actor,string code)
+    {
+        if (ammoSystems==null || mountInoperable==null || inoperableValue==null) return true;
+        if (ammoSystems.Invoke(actor,new object[]{code,false}) is not IList mounts || mounts.Count==0) return true;
+        foreach (object? mount in mounts)
+        {
+            if (mount==null) continue;
+            if (mountInoperable.Read(mount) is object state && inoperableValue.Read(state) is true) continue;
+            if (mountOffline!=null && mountOffline.Read(mount) is true) continue;
+            return true;
+        }
+        return false;
+    }
     private bool IsSonobuoySubtype(object data)=>ammoSubtype!=null && Convert.ToString(ammoSubtype.Read(data),CultureInfo.InvariantCulture)=="Sonobuoy";
     public static bool SupportsMode(string mode)=>mode==HostileMode || mode==KnownMode || mode==GuidedMode || mode==SalvoMode || mode==PlatformMode;
     public bool PlatformCommand=>source.SurfaceEngagementMode==PlatformMode;
@@ -211,7 +232,7 @@ public sealed class NativeSurfaceEngagement
             entries.Add(new SurfaceWeapon {WeaponId=weaponId,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
                 WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
-                ReadyToLaunch=PlatformCommand && typeName=="Chaff" ? HasReadyChaffMount(actor,ammo) : (bool?)null,
+                ReadyToLaunch=PlatformCommand ? typeName=="Chaff" ? HasReadyChaffMount(actor,ammo) : typeName!="Noisemaker" && !HasOperableMount(actor,code) ? false : (bool?)null : (bool?)null,
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
         result.Known=true;result.ReasonCode=PlatformCommand ? "owned_platform_inventory" : AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
@@ -273,7 +294,7 @@ public sealed class NativeSurfaceEngagement
         if (!inventory.Known) return false;
         foreach (var offer in inventory.Entries)
             if (offer.WeaponId==weaponId && (offer.AvailableRounds==null || offer.AvailableRounds>0) &&
-                (hasTarget || offer.AcceptsPoint) && offer.WeaponType is not ("Chaff" or "Noisemaker") && (offer.GunWindowSeconds==0 || rounds==1))
+                offer.ReadyToLaunch!=false && (hasTarget || offer.AcceptsPoint) && offer.WeaponType is not ("Chaff" or "Noisemaker") && (offer.GunWindowSeconds==0 || rounds==1))
             {code=offer.AmmunitionCode;if (offer.WeaponType=="Sonobuoy") buoyStock=offer.AvailableRounds;return true;}
         return false;
     }
@@ -308,6 +329,11 @@ public sealed class NativeSurfaceEngagement
         bool aircraft=source.IsAircraft(authority.Actor);
         if (!inventory.Known || offer==null || offer.AmmunitionCode is not string ammunitionCode ||
             ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
+        if (PlatformCommand && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker" && !HasOperableMount(authority.Actor,ammunitionCode))
+            {reason="no_operable_weapon_mount";return false;}
+        if (PlatformCommand && guided && target!=null && ammoCompatible!=null &&
+            !(bool)ammoCompatible.Invoke(authority.Actor,new[]{ammunitionCode,target,(object)true})!)
+            {reason="weapon_incompatible_with_target";return false;}
         bool gun=offer.GunWindowSeconds>0;
         if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         bool launch=trackId==null && explicitPoint==null;
@@ -361,6 +387,26 @@ public sealed class NativeSurfaceEngagement
         foreach (var actor in owned.Keys) return Inspect(actor);
         return new SurfaceEngagementStatus();
     }
+    private bool OwnsTask(object task)
+    {
+        foreach (var list in owned.Values)
+            foreach (var item in list)
+                if (ReferenceEquals(item.Task,task)) return true;
+        return false;
+    }
+    public void RecordNativeCancellation(object? task,string? reasonKey)
+    {
+        if (task==null || !OwnsTask(task)) return;
+        string code=reasonKey switch {
+            "Issue_CantSeeTarget"=>"native_engagement_cancelled_cant_see_target",
+            "Weapon_TargetIsNotInFiringArcs"=>"native_engagement_cancelled_not_in_firing_arc",
+            "Weapon_NoLauncherAvailable"=>"native_engagement_cancelled_no_launcher",
+            "Weapon_LaunchersEmpty"=>"native_engagement_cancelled_launchers_empty",
+            _=>"native_engagement_cancelled"
+        };
+        cancelledReasons.Remove(task);
+        cancelledReasons.Add(task,code);
+    }
     private SurfaceEngagementStatus InspectItem(Owned item)
     {
         var result=new SurfaceEngagementStatus {TaskId=item.Id,ActorId=item.ActorId,SceneGeneration=item.Scene};
@@ -376,7 +422,9 @@ public sealed class NativeSurfaceEngagement
             result.CanRelease=!item.ReleaseAttempted;
             result.GunExecutionObserved=item.GunExecutionObserved;
             result.GunWindowEnded=source.TryReadOwnedClock(item.Authority,out double now) && now>=deadline;
-            result.ReasonCode=executing ? "native_gun_mount_active_not_effect_proof" : "native_gun_request_pending_not_fire_proof";
+            result.ReasonCode=executing ? "native_gun_mount_active_not_effect_proof" :
+                !result.RequestPresent && cancelledReasons.TryGetValue(item.Task,out var gunCancel) ? gunCancel :
+                "native_gun_request_pending_not_fire_proof";
             return result;
         }
         int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining>=0 && remaining<=item.RequestedRounds ? remaining : (int?)null;
@@ -384,8 +432,9 @@ public sealed class NativeSurfaceEngagement
         // salvo counter. Confirm handoff using the retained request's immutable native UID
         // and the game's own executing-system lookup; absence alone is never acceptance.
         if (!result.RequestPresent) result.NativeExecutionAccepted=(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
+        string? cancelled=!result.RequestPresent && !result.NativeExecutionAccepted && cancelledReasons.TryGetValue(item.Task,out var cancelCode) ? cancelCode : null;
         result.ReasonCode=result.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" : result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ?
-            IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
+            IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : cancelled ?? "native_point_request_absent_not_launch_proof";
         return result;
     }
     public SurfaceEngagementStatus Inspect(string actorId)=>FindOwned(actorId) is { } item ? InspectItem(item) : new SurfaceEngagementStatus();

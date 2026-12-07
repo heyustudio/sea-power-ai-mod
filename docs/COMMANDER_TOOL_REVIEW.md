@@ -144,28 +144,28 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `engage_track` | `track_id`, fitted `weapon_id`, and optional `rounds` (defaults to 1; 1–32, or 1 for one native gun firing window). Up to 7 concurrent engagements per unit. |
 | `engage_point` | `destination`, fitted point-compatible `weapon_id`, and optional `rounds` (defaults to 1; same bounds). |
 | `deploy_store` | `weapon_id` for one supported untargeted expendable (chaff requires a ready mount). |
-| `set_unit_speed` | `speed_knots`; optional `movement_scope` (defaults to the unit's `speed_scope`). |
+| `set_unit_speed` | `speed_knots`; optional `movement_scope` (defaults to the unit's `speed_scope`). Aircraft speed is clamped by altitude/performance; submarine speed is capped while `silent_running` is on. |
 | `set_vertical_preset` | Optional `action` (`set_height` or `set_depth`, inferred from unit type); `preset_id`. Updates queued waypoint heights/depths too. |
 | `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
-| `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters; `off` only clears EMCON without re-enabling sensors. `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
+| `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; `off` clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON). `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
 | `set_submarine_mast` | `action`: `raise` or `lower` (enforces reported periscope depth and max speed limits). |
-| `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |
-| `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. |
+| `set_sensor_power` | `setting_id`; `state`: `on` or `off`. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State ≤ 5. |
+| `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. Enabling clears EMCON; submerged submarine masts require periscope depth and Sea State ≤ 5. |
 | `set_sonar_mode` | `setting_id`; `mode`: `on`/`off` for the active-sonar group, or `active`/`passive` for a device. |
 | `set_sonobuoy_mode` | `mode`: `above_layer`, `below_layer`, or `intermittent`, from the aircraft's `sonobuoy_mode_choices`. Confirm the aircraft-wide setting in `observed_sonobuoy_mode`; it remains in effect for later releases. |
-| `set_towed_array` | `system_id`; `state`: `deploy` or `retract`. |
-| `jam` | Either `track_id` (positioned track, dynamically tracked) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
+| `set_towed_array` | `system_id`; `state`: `deploy` or `retract` (enforces deploy speed, altitude, and water-depth bounds). |
+| `jam` | Either `track_id` (positioned track, dynamically tracked; idempotent if already jamming that track) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
 | `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced/airborne player unit (ship, aircraft, helicopter, surfaced sub, land unit) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. Returns `radio_results` with immediate plot identification on `reply_received`. |
 | `visual_identify` | `track_id`: a current positioned track (mobile units only). |
 | `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
-| `return_to_base` | Start stock recovery now (optional `base_actor_id` to divert/rebase to an alternate friendly carrier or airfield; defaults to home base or a compatible alternate if home base is destroyed). Recovery blocks new routes and can reset weapons posture. |
-| `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; check `navigation_scope` before replanning. |
+| `return_to_base` | Start stock recovery now (optional `base_actor_id` to divert/rebase to an alternate friendly carrier or airfield; defaults to home base or a compatible alternate if home base is destroyed). Stock RTB clears existing waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps the aircraft’s current speed and altitude (including combat afterburner); pass optional `speed: "cruise"` to reset fixed-wing throttle to cruise, or use `plan` with speed/altitude and `finish: "return_to_base"`. Recovery blocks new routes. |
+| `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; the home-bound waypoint and RTB weapons posture remain active until replaced with `plan` and `set_doctrine`. |
 | `return_to_station` | Address an eligible formation follower to replace its route with a native station approach. |
 | `refuel` | `tanker_id`: owned compatible airborne tanker (receiver must advertise `refuel` before `BingoFuel`). |
 | `release_route` | Optional `route_id`: exact owned navigation task ID from `active_tasks` to verify a match; omit to release the current owned route. |
 | `release_engagement` | Optional `task_id`: exact owned engagement in `active_tasks`; omit if the unit has only one active engagement. |
-| `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
+| `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; cancels active `visual_identify` and `return_to_base` orders; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
 
 All operations use the unit’s advertised fit and current IDs. A cease-fire order does not direct a withdrawal course or request recovery; check the resulting activity and route before retasking. `native_receipt.status` distinguishes states such as `accepted`, `acknowledged`, `observed`, `rejected`, and `unconfirmed`. Check the next observation for launch, landing, arrival, or a setting change. For hails, use `radio_results` for each track’s outcome; check the plot for identification.

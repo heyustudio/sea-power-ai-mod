@@ -32,7 +32,9 @@ public sealed partial class NativeSurfaceNavigation
             geoLat,geoLon,geoHeight;
         private readonly ConstructorInfo? makeGeo3;
         private readonly Parameter? attackPoint,minAltParam,maxAltParam,targetAltParam;
-        private readonly FieldInfo? attackAmmoField;
+        private readonly FieldInfo? attackAmmoField,visualBaseObject,visualReachable;
+        private readonly Parameter? visualHeightState;
+        private readonly object? noHeightChange;
         private readonly Member[] exists;
         private readonly MethodInfo[] fitted;
         private static readonly string[] sensorNames={"air_radar","surface_radar","active_sonar","towed_sonar"};
@@ -67,6 +69,9 @@ public sealed partial class NativeSurfaceNavigation
             geoLat=TryBind(geo,"_latitude");geoLon=TryBind(geo,"_longitude");geoHeight=TryBind(geo,"_height");
             makeGeo3=geo.GetConstructor(new[]{typeof(double),typeof(double),typeof(double)});
             attackAmmoField=attackType.GetField("_ammo",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+            visualBaseObject=visual.GetField("_baseObject",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+            visualReachable=visual.GetField("_isReachable",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+            try {visualHeightState=new Parameter(visual,"_heightState");noHeightChange=Enum.Parse(visualHeightState.ValueType,"NoChange",true);} catch {}
             altOffset=TryBind(attackType,"_altOffset");
             attackTarget=TryBind(attackType,"_targetObject");hasTarget=TryBind(attackType,"_hasTargetObject");
             engageAtPos=TryBind(attackType,"_engageAtWaypointPosition");triggerRange=TryBind(attackType,"_triggerRange");
@@ -239,6 +244,11 @@ public sealed partial class NativeSurfaceNavigation
             if (createAttack==null || attackAmmoField==null || attackTarget==null || hasTarget==null || attackPoint==null ||
                 salvoTypeField==null || areaRadiusField==null || formationAttackField==null || onlyDetectedField==null) return null;
             object task=createAttack.Invoke(null,new[]{graphValue})!;
+            // Match stock SetAttackAtWaypointTask: initialize _baseObject, _isReachable, and _heightState
+            // BEFORE Append() triggers UserRootNode.UpdateSimulation() -> WaypointViewModel.SetSimulated().
+            visualBaseObject?.SetValue(task,actor);
+            visualReachable?.SetValue(task,true);
+            if (visualHeightState!=null && noHeightChange!=null) visualHeightState.Set(task,noHeightChange);
             attackAmmoField.SetValue(task,ammoObj);
             if (launchAltitudes!=null && vecX!=null && vecY!=null && altOffset!=null && minAltParam!=null && maxAltParam!=null)
             {

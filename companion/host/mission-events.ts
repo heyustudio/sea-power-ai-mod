@@ -9,7 +9,7 @@ import {distanceNmi,validPoint} from './point-ref.ts';
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedActors?:string[];loopStep?:boolean};
+type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;plannedActors?:string[];loopStep?:boolean;salvoRepeat?:boolean};
 type Alert=Routing & {event:MissionEvent};
 type Warning={key:string;deferredFor?:string|null};
 type LandWarningState={active:boolean;lastAt:number;lastDist:number};
@@ -18,6 +18,7 @@ const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_landed']);
 const bufferSize=128;
 const warningCooldownSimS=45;
+const hitCooldownSimS=30;
 const landWakeMaxNmi=5;
 const landUrgentNmi=2;
 const landCooldownSimS=60;
@@ -63,12 +64,19 @@ export class MissionEvents {
     const changed=new Set<string>();
     for(const id of new Set([...Object.keys(next),...Object.keys(this.owners)]))if(this.owners[id]!==next[id]){
       this.lastWarningAt.delete(this.owners[id]);this.lastWarningAt.delete(next[id]);
+      this.lastHitAt.delete(this.owners[id]);this.lastHitAt.delete(next[id]);
+      this.landWarnings.delete(id);
       if(this.owners[id])changed.add(this.owners[id]);if(next[id])changed.add(next[id]);
     }
     if(changed.size){this.bubbles.retainOwners(next,changed);
       this.alerts=this.alerts.flatMap(a=>{
         const warning=this.warnings.get(a.event),actor=a.event.actor_id;
-        if(warning&&next[actor]!==this.owners[actor])warning.deferredFor=undefined;
+        if(warning&&next[actor]!==this.owners[actor]){
+          // Retire historical throttled warnings on handoff instead of replaying stale alerts.
+          if(warning.deferredFor!==undefined&&this.previous&&this.previous.simulation_s-a.event.simulation_s>=warningCooldownSimS)
+            this.heardWarnings.add(a.event);
+          else warning.deferredFor=undefined;
+        }
         if(!a.owner||!changed.has(a.owner))return [a];
         const event=retainContactEvidence(a.event,id=>next[id]===a.owner);
         return event?[{...a,event}]:[];
@@ -91,6 +99,7 @@ export class MissionEvents {
   private heardWarnings=new WeakSet<MissionEvent>();
   private warnings=new WeakMap<MissionEvent,Warning>();
   private lastWarningAt=new Map<string|undefined,Map<string,number>>();
+  private lastHitAt=new Map<string|undefined,Map<string,number>>();
   private warningThrottled(event:MissionEvent,owner?:string){
     const warning=this.warnings.get(event);if(!warning)return false;
     if(warning.deferredFor===(owner??null))return true;
@@ -98,6 +107,11 @@ export class MissionEvents {
     if(last===undefined||event.simulation_s<last||event.simulation_s-last>=warningCooldownSimS)return false;
     warning.deferredFor=owner??null;
     return true;
+  }
+  private hitThrottled(event:MissionEvent,owner?:string,batchHits?:Map<string,number>){
+    if(event.kind!=='own_unit_hit'||typeof event.actor_id!=='string'||!event.actor_id)return false;
+    const last=batchHits?.get(event.actor_id)??this.lastHitAt.get(owner)?.get(event.actor_id);
+    return last!==undefined&&event.simulation_s>=last&&event.simulation_s-last<hitCooldownSimS;
   }
   warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner;}
   acknowledgeWarnings(events:MissionEvent[],owner?:string){
@@ -110,6 +124,14 @@ export class MissionEvents {
         const prev=last.get(warning.key);
         if(prev===undefined||e.simulation_s>prev)last.set(warning.key,e.simulation_s);
       }
+    }
+  }
+  acknowledgeHits(events:MissionEvent[],owner?:string){
+    for(const e of events)if(e.kind==='own_unit_hit'&&typeof e.actor_id==='string'&&e.actor_id&&(this.warningOwnedBy(e,owner)||(typeof e.launcher_id==='string'&&this.owners[e.launcher_id]===owner))){
+      let last=this.lastHitAt.get(owner);
+      if(!last){last=new Map();this.lastHitAt.set(owner,last);}
+      const prev=last.get(e.actor_id);
+      if(prev===undefined||e.simulation_s>prev)last.set(e.actor_id,e.simulation_s);
     }
   }
   private losses:MissionEvent[]=[];
@@ -125,7 +147,7 @@ export class MissionEvents {
     // Recovery is itself a wake. Count lost alerts for their recipients, not
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
-      if(this.heardWarnings.has(a.event)||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id]))continue;
+      if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
       if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner)this.taskEvictions.set(owner,a.id);}}
@@ -146,7 +168,7 @@ export class MissionEvents {
       this.bubbles.clear();this.theaterDigest.clear();
     }
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
-    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.landWarnings.clear();}
+    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.landWarnings.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -208,7 +230,7 @@ export class MissionEvents {
           add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       }
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
-      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner)=>add(event,{owner,taskOnly:true}));
+      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner,salvoRepeat)=>add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})}));
       for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
@@ -302,6 +324,7 @@ export class MissionEvents {
 
   pending(cursor:number,owns:(actor:string)=>boolean,theater:boolean,watch?:ReadonlySet<string>,owner?:string){
     const immediate:MissionEvent[]=[],deferred:MissionEvent[]=[];
+    let batchHits:Map<string,number>|undefined;
     for(const a of this.alerts){
       // Warnings follow their actor until placed; repeat warnings for the same
       // formation/unit within the cooldown window stay deferred background facts.
@@ -315,7 +338,12 @@ export class MissionEvents {
         if(a.plotWake&&!(theater?a.plotWake!=='task-watch':watch?.has(e.track_id)||a.plannedActors?.some(owns)))continue;
         const throttled=warning&&this.warningThrottled(e,owner);
         if(throttled&&a.id<=cursor)continue;
-        (throttled||deferredWaypoint(a)?deferred:immediate).push(e);
+        const repeatHit=e.kind==='own_unit_hit'&&this.hitThrottled(e,owner,batchHits);
+        if(e.kind==='own_unit_hit'&&!repeatHit&&typeof e.actor_id==='string'&&e.actor_id){
+          if(!batchHits)batchHits=new Map();
+          batchHits.set(e.actor_id,e.simulation_s);
+        }
+        (throttled||repeatHit||a.salvoRepeat||deferredWaypoint(a)?deferred:immediate).push(e);
       }
     }
     // An entry already includes the same observation's identification and plot facts.

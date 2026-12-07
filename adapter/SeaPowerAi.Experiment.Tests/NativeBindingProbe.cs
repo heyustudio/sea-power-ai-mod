@@ -150,6 +150,21 @@ public static class NativeBindingProbe
             if (game.GetType("SeaPower.TerrainUtils",true)!.GetMethod("GetHeightAt",any,null,new[]{geoType,typeof(bool),typeof(bool),typeof(bool)},null)==null) throw new MissingMethodException("TerrainUtils","GetHeightAt");
             foreach (string f in new[]{"_ammo","_altOffset","_minAltitude","_maxAltitude","_targetObject","_hasTargetObject","_engageAtWaypointPosition","_triggerRange","_targetAltitude","_salvoType","_areaRadius","_formationAttack","_attackOnlyDetected","_attackTargetRoles","_attackTargetFilters","_engageTaskCanAttackUndetectedTargets"})
                 if (attackType.GetField(f,any)==null) throw new MissingFieldException("AttackAtWaypoint",f);
+            if (objType.GetMethod("GetWeaponSystemsForAmmunition",any,null,new[]{typeof(string),typeof(bool)},null)==null) throw new MissingMethodException("ObjectBase","GetWeaponSystemsForAmmunition");
+            if (objType.GetMethod("DoesAmmoMatchTarget",any,null,new[]{typeof(string),objType,typeof(bool)},null)==null) throw new MissingMethodException("ObjectBase","DoesAmmoMatchTarget");
+            if (objType.GetMethod("setTelegraph",any,null,new[]{typeof(int)},null)==null) throw new MissingMethodException("ObjectBase","setTelegraph");
+            var weaponSysType=game.GetType("SeaPower.WeaponSystem",true)!;
+            if (weaponSysType.GetField("_isOffline",any)==null) throw new MissingFieldException("WeaponSystem","_isOffline");
+            var baseSysType=game.GetType("SeaPower.BaseSystem",true)!;
+            if (baseSysType.GetProperty("Inoperable",any)==null) throw new MissingMemberException("BaseSystem","Inoperable");
+            foreach (string m in new[]{"isTowedSystemSpeedWithinDeployConditions","isTowedSystemAltitudeWithinDeployConditions","itIsTooShallow","isSurfacedSubmarine","isSubmarineNearBottom"})
+                if (baseSysType.GetMethod(m,any,null,new[]{objType},null)==null) throw new MissingMethodException("BaseSystem",m);
+            if (baseSysType.GetField("_isSubmarineMast",any)==null) throw new MissingFieldException("BaseSystem","_isSubmarineMast");
+            if (game.GetType("SeaPower.SensorSystem",true)!.GetField("_associatedTargets",any)==null) throw new MissingFieldException("SensorSystem","_associatedTargets");
+            if (game.GetType("SeaPower.Environment",true)!.GetProperty("SeaState",any)==null) throw new MissingMemberException("Environment","SeaState");
+            if (subParamsType.GetField("_telegraphVelocities",any)==null) throw new MissingFieldException("SubmarineParameters","_telegraphVelocities");
+            if (objType.GetMethod("ReportCancelledEngagement",any,null,new[]{game.GetType("SeaPower.EngageTask",true)!,typeof(string),typeof(string),typeof(string),typeof(bool)},null)==null)
+                throw new MissingMethodException("ObjectBase","ReportCancelledEngagement(EngageTask,...)");
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }
         catch (Exception error)

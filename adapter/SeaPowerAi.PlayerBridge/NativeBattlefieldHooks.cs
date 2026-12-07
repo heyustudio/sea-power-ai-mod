@@ -17,11 +17,13 @@ internal sealed class NativeBattlefieldHooks
     private static bool patched,telemetryPatched,triggerPatched,ownHitsFromBlast;
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly NativeSurfaceNavigation navigation;
+    private readonly NativeSurfaceEngagement? engagement;
     private readonly NativeLandingObservation? landings;
     private readonly NativeTakeoffObservation? takeoffs;
     private readonly bool dismiss,opposing;
     private readonly NativeMissionPopup popup;
     private readonly MethodInfo launch,hit,blastHit,intercept,destruction,samed,ciwsed,failure,sonobuoyDeployment,waypointFinish,waypointUpdate,relativeUpdate,relativeFinish,attackUpdate,waypointStart,relativeStart;
+    private readonly MethodInfo? engageCancelled;
     private readonly MethodInfo triggerAction,formatMessage;
     private readonly PropertyInfo opposingMessage;
     private readonly FieldInfo messageActor;
@@ -33,15 +35,18 @@ internal sealed class NativeBattlefieldHooks
     private long capturedEvent;
     public bool PictureChanged=>reportChanged || opposing&&openings?.Pending==true || (telemetry?.EventSequence??0)!=capturedEvent;
 
-    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false,WorkshopOpeningReports? openings=null)
+    public NativeBattlefieldHooks(Assembly game,NativeBattlefieldTelemetry? telemetry,NativeSurfaceNavigation navigation,bool dismiss,NativeLandingObservation? landings=null,NativeTakeoffObservation? takeoffs=null,bool opposing=false,WorkshopOpeningReports? openings=null,NativeSurfaceEngagement? engagement=null)
     {
-        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;this.opposing=opposing;this.openings=openings;
+        this.game=game;this.telemetry=telemetry;this.navigation=navigation;this.engagement=engagement;this.dismiss=dismiss;this.landings=landings;this.takeoffs=takeoffs;this.opposing=opposing;this.openings=openings;
         Type reports=game.GetType("SeaPower.TaskforceWeaponReportExtensions",true)!;
         launch=Require(reports,"RecordWeaponLaunch");hit=Require(reports,"RecordWeaponHitUnit");
         samed=Require(reports,"RecordWeaponSamed");ciwsed=Require(reports,"RecordWeaponCiwsed");failure=Require(reports,"RecordWeaponFailure");
         var blast=game.GetType("SeaPower.Blastzone",true)!;
         blastHit=Require(blast,"OnHitUnit");intercept=Require(blast,"OnHitWeapon");
-        destruction=Require(game.GetType("SeaPower.ObjectBase",true)!,"set_IsDestroyed");
+        var actorType=game.GetType("SeaPower.ObjectBase",true)!;
+        destruction=Require(actorType,"set_IsDestroyed");
+        engageCancelled=actorType.GetMethod("ReportCancelledEngagement",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,
+            new[]{game.GetType("SeaPower.EngageTask",true)!,typeof(string),typeof(string),typeof(string),typeof(bool)},null);
         sonobuoyDeployment=Require(game.GetType("SeaPower.Bomb",true)!,"DeploySonobuoy");
         var waypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;var relative=game.GetType("SeaPower.GoToRelativePoint",true)!;
         waypointFinish=Require(waypoint,"OnFinished");waypointUpdate=Require(waypoint,"OnUpdate");
@@ -79,6 +84,7 @@ internal sealed class NativeBattlefieldHooks
             // Combine prefix+postfix into one Patch call per method to avoid double IL emission & JIT.
             HookBoth(intercept,nameof(BeforeIntercept),nameof(OnIntercept));
             Hook(destruction,nameof(OnDestruction));
+            if (engageCancelled!=null) Hook(engageCancelled,nameof(OnEngagementCancelled),before:true);
             Hook(samed,nameof(OnOwnIntercepted));Hook(ciwsed,nameof(OnOwnIntercepted));Hook(failure,nameof(OnWeaponFailure));
             HookBoth(sonobuoyDeployment,nameof(BeforeSonobuoyDeployment),nameof(OnSonobuoyDeployment));
             HookBoth(waypointFinish,nameof(BeforeWaypointFinish),nameof(AfterWaypointFinish));
@@ -260,6 +266,10 @@ internal sealed class NativeBattlefieldHooks
     }
     private static void AfterTakeoffExit((NativeBattlefieldHooks Hooks,NativeTakeoffObservation.Start Start)? __state)
     {if(__state is { } entry)TryOne(entry.Hooks,h=>{if(h.takeoffs?.After(entry.Start) is { } e)h.telemetry?.RecordAircraftTakeoff(e.Actor,e.Deck);});}
+    private static void OnEngagementCancelled(object? __0,string? __2,string? __3)
+    {
+        if (__0!=null && __3=="EngageCancelled") Try(h=>h.engagement?.RecordNativeCancellation(__0,__2));
+    }
     private static void OnDestruction(object __instance,bool __0)
     {
         if(!__0||active.Count==0)return;
