@@ -85,7 +85,7 @@ function availableActions(u:Row,r:Row){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
   const usableWeapon=(w:Row)=>w.ready_to_launch!==false&&(w.available_rounds==null||w.available_rounds>0)&&w.weapon_type!=='Chaff'&&w.weapon_type!=='Noisemaker';
-  const hasUsableWeapon=canEngage&&stores.entries.some(usableWeapon);
+  const hasTrackWeapon=canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.weapon_type!=='Sonobuoy');
   const releasable=u.cancel_own_task?.availability===2&&u.owned_tasks_known;
   const hasTask=(...kinds:number[])=>releasable&&u.owned_tasks?.some((t:Row)=>kinds.includes(t.kind));
   const leader=r.formation.role==='leader',native=u.tactical_state?.native_actions;
@@ -96,7 +96,7 @@ function availableActions(u:Row,r:Row){
     [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
     [r.sonobuoy_mode_choices?.length,'set_sonobuoy_mode'],
     [r.can_radio_identify,'radio_identify'],[r.can_mark_contact,'mark_contact'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
-    [hasUsableWeapon,'attack_track'],[hasUsableWeapon,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.accepts_point),'engage_point'],
+    [hasTrackWeapon,'attack_track'],[hasTrackWeapon,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.accepts_point),'engage_point'],
     [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&((w.weapon_type==='Chaff'&&w.ready_to_launch!==false)||w.weapon_type==='Noisemaker'||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
     [hasTask(5),'release_engagement'],[hasTask(1),'release_route'],
     [r.formation.id,'detach'],[r.formation.id&&leader,'set_control_mode'],[r.formation.id&&leader,'disband'],[r.formation.id&&leader,'merge'],[r.formation.role==='independent','join'],

@@ -237,6 +237,14 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
   assert.equal(brokenActions.includes('engage_track'),false);
   assert.equal(brokenActions.includes('attack_track'),false);
   assert.equal(brokenActions.includes('engage_point'),false);
+  // A sonobuoy-only aircraft keeps engage_point and deploy_store without falsely advertising attack_track/engage_track.
+  const buoySnap={...snap,own_units:[{...snap.own_units[0],kind:3,surface_weapons:{known:true,remaining_request_budget:10,entries:[
+    {weapon_id:'w-buoy',weapon_type:'Sonobuoy',available_rounds:8,accepts_point:true}]}}]};
+  const buoyActions=playerReport(buoySnap).own_units[0].available_actions;
+  assert.equal(buoyActions.includes('engage_track'),false);
+  assert.equal(buoyActions.includes('attack_track'),false);
+  assert.equal(buoyActions.includes('engage_point'),true);
+  assert.equal(buoyActions.includes('deploy_store'),true);
   // return_to_base schema allows optional speed: 'cruise' while defaulting to native behavior when omitted.
   check(actToolArgs,[
     {...unit,action:{op:'return_to_base'}},
