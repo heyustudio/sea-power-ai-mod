@@ -415,6 +415,9 @@ public sealed class RadioIdentificationResult : StrictMessage
 {
     [DataMember(Name="track_id",IsRequired=true)] public string TrackId {get;set;}="";
     [DataMember(Name="outcome",IsRequired=true)] public RadioIdentificationOutcome Outcome {get;set;}
+    [DataMember(Name="affiliation",EmitDefaultValue=false)] public ContactAffiliation? Affiliation {get;set;}
+    [DataMember(Name="identification",EmitDefaultValue=false)] public ContactIdentification? Identification {get;set;}
+    [DataMember(Name="classification",EmitDefaultValue=false)] public ContactClassification? Classification {get;set;}
 }
 
 [DataContract]

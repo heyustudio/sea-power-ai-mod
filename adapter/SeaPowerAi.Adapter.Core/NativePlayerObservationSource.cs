@@ -349,6 +349,20 @@ public sealed class NativePlayerObservationSource
         affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral : relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
         return true;
     }
+    internal void ReadReportedPlotIdentity(object vehicle,out ContactAffiliation affiliation,out ContactIdentification identification,out ContactClassification? classification,out ClassificationAvailability availability,bool beginCapture=false)
+    {
+        AssertThread();
+        if (beginCapture) classifications.BeginCapture();
+        classification=classifications.Read(vehicle,out availability);
+        bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
+        identification=identifiedInDetails ? ContactIdentification.Identified : (bool)knownSide.Read(vehicle)! ? ContactIdentification.Classified : ContactIdentification.Detected;
+        // Same reported relationship as the player map, not GetActualRelationship.
+        // That UI projection uses known-side/forced belief; it does not disclose true faction.
+        int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
+        affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral :
+            relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+    }
+
     internal bool TryResolveCurrentReportedVehicle(long scene,string trackId,out object? reportedVehicle)
     {
         AssertThread();reportedVehicle=null;
@@ -646,17 +660,11 @@ public sealed class NativePlayerObservationSource
                     HalfWidthDegrees=Number(fanWidth.Read(fan))/2,DisplayRangeNauticalMiles=null};
             retainedContacts.Add(plotId,vehicle);
             phase="contact_details";
-            ContactClassification? classification=classifications.Read(vehicle,out ClassificationAvailability availability);
-            bool identifiedInDetails=reportedClassKnowledge.Read(vehicle)!=null;
+            ReadReportedPlotIdentity(vehicle,out ContactAffiliation affiliation,out ContactIdentification identification,out ContactClassification? classification,out ClassificationAvailability availability);
+            bool identifiedInDetails=identification==ContactIdentification.Identified;
             var contactDetails=new ContactDetails {TrackState=(bool)dormantValue.Read(dormant.Read(vehicle))! ? ContactTrackState.Dormant :
                     (bool)liveTrack.Read(vehicle)! ? ContactTrackState.Tracking : ContactTrackState.Unknown,
-                Identification=identifiedInDetails ? ContactIdentification.Identified : (bool)knownSide.Read(vehicle)! ? ContactIdentification.Classified : ContactIdentification.Detected,
-                DetectionsKnown=false};
-            // Same reported relationship as the player map, not GetActualRelationship.
-            // That UI projection uses known-side/forced belief; it does not disclose true faction.
-            int relationship=Convert.ToInt32(reportedRelationship.Invoke(vehicle,null),CultureInfo.InvariantCulture);
-            ContactAffiliation affiliation=relationship==1 ? ContactAffiliation.Hostile : relationship==2 ? ContactAffiliation.Neutral :
-                relationship==3 ? ContactAffiliation.Friendly : ContactAffiliation.Unknown;
+                Identification=identification,DetectionsKnown=false};
             double? age=null;
             if ((bool)hasDetectedEpoch.Read(vehicle)!)
             {

@@ -36,6 +36,16 @@ public sealed class SurfaceCommandBroker
     private readonly PlayerUnitControl? playerControl;
     private readonly Dictionary<string,Entry> activeEngagements=new Dictionary<string,Entry>(StringComparer.Ordinal);
     private readonly Dictionary<string,List<SurfaceEngagementStatus>> ownedEngagements=new Dictionary<string,List<SurfaceEngagementStatus>>(StringComparer.Ordinal);
+    private sealed class PendingRadio
+    {
+        public Entry Entry=null!;
+        public CommandFeedback Result=null!;
+        public long DeadlineMs;
+    }
+    private readonly List<PendingRadio> pendingRadio=new List<PendingRadio>();
+    private volatile bool hasPendingRadio;
+    public int DeferRadioPlotMs {get;set;}
+    public bool HasPendingRadio => hasPendingRadio;
     private readonly Queue<Entry> pending=new Queue<Entry>();
     private readonly Queue<CommandFeedback> feedback=new Queue<CommandFeedback>();
     private readonly Dictionary<long,long> captureTimes=new Dictionary<long,long>();
@@ -100,12 +110,15 @@ public sealed class SurfaceCommandBroker
              AlsoAirDefense=value.Entries[i].AlsoAirDefense,GunWindowSeconds=value.Entries[i].GunWindowSeconds,WeaponType=value.Entries[i].WeaponType,ReadyToLaunch=value.Entries[i].ReadyToLaunch};
         return result;
     }
+    private static RadioIdentificationResult Copy(RadioIdentificationResult value)=>new RadioIdentificationResult {TrackId=value.TrackId,Outcome=value.Outcome,
+        Affiliation=value.Affiliation,Identification=value.Identification,
+        Classification=value.Classification==null ? null : new ContactClassification {Label=value.Classification.Label,Basis=value.Classification.Basis,DetailLabel=value.Classification.DetailLabel}};
     private static CommandFeedback Copy(CommandFeedback value)=>new CommandFeedback {SchemaVersion=value.SchemaVersion,SessionId=value.SessionId,
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         CommandOnlyCompletion=value.CommandOnlyCompletion,
-        RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
-         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
+        RadioIdentification=value.RadioIdentification==null ? null : Copy(value.RadioIdentification),
+         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,Copy),
           WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
               Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
           FormationRouteEffects=value.FormationRouteEffects==null?null:Array.ConvertAll(value.FormationRouteEffects,e=>new FormationRouteEffect {
@@ -170,7 +183,7 @@ public sealed class SurfaceCommandBroker
         if (controls?.Companion!=null && command.Kind==CommandKind.SetPlatformSetting && NativeCompanionOrders.Handles(command.SettingId) &&
             current.Actors.TryGetValue(command.ActorId,out var candidate) && candidate.TacticalState?.NativeActions!=null) context.PlatformCommand=true;
         if (current.Actors.TryGetValue(command.ActorId,out var actor) && (actor.Kind==UnitKind.Surface ||
-            (engagement?.PlatformCommand==true && actor.Kind!=UnitKind.Unknown)))
+            ((engagement?.PlatformCommand==true || radio?.BatchMode==true) && actor.Kind!=UnitKind.Unknown)))
         {
             bool air=actor.Kind is UnitKind.Aircraft or UnitKind.Helicopter;
             context.Navigation=actor.Navigation;context.MaximumWaypoints=Math.Min(1,actor.MaximumWaypoints);context.Speed=actor.Speed;
@@ -385,9 +398,9 @@ public sealed class SurfaceCommandBroker
                 }
                 else
                 {
-                    bool attempted=radio.TryRequest(command.SceneGeneration,command.ActorId,command.TrackId!,out var outcome,out string reason);
-                    result=Outcome(command,attempted ? outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
-                    if (attempted) result.RadioIdentification=new RadioIdentificationResult {TrackId=command.TrackId!,Outcome=outcome};
+                    bool attempted=radio.TryRequestResult(command.SceneGeneration,command.ActorId,command.TrackId!,out var item,out string reason);
+                    result=Outcome(command,attempted ? item!.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
+                    if (attempted) result.RadioIdentification=item;
                 }
             }
             else
@@ -416,8 +429,68 @@ public sealed class SurfaceCommandBroker
         catch (Exception exception) when (!(exception is OutOfMemoryException))
         {result=Outcome(entry.Command,result.TaskId==null ? FeedbackStage.Rejected : FeedbackStage.Interrupted,
             "native_application_fault_cleanup_unconfirmed",current.Simulation,result.TaskId);}
-        lock (gate) {entry.Latest=result;feedback.Enqueue(result);applying=false;}
+        bool deferRadio=DeferRadioPlotMs>0 && radio!=null && NeedsRadioPlotRefresh(result);
+        lock (gate)
+        {
+            if (deferRadio && !stopping)
+            {
+                pendingRadio.Add(new PendingRadio {Entry=entry,Result=result,DeadlineMs=nowMs+DeferRadioPlotMs});
+                hasPendingRadio=true;
+            }
+            else
+            {
+                entry.Latest=result;feedback.Enqueue(result);
+            }
+            applying=false;
+        }
         return true;
+    }
+
+    private static bool NeedsRadioPlotRefresh(CommandFeedback feedback)
+    {
+        if (feedback.Stage!=FeedbackStage.Completed) return false;
+        if (feedback.RadioIdentification is RadioIdentificationResult single)
+            return single.Outcome==RadioIdentificationOutcome.ReplyReceived && single.Identification!=ContactIdentification.Identified;
+        if (feedback.RadioIdentifications is RadioIdentificationResult[] batch)
+            foreach (var item in batch)
+                if (item.Outcome==RadioIdentificationOutcome.ReplyReceived && item.Identification!=ContactIdentification.Identified) return true;
+        return false;
+    }
+
+    public bool PollPendingRadio(long nowMs)
+    {
+        Thread(ref mainThread);
+        PendingRadio[] items;
+        lock (gate)
+        {
+            if (pendingRadio.Count==0) {hasPendingRadio=false;return false;}
+            if (stopping || applying || feedback.Count==ContractValidation.MaximumCommandQueue) return false;
+            items=pendingRadio.ToArray();
+        }
+        bool published=false;
+        foreach (var item in items)
+        {
+            bool ready=true;
+            if (radio!=null)
+            {
+                long scene=item.Result.SceneGeneration;
+                if (item.Result.RadioIdentification is RadioIdentificationResult single)
+                    ready=radio.RefreshPlotIdentity(scene,single);
+                else if (item.Result.RadioIdentifications is RadioIdentificationResult[] batch)
+                    foreach (var r in batch) ready&=radio.RefreshPlotIdentity(scene,r);
+            }
+            if (!ready && nowMs<item.DeadlineMs) continue;
+            lock (gate)
+            {
+                if (feedback.Count==ContractValidation.MaximumCommandQueue) break;
+                if (!pendingRadio.Remove(item)) continue;
+                hasPendingRadio=pendingRadio.Count>0;
+                item.Entry.Latest=item.Result;
+                feedback.Enqueue(item.Result);
+                published=true;
+            }
+        }
+        return published;
     }
 
     private CommandFeedback ApplyFormationOrder(CommandEnvelope command,double simulation)
@@ -660,11 +733,25 @@ public sealed class SurfaceCommandBroker
     // disconnecting a transport is not itself proof that accepted native work was cancelled.
     public bool TryStop(out string reason)
     {
-        Thread(ref mainThread);Entry[] entries,points;
+        Thread(ref mainThread);Entry[] entries,points;PendingRadio[] radioItems;
         lock (gate)
         {
             stopping=true;entries=new Entry[activeNavigations.Count];activeNavigations.Values.CopyTo(entries,0);
             points=new Entry[activeEngagements.Count];activeEngagements.Values.CopyTo(points,0);
+            radioItems=pendingRadio.ToArray();pendingRadio.Clear();hasPendingRadio=false;
+        }
+        foreach (var item in radioItems)
+        {
+            if (radio!=null)
+            {
+                try
+                {
+                    if (item.Result.RadioIdentification is RadioIdentificationResult single) radio.RefreshPlotIdentity(item.Result.SceneGeneration,single);
+                    else if (item.Result.RadioIdentifications is RadioIdentificationResult[] batch) foreach (var r in batch) radio.RefreshPlotIdentity(item.Result.SceneGeneration,r);
+                }
+                catch (Exception exception) when (!(exception is OutOfMemoryException)) {}
+            }
+            lock (gate) {item.Entry.Latest=item.Result;stopOutcomes[item.Result.CommandId]=item.Result;}
         }
         bool allStopped=true;reason="no_owned_native_resource";
         foreach (var entry in entries)

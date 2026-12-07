@@ -496,11 +496,20 @@ public static class ContractValidation
                 feedback.ReasonCode!="native_route_partial_admission" || feedback.Stage is not (FeedbackStage.Rejected or FeedbackStage.Interrupted))
                 return "invalid_route_admission_failure";
         }
+        static bool ValidRadioPlot(RadioIdentificationResult radio)
+        {
+            if (radio.Affiliation==null && radio.Identification==null && radio.Classification==null) return true;
+            if (radio.Outcome!=RadioIdentificationOutcome.ReplyReceived) return false;
+            if (radio.Affiliation is ContactAffiliation aff && !Enum.IsDefined(typeof(ContactAffiliation),aff)) return false;
+            if (radio.Identification is ContactIdentification id && !Enum.IsDefined(typeof(ContactIdentification),id)) return false;
+            if (radio.Classification!=null && (!Classification(radio.Classification) || radio.Classification.PossibleWeaponRanges!=null)) return false;
+            return true;
+        }
         if (feedback.RadioIdentification!=null)
         {
             var radio=feedback.RadioIdentification;
             if (radio.ExtensionData!=null || !Token(radio.TrackId) || radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome) ||
-                feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
+                !ValidRadioPlot(radio) || feedback.TaskId!=null || feedback.MovementOwner!=MovementOwner.Unknown ||
                 feedback.Stage!=(radio.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed)) return "invalid_radio_result";
         }
         else if (feedback.RadioIdentifications!=null)
@@ -510,7 +519,8 @@ public static class ContractValidation
             var tracks=new HashSet<string>(StringComparer.Ordinal);
             foreach (var radio in feedback.RadioIdentifications)
                 if (radio==null || radio.ExtensionData!=null || !Token(radio.TrackId) || !tracks.Add(radio.TrackId) ||
-                    radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome)) return "invalid_radio_batch_result";
+                    radio.Outcome==RadioIdentificationOutcome.Unknown || !Enum.IsDefined(typeof(RadioIdentificationOutcome),radio.Outcome) ||
+                    !ValidRadioPlot(radio)) return "invalid_radio_batch_result";
         }
         else if (feedback.Stage is >=FeedbackStage.TaskAdmitted and <=FeedbackStage.Cancelled && feedback.TaskId==null && !feedback.CommandOnlyCompletion)
         {

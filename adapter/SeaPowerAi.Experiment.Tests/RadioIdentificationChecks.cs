@@ -123,12 +123,49 @@ namespace SeaPowerAi.Experiment.Tests
                 Check(far![0].Outcome==RadioIdentificationOutcome.CommunicationFailed && radio.RequestsIssued==0 && SeaPower.RadioFixture.Reveals.Count==0,"out-of-range hail fails without disclosure or burning attempt");
                 row=source.Capture(1001).Observation!;radio.ProjectCapabilities(row);
                 Check(!row.Contacts[0].Details!.HailAttempted,"communication_failed does not mark hail_attempted");
-                // In-range hail from airborne jet subsequently succeeds on the same target.
+                // In-range hail from airborne jet subsequently succeeds on the same target and returns immediate plot identification.
+                var merchantMeta=new SeaPower.SimpleObjectParameters();merchantMeta._variants["Default"]=new SeaPower.VariantInfo("Neutral Merchant",detail:"Merchant Ship");
+                SeaPower.UnitMetadataProvider.Cache[("vessels","merchant_code")]=merchantMeta;
                 SeaPower.RadioFixture.Distance=50;
+                SeaPower.RadioFixture.OnReveal=(receiver,subject)=>{
+                    if (ReferenceEquals(receiver,jet) && ReferenceEquals(subject,target))
+                    {contact.ReportedRelation=SeaPower.RelationsState.Neutral;contact.Identified.Value=true;contact.CachedClass=new SeaPower.SourcedProperty<string>("merchant_code");}
+                };
                 var near=radio.RequestBatch(row.SceneGeneration,row.OwnUnits[1].ActorId,new[]{"track-7001"});
-                Check(near![0].Outcome==RadioIdentificationOutcome.ReplyReceived && radio.RequestsIssued==1 && SeaPower.RadioFixture.Reveals.Count==2,"airborne caller succeeds after an earlier out-of-range failure");
+                Check(near![0].Outcome==RadioIdentificationOutcome.ReplyReceived && radio.RequestsIssued==1 && SeaPower.RadioFixture.Reveals.Count==2 &&
+                    near[0].Affiliation==ContactAffiliation.Neutral && near[0].Identification==ContactIdentification.Identified &&
+                    near[0].Classification?.Label=="Neutral Merchant" && near[0].Classification?.DetailLabel=="Merchant Ship","airborne caller succeeds after an earlier out-of-range failure and returns updated player-plot identity");
+                // ContractValidation accepts plot identity on ReplyReceived and rejects it on non-ReplyReceived outcomes.
+                var validFb=new CommandFeedback {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=row.SessionId,SceneGeneration=row.SceneGeneration,
+                    ObjectiveGeneration=row.ObjectiveGeneration,ExecutionProfileId=row.ExecutionProfileId,CommandId="radio-ok",ActorId=row.OwnUnits[1].ActorId,
+                    Stage=FeedbackStage.Completed,MovementOwner=MovementOwner.Unknown,SimulationSeconds=1001,ReasonCode="radio_batch_processed",
+                    RadioIdentifications=near};
+                Check(ContractValidation.Feedback(ContractJson.Decode<CommandFeedback>(ContractJson.Encode(validFb)))==null,"reply_received with player-plot identity passes ContractValidation roundtrip");
+                var invalidFb=new CommandFeedback {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=row.SessionId,SceneGeneration=row.SceneGeneration,
+                    ObjectiveGeneration=row.ObjectiveGeneration,ExecutionProfileId=row.ExecutionProfileId,CommandId="radio-bad",ActorId=row.OwnUnits[1].ActorId,
+                    Stage=FeedbackStage.Completed,MovementOwner=MovementOwner.Unknown,SimulationSeconds=1001,ReasonCode="radio_batch_processed",
+                    RadioIdentifications=new[]{new RadioIdentificationResult {TrackId="track-7001",Outcome=RadioIdentificationOutcome.NoResponse,Affiliation=ContactAffiliation.Neutral}}};
+                Check(ContractValidation.Feedback(invalidFb)=="invalid_radio_batch_result","plot identity is rejected on non-reply_received outcomes");
                 row=source.Capture(1002).Observation!;radio.ProjectCapabilities(row);
                 Check(row.Contacts[0].Details!.HailAttempted,"in-range hail marks hail_attempted");
+                // Deferred ECS plot refresh: broker waits for PollPendingRadio until Identified arrives, or publishes on deadline.
+                var target2=new SeaPower.Vessel {Owned=false};target2._ai!.CurrentCompliance=SeaPower.AI.Compliance.Follow;
+                var contact2=new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=target2};
+                side.PlottingTable.Vehicles.Add(contact2);
+                SeaPower.RadioFixture.OnReveal=null; // Simulate ECS fusion occurring on a subsequent frame, not synchronously.
+                row=source.Capture(1003).Observation!;nav.ProjectCapabilities(row);radio.ProjectCapabilities(row);
+                var deferBroker=new SurfaceCommandBroker(nav,radio:radio) {DeferRadioPlotMs=500};deferBroker.Retain(row,1003);
+                var deferCmd=SurfaceCommandBrokerChecks.Command(row,"defer-hail");deferCmd.Kind=CommandKind.RadioIdentify;deferCmd.ActorId=row.OwnUnits[1].ActorId;
+                deferCmd.Waypoints=null;deferCmd.NavigationPolicy=NavigationPolicy.Unspecified;deferCmd.TrackIds=new[]{"track-7002"};
+                Check(deferBroker.Submit(ContractJson.Encode(deferCmd),1004).Stage==FeedbackStage.Queued && deferBroker.ApplyNext(1005),"deferred radio hail applied");
+                Check(deferBroker.HasPendingRadio && !deferBroker.TryTakeFeedback(out _),"receipt deferred while waiting for ECS plot fusion");
+                Check(!deferBroker.PollPendingRadio(1050) && deferBroker.HasPendingRadio,"still pending before plot updates or deadline");
+                contact2.ReportedRelation=SeaPower.RelationsState.Neutral;contact2.Identified.Value=true;contact2.CachedClass=new SeaPower.SourcedProperty<string>("merchant_code");
+                Check(deferBroker.PollPendingRadio(1100) && !deferBroker.HasPendingRadio && deferBroker.TryTakeFeedback(out var deferFb) &&
+                    deferFb!.RadioIdentifications![0].Outcome==RadioIdentificationOutcome.ReplyReceived &&
+                    deferFb.RadioIdentifications[0].Affiliation==ContactAffiliation.Neutral &&
+                    deferFb.RadioIdentifications[0].Identification==ContactIdentification.Identified &&
+                    deferFb.RadioIdentifications[0].Classification?.Label=="Neutral Merchant","PollPendingRadio publishes receipt with fused plot identity once Identified");
             }
             Console.WriteLine("Radio-identification checks passed (authored native doubles; no game/hail/model).");
         }
@@ -141,7 +178,8 @@ namespace SeaPower
     {
         public static bool Los=true,ThrowAfterReveal;public static float Distance=100;public static int Reads;
         public static List<(ObjectBase,ObjectBase)> Reveals=new List<(ObjectBase,ObjectBase)>();
-        public static void Reset() {Los=true;ThrowAfterReveal=false;Distance=100;Reads=0;Reveals.Clear();}
+        public static Action<ObjectBase,ObjectBase>? OnReveal;
+        public static void Reset() {Los=true;ThrowAfterReveal=false;Distance=100;Reads=0;Reveals.Clear();OnReveal=null;}
     }
     public sealed class AI
     {

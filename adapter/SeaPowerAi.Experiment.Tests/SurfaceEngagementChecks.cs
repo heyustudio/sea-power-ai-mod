@@ -607,7 +607,7 @@ namespace SeaPower
         public static void RevealContactToObject(ObjectBase receiver,ObjectBase subject,string source,int detail)
         {
             if (source!="Comms" || detail!=3) throw new Exception("unexpected reveal operation");
-            RadioFixture.Reveals.Add((receiver,subject));if (RadioFixture.ThrowAfterReveal) throw new Exception("authored partial comms effect");
+            RadioFixture.Reveals.Add((receiver,subject));RadioFixture.OnReveal?.Invoke(receiver,subject);if (RadioFixture.ThrowAfterReveal) throw new Exception("authored partial comms effect");
         }
     }
     public sealed class EngageTask
