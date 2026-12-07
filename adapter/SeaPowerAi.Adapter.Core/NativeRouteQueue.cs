@@ -440,7 +440,7 @@ public sealed partial class NativeSurfaceNavigation
             {
                 if (p.Leg.Attack!=null)
                 {
-                    task=routeBinding.Attack(actor,after,p.Absolute!,p.TargetPoint!,p.Target,p.Ammo!,p.Leg.Attack,item.FormationScope);
+                    task=routeBinding.Attack(actor,item.Root,graph.Read(item.Root)!,after,p.Absolute!,p.TargetPoint!,p.Target,p.Ammo!,p.Leg.Attack,item.FormationScope);
                     if (task==null) throw new InvalidOperationException("native_attack_waypoint_refused");
                     if(after==null&&countBefore>0){
                         if(IndexOf(links,task)!=countBefore)throw new InvalidOperationException("native_attack_waypoint_position");
@@ -497,7 +497,7 @@ public sealed partial class NativeSurfaceNavigation
         {
             // Stock move-to publishes CommandPosition after inserting the first leg. The
             // aircraft's exact Loitering -> Default predicate needs it to leave orbit.
-            if((previous==null||edit||replaceAll) && AircraftLoitering(actor) && commandPosition.Read(actor)==null &&
+            if((previous==null||edit||replaceAll) && AircraftOrbiting(actor) && commandPosition.Read(actor)==null &&
                 item.Legs.Count>0 && ReferenceEquals(TaskAt(links,0),item.Legs[0].Task) &&
                 routeBinding.WaypointPosition(item.Legs[0].Task) is object destination)
                 commandPosition.Write(actor,destination);
@@ -515,7 +515,7 @@ public sealed partial class NativeSurfaceNavigation
     private static string AdmissionFailureDetail(Exception ex)
     {
         var inner=ex is System.Reflection.TargetInvocationException tie && tie.InnerException!=null ? tie.InnerException : ex;
-        if (inner is InvalidOperationException && inner.Message is "native_attack_waypoint_refused" or "native_attack_waypoint_position" or "native_attack_waypoint_move" or "native_route_insertion_unconfirmed")
+        if (inner is InvalidOperationException && inner.Message is "native_attack_waypoint_refused" or "weapon_incompatible_with_target" or "native_attack_waypoint_position" or "native_attack_waypoint_move" or "native_route_insertion_unconfirmed")
             return inner.Message;
         var name=inner.GetType().Name;
         var chars=new char[Math.Min(48,name.Length)];
@@ -561,7 +561,7 @@ public sealed partial class NativeSurfaceNavigation
                 if(!ReferenceEquals(TaskAt(links,index),task))throw new InvalidOperationException("native_loop_insertion_unconfirmed");
                 after=task;
             }
-            if(AircraftLoitering(r.Authority.Actor)&&commandPosition.Read(r.Authority.Actor)==null&&routeBinding!.WaypointPosition(r.Legs[0].Task) is object next)
+            if(AircraftOrbiting(r.Authority.Actor)&&commandPosition.Read(r.Authority.Actor)==null&&routeBinding!.WaypointPosition(r.Legs[0].Task) is object next)
                 commandPosition.Write(r.Authority.Actor,next);
             return true;
         }
@@ -590,7 +590,7 @@ public sealed partial class NativeSurfaceNavigation
             // Stock absolute waypoint EMCON is encoded as explicit sensor-off tuples.
             foreach (var field in tupleEffects) if (field!=tupleEffects[0]) field.SetValue(task,(true,false));
         }
-        routeBinding!.Configure(task,leg);
+        routeBinding!.Configure(task,actor,leg);
     }
 
     private int IndexOf(IList links,object task)

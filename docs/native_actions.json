@@ -250,11 +250,11 @@
     },
     {
       "id": "jam_point", "family": "sensors", "platforms": ["surface", "fixed_wing", "helicopter", "mobile_ground", "installation"],
-      "arguments": {"actor_id": "owned_actor", "destination": "point_ref"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.JamTask..ctor", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Existing binding uses explicit point ECM. Audit suitable native air/ground mounts and any contact-target alternative rather than assuming point and contact semantics match."},
-      "effect": "Request offensive ECM toward a point when a suitable enabled emitter is operable.", "observe": ["native jamming activity", "emitter status"],
-      "lifecycle": "Persistent native action. Existing cancel is actor-local; verify resource/precedence semantics before widening.",
-      "bridge": {"operations": ["jam_point", "cancel_action"], "evidence": {"surface": "offline"}}
+      "arguments": {"actor_id": "owned_actor", "track_id_or_destination": "positioned_side_track_or_point_ref"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.JamTask..ctor", "SeaPower.SensorSystemECM.OnFixedUpdate", "SeaPower.ECM.ceaseOffensiveJam"], "notes": "Supports both point jamming (_geoPositionTargeted) and moving-target jamming (_associatedTarget). Bounded by _maxRange, radar horizon, terrain LOS, and _jamConeFov."},
+      "effect": "Request offensive ECM toward a tracked contact or fixed point when a suitable enabled emitter is operable.", "observe": ["native jamming activity", "emitter status"],
+      "lifecycle": "Persistent native action. Existing cancel is actor-local.",
+      "bridge": {"operations": ["jam", "cancel_action"], "evidence": {"surface": "offline", "fixed_wing": "live"}}
     },
     {
       "id": "laser_designate", "family": "sensors", "platforms": ["surface", "fixed_wing", "helicopter", "mobile_ground", "installation"],
@@ -272,12 +272,12 @@
       "bridge": {"operations": ["mark_contact"], "evidence": {"surface": "offline"}}
     },
     {
-      "id": "radio_identify", "family": "plot", "platforms": ["surface"],
-      "arguments": {"actor_id": "owned_caller", "track_ids": "bounded_list_of_current_side_tracks"},
-      "native": {"evidence": "inspected", "members": ["SeapowerUI.MapUnitViewModel.CommunicationResult", "SeaPower.Utils.RevealContactToObject"], "notes": "Current adapter reproduces the checked communication path with explicit caller/tracks, not UI selection. Other caller domains need a separate native caller audit."},
-      "effect": "Request a reply; may disclose caller even without a useful response.", "observe": ["typed communication outcome", "subsequent side plot update"],
-      "lifecycle": "Platform profile: one attempt per actual target per scenario in bounded batches. No hidden target identity returned.",
-      "bridge": {"operations": ["radio_identify"], "evidence": {"surface": "live"}, "notes": "Live command outcomes recorded in Narvik; not a universal reply/identification guarantee."}
+      "id": "radio_identify", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
+      "arguments": {"actor_id": "owned_surfaced_caller", "track_ids": "bounded_list_of_current_side_tracks"},
+      "native": {"evidence": "inspected", "members": ["SeapowerUI.MapUnitViewModel.CommunicationResult", "SeaPower.Utils.RevealContactToObject", "SeaPower.RadarCalculator.GetCommPosition", "SeaPower.RadarCalculator.getRadarHorizon"], "notes": "Mirrors native CommunicationResult for any surfaced controllable player unit (isUnit && !isSubmerged), with LOS and 1.2x radio horizon."},
+      "effect": "Request a reply; may disclose caller once within LOS and horizon range.", "observe": ["typed communication outcome", "subsequent side plot update"],
+      "lifecycle": "Platform profile: one in-range attempt per actual target per scenario in bounded batches (out-of-range/no-LOS communication_failed does not burn the attempt). No hidden target identity returned.",
+      "bridge": {"operations": ["radio_identify"], "evidence": {"surface": "live", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "Live command outcomes recorded in Narvik and Gulf of Sidra; not a universal reply/identification guarantee."}
     },
     {
       "id": "visual_identify", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],

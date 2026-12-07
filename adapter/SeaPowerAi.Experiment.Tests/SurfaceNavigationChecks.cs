@@ -198,14 +198,18 @@ namespace SeaPower
     public sealed class AttackAtWaypoint : GoToWaypointTask
     {
         public bool _isCompleted,_isSonobouyDrop,_isEngageTriggered,FormationAttack,DetectedOnly;
-        public float Radius;
-        public ObjectBase? Target;
+        public bool _hasTargetObject,_formationAttack,_attackOnlyDetected;
+        public float Radius,_areaRadius;
+        public ObjectBase? Target,_targetObject;
+        public Ammunition? _ammo;
+        public EngageTask.SalvoType _salvoType;
         public string _ammunitionName="";
         public int _salvo;
     }
     public partial class ObjectBase
     {
         public bool RefuseAttackTask;
+        public bool ActiveSonarFitted=true;
         public AttackAtWaypoint? SetAttackAtWaypointTask(string ammo,ObjectBase? target,GeoPosition drop,GeoPosition waypoint,
             int count,VisualActionTask? after,EngageTask.SalvoType salvo,float radius,bool formation,bool detectedOnly,string? roles,string? filters)
         {
@@ -221,7 +225,7 @@ namespace SeaPower
         }
         public bool HasAirSearchRadar()=>true;
         public bool HasSurfaceSearchRadar()=>true;
-        public bool HasActiveSonar()=>true;
+        public bool HasActiveSonar()=>ActiveSonarFitted;
         public bool HasTowedSonar()=>true;
     }
     public sealed class GoToRelativePoint : VisualActionTask
@@ -267,7 +271,7 @@ namespace SeaPower
 }
 namespace VesselStates {public sealed class Default {} public sealed class Loitering {} public sealed class PerformingAirOps {}}
 namespace SubmarineStates {public sealed class Loitering {} public sealed class Sprint {} public sealed class Drift {}}
-namespace AircraftStates {public sealed class Loitering {} public sealed class CAP {} public sealed class MPA {} public sealed class BingoFuel {} public sealed class AdvancedMissileEvasion {}}
+namespace AircraftStates {public sealed class Loitering {} public sealed class CAP {} public sealed class MPA {} public sealed class BingoFuel {} public sealed class AdvancedMissileEvasion {} public sealed class AirborneEarlyWarningOrbit {} public sealed class MoveToEngage {}}
 namespace UnityEngine {public static class Input {public static bool Shift;public static bool GetKey(string key)=>Shift&&key=="left shift";}}
 namespace SeapowerUI.ViewModels {public enum WaypointCompletionOrder {None,ReturnToBase,RefuelFrom}
     public static class ObjectSpeed {public enum SpeedSettings {AllStop,Ahead_1_3,Ahead_2_3,Ahead_Standard,Ahead_Full,Ahead_Flank}}}

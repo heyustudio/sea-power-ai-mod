@@ -116,9 +116,11 @@ test('intact formation receives native waypoint plans and separate immediate act
     const done=new Promise<void>(ok=>{const listener=(r:ChatLine)=>{if(r.event==='agent_reply'&&r.thread==='Surface'){live.off('chat',listener);ok();}};live.on('chat',listener);});
     live.playEnabled=true;
     const session=live.state.session!;
-    const body=routeCommand(snapshot,{actor_id:'leader',link_id:'link',legs:[{point}]},members);
-    await assert.rejects(live.issueMovement(session,'leader','Theater','link','scope-check',body),/requires movement_scope: formation/);
-    await assert.rejects(live.setUnitSpeed(session,'leader',12,'Theater','link'),/requires movement_scope: formation/);
+    const defaulted=routeCommand(snapshot,{actor_id:'leader',link_id:'link',legs:[{point}]},members);
+    assert.equal(defaulted.movement_scope,1);
+    const mismatch=routeCommand(snapshot,{actor_id:'leader',link_id:'link',movement_scope:'unit',legs:[{point}]},members);
+    await assert.rejects(live.issueMovement(session,'leader','Theater','link','scope-check',mismatch),/requires movement_scope: formation/);
+    await assert.rejects(live.setUnitSpeed(session,'leader',12,'Theater','link','unit'),/requires movement_scope: formation/);
     await commander.send('Assign the formation.','fixture');
     const nextCommand=()=>Promise.race([bridge.command(),new Promise<never>((_,fail)=>{
       const timer=setTimeout(()=>fail(Error(`No command: ${JSON.stringify(live.chat.map(x=>[x.thread,x.event,x.text.slice(0,55)]))}`)),2000);timer.unref();

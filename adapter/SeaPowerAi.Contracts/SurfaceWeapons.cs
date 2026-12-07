@@ -15,6 +15,7 @@ public sealed class SurfaceWeapon : StrictMessage
     [DataMember(Name="weapon_type",EmitDefaultValue=false)] public string? WeaponType {get;set;}
     [DataMember(Name="target_roles",EmitDefaultValue=false)] public string? TargetRoles {get;set;}
     [DataMember(Name="accepts_point",EmitDefaultValue=false)] public bool AcceptsPoint {get;set;}
+    [DataMember(Name="ready_to_launch",EmitDefaultValue=false)] public bool? ReadyToLaunch {get;set;}
     [DataMember(Name="reference_range_nmi",EmitDefaultValue=false)] public double? ReferenceRangeNmi {get;set;}
     [DataMember(Name="reference_aa_range_nmi",EmitDefaultValue=false)] public double? ReferenceAaRangeNmi {get;set;}
 }
@@ -39,6 +40,7 @@ public sealed class PlatformSetting : StrictMessage
     [DataMember(Name="powered",EmitDefaultValue=false)] public bool? Powered {get;set;}
     [DataMember(Name="minimum_deploy_knots",EmitDefaultValue=false)] public double? MinimumDeployKnots {get;set;}
     [DataMember(Name="maximum_deploy_knots",EmitDefaultValue=false)] public double? MaximumDeployKnots {get;set;}
+    [DataMember(Name="maximum_depth_ft",EmitDefaultValue=false)] public double? MaximumDepthFeet {get;set;}
     [DataMember(Name="covered_by_sensor_group",EmitDefaultValue=false)] public bool CoveredBySensorGroup {get;set;}
 }
 

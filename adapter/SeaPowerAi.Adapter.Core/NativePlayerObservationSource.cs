@@ -302,6 +302,13 @@ public sealed class NativePlayerObservationSource
         return null;
     }
 
+    internal IEnumerable<string> CurrentOwnActorIds(long sceneGeneration)
+    {
+        AssertThread();
+        if (inProjection && sceneGeneration==projectionGeneration) return actorRosterIndices.Keys;
+        return sceneGeneration==generation && activeSide!=null ? actorRosterIndices.Keys : Array.Empty<string>();
+    }
+
     internal sealed class ActorCleanupAuthority
     {
         internal readonly object Actor,Side;

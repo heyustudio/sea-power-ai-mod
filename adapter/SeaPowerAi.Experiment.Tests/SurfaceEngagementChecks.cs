@@ -415,6 +415,47 @@ namespace SeaPowerAi.Experiment.Tests
                     result.ReasonCode==(exact ? "native_request_handed_off_not_launch_proof" : "native_point_request_absent_not_launch_proof"),"unrelated execution/queue absence is not completed work");
                 Check(request._shotsToFire==1 && ship.EngagementRemoveCalls==0 && ship.ExecutingEngagementUid!=null && broker.TryStop(out _),"retire an absent scheduler without cancelling native accepted execution or claiming expenditure");
             }
+            // Platform mode supports multiple concurrent engagements per unit and reports chaff mount readiness.
+            {
+                var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+                var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
+                var missile=new SeaPower.Ammunition();missile._ap._type=SeaPower.Ammunition.Type.Missile;missile._ap._targetType=SeaPower.Ammunition.Target.ASuW;
+                var chaff=new SeaPower.Ammunition();chaff._ap._type=SeaPower.Ammunition.Type.Chaff;
+                ship.AmmunitionNameToAmmunitionDictionary.Add("asm",missile);ship.AmmunitionAmountDictionary.Add("asm",8);
+                ship.AmmunitionNameToAmmunitionDictionary.Add("chaff",chaff);ship.AmmunitionAmountDictionary.Add("chaff",4);
+                var chaffMount=new SeaPower.WeaponSystemChaff {_ammoInUse=chaff};ship._obp._chaffWeapons.Add(chaffMount);
+                var v1=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;v1.AllowExecutionTargetRead=true;v1.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                var v2=new SeaPower.Vehicle {Id=7002,Table=side.PlottingTable,ReportingSide=side,AllowExecutionTargetRead=true,ExecutionTarget=new SeaPower.Vessel {Owned=false}};
+                side.PlottingTable.Vehicles.Add(v2);
+                var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"multi-engage",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+                var eng=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source);
+                Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"platform armed");
+                var broker=new SurfaceCommandBroker(nav,eng);
+                ObservationEnvelope Snap(long wall) {var r=source.Capture(wall).Observation!;nav.ProjectCapabilities(r);eng.ProjectCapabilities(r);broker.Retain(r,wall);return r;}
+                var row=Snap(1000);
+                var asmId=Array.Find(row.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Missile")!.WeaponId;
+                var chaffEntry=Array.Find(row.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Chaff")!;
+                Check(chaffEntry.ReadyToLaunch==true,"ready chaff mount reports ready_to_launch true");
+                chaffMount.Launches=1;
+                row=Snap(1005);
+                Check(Array.Find(row.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Chaff")!.ReadyToLaunch==false,"reloading chaff mount reports ready_to_launch false");
+                // Queue two simultaneous engagements on the same ship against two targets.
+                var c1=SurfaceCommandBrokerChecks.Command(row,"salvo-1");c1.Kind=CommandKind.EngageContact;c1.Waypoints=null;c1.NavigationPolicy=NavigationPolicy.Unspecified;c1.TrackId="track-7001";c1.WeaponId=asmId;c1.Rounds=2;
+                var c2=SurfaceCommandBrokerChecks.Command(row,"salvo-2");c2.Kind=CommandKind.EngageContact;c2.Waypoints=null;c2.NavigationPolicy=NavigationPolicy.Unspecified;c2.TrackId="track-7002";c2.WeaponId=asmId;c2.Rounds=2;
+                Check(broker.Submit(ContractJson.Encode(c1),1006).Stage==FeedbackStage.Queued && broker.Submit(ContractJson.Encode(c2),1007).Stage==FeedbackStage.Queued,"broker admits concurrent engagements on one unit");
+                CommandFeedback? f1=null,f2=null;
+                Check(broker.ApplyNext(1008) && broker.TryTakeFeedback(out f1) && f1!.Stage==FeedbackStage.TaskAdmitted,"first engagement admitted");
+                Check(broker.ApplyNext(1009) && broker.TryTakeFeedback(out f2) && f2!.Stage==FeedbackStage.TaskAdmitted && f2.TaskId!=f1!.TaskId,"second concurrent engagement admitted");
+                row=Snap(1010);
+                Check(row.OwnUnits[0].OwnedTasks.Length==2 && row.OwnUnits[0].EngageContact?.Availability==Availability.Eligible,"both engagements projected while unit remains eligible for more");
+                // Release only the first engagement; the second stays active.
+                var rel=SurfaceCommandBrokerChecks.Command(row,"release-1");rel.Kind=CommandKind.CancelOwnTask;rel.Waypoints=null;rel.NavigationPolicy=NavigationPolicy.Unspecified;rel.TargetTaskId=f1!.TaskId;
+                Check(broker.Submit(ContractJson.Encode(rel),1011).Stage==FeedbackStage.Queued && broker.ApplyNext(1012) && broker.TryTakeFeedback(out var r1) && r1!.Stage==FeedbackStage.Cancelled,"exact release cancels only target engagement");
+                row=Snap(1015);
+                Check(row.OwnUnits[0].OwnedTasks.Length==1 && row.OwnUnits[0].OwnedTasks[0].TaskId==f2!.TaskId && ship._currentEngageTasks.Count==1,"second engagement remains intact after releasing first");
+                Check(broker.TryStop(out _) && ship._currentEngageTasks.Count==0,"stop cleans up remaining concurrent engagement");
+            }
         }
     }
 }
@@ -511,7 +552,9 @@ namespace SeaPower
         public enum Type {None,Identify,Attack,ReturnToBase,Refuel} public Type OrderType {get;set;}
         public ObjectBase? Target;
         public ObjectBase? TargetUnit=>Target;
+        public int SetOrderCalls;
         public void SetOrderValue(Type order,ObjectBase target,GeoPosition position) {OrderType=order;Target=target;}
+        public void setOrder(Type order,ObjectBase? target,GeoPosition position,bool display) {SetOrderCalls++;OrderType=order;Target=target;}
     }
     public enum AerialRefuelingSystemType {Boom}
     public sealed class AerialRefuelingEquipment
@@ -525,9 +568,12 @@ namespace SeaPower
     {
         public JamTask(ObjectBase actor,ObjectBase? target,GeoPosition point,bool display,bool execute)
         {
-            if (display || !execute || target!=null) throw new Exception("wrong point jam request");
+            if (display || !execute) throw new Exception("wrong jam request");
             foreach(var device in actor._obp._ecmSystems)if(device.IsOn.Value && !device.Inoperable.Value && device._ecm._ep._type is 1 or 2)
-            {device._geoPositionTargeted=true;device._associatedTarget=null;device._associatedTargetPosition=point;}
+            {
+                if (target!=null) {device._geoPositionTargeted=false;device._associatedTarget=target;}
+                else {device._geoPositionTargeted=true;device._associatedTarget=null;device._associatedTargetPosition=point;}
+            }
         }
     }
     public sealed class Ammunition

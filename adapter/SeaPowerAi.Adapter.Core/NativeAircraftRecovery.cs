@@ -9,6 +9,7 @@ internal sealed class NativeAircraftRecovery
 {
     private readonly Member currentOrder,orderValue,orderType,orderTarget,landing,flightDeckState,virtualRecovery,virtualAvailable;
     private readonly MethodInfo homeBase,setOrder;
+    private readonly MethodInfo? canAcceptAircraft,rebase;
     private readonly object returnToBase,noOrder;
 
     public NativeAircraftRecovery(Type actor)
@@ -20,6 +21,8 @@ internal sealed class NativeAircraftRecovery
         virtualRecovery=Bind(actor,"VirtualRecovery");virtualAvailable=Bind(virtualRecovery.ValueType,"Available");
         homeBase=actor.GetMethod("getHomeBase",Type.EmptyTypes) ?? throw new MissingMethodException("native_home_base");
         setOrder=actor.GetMethod("setOrder",new[]{orderType.ValueType,actor,typeof(bool)}) ?? throw new MissingMethodException("native_recovery_order");
+        canAcceptAircraft=actor.GetMethod("CanAcceptAircraft",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor,typeof(bool),typeof(bool),typeof(bool)},null);
+        rebase=actor.GetMethod("Rebase",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -45,16 +48,24 @@ internal sealed class NativeAircraftRecovery
         return homeBase.Invoke(actor,null);
     }
 
-    public bool TryDestination(object actor,Func<object,bool> ownedDeck,out object? destination)
+    public bool Accepts(object candidate,object aircraft)=>canAcceptAircraft==null || (bool)canAcceptAircraft.Invoke(candidate,new object[]{aircraft,false,true,false})!;
+
+    public bool CanStartRecovery(object actor)=>!(bool)landing.Read(actor)! && string.IsNullOrEmpty(flightDeckState.Read(actor) as string) && !Returning(actor);
+
+    public bool TryDestination(object actor,Func<object,bool> ownedDeck,out object? destination,Func<object?>? alternateDeck=null)
     {
         destination=null;
-        if ((bool)landing.Read(actor)! || !string.IsNullOrEmpty(flightDeckState.Read(actor) as string) || Returning(actor)) return false;
+        if (!CanStartRecovery(actor)) return false;
         if (homeBase.Invoke(actor,null) is object home && ownedDeck(home)) {destination=home;return true;}
-        return virtualRecovery.Read(actor) is object recovery && (bool)virtualAvailable.Read(recovery)!;
+        if (virtualRecovery.Read(actor) is object recovery && (bool)virtualAvailable.Read(recovery)!) return true;
+        if (alternateDeck?.Invoke() is object alternate && ownedDeck(alternate)) {destination=alternate;return true;}
+        return false;
     }
 
     public bool TryRequest(object actor,object? destination)
     {
+        if (destination!=null && !ReferenceEquals(destination,homeBase.Invoke(actor,null)) && rebase!=null)
+            rebase.Invoke(actor,new[]{destination});
         // This overload dispatches the specific stock RTB branch with display/voice disabled.
         setOrder.Invoke(actor,new[]{returnToBase,destination,(object)false});
         return Returning(actor);

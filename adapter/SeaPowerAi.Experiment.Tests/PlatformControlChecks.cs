@@ -505,5 +505,46 @@ public static class PlatformControlChecks
         Check(!fixedOffset.rotatesWithTarget.value && fixedOffset._isReachable && Math.Abs(fixedOffset.relativePosition.value.x-.1f)<.00001f &&
             fixedOffset.relativePosition.value.z==0,"true frame is projected once through native chart conversion, not the heading-frame vector");
         Check(nav.TryStopOwned(move.ActorId,out _),"fixed relative waypoint is exactly cancellable");
+
+        // Tool parity: fixed land installations never advertise visual_identify; visual_identify calls Order.setOrder;
+        // jam-track sets _associatedTarget; snorkel enforces depth/speed limits and exposes bounds.
+        {
+            var pSide=PlayerObservationChecks.World();pSide._taskforceUnits.Clear();
+            var ship=new SeaPower.Vessel();ship._obp._visualSensors.Add(new SeaPower.SensorSystem());
+            var ecm=new SeaPower.SensorSystemECM();ecm.IsOn.Value=true;ship._obp._ecmSystems.Add(ecm);
+            var sam=new SeaPower.LandUnit();sam._obp._visualSensors.Add(new SeaPower.SensorSystem());
+            var sub=new SeaPower.Submarine();sub.SP._snorkelMast=new SeaPower.SnorkelMastSystem {MaxForwardVelocity=10f};sub.IsSubmerged.Value=true;
+            pSide._taskforceUnits.Add(ship);pSide._taskforceUnits.Add(sam);pSide._taskforceUnits.Add(sub);
+            var track=(SeaPower.Vehicle)pSide.PlottingTable.Vehicles[0]!;var enemy=new SeaPower.Vessel {Owned=false};
+            track.AllowExecutionTargetRead=true;track.ExecutionTarget=enemy;
+            var pSource=new NativePlayerObservationSource(game,"parity-controls",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+            var pNav=new NativeSurfaceNavigation(game,pSource,true);var pCtrl=new NativePlatformControls(game,pSource);var pEng=new NativeSurfaceEngagement(game,pSource);
+            Check(pNav.TrySelectOwnedPlatform(pSource.Capture().Observation!,(_,_)=>true),"parity profile selected");
+            var pRow=pSource.Capture(2000).Observation!;pCtrl.ProjectCapabilities(pRow);pNav.ProjectCapabilities(pRow);pEng.ProjectCapabilities(pRow);
+            Check(pRow.OwnUnits[0].PlatformControls!.CanVisualIdentify && !pRow.OwnUnits[1].PlatformControls!.CanVisualIdentify,
+                "mobile ship can visually identify; fixed land installation cannot");
+            var snorkelRow=Array.Find(pRow.OwnUnits[2].PlatformControls!.Settings,x=>x.SettingId=="snorkel")!;
+            Check(snorkelRow.MaximumDepthFeet==45 && snorkelRow.MaximumDeployKnots==10,"snorkel setting reports periscope depth and max speed");
+            var pBroker=new SurfaceCommandBroker(pNav,pEng,controls:pCtrl);pBroker.Retain(pRow,2000);
+            // visual-identify uses Order.setOrder
+            var vid=SurfaceCommandBrokerChecks.Command(pRow,"vid-1");vid.Kind=CommandKind.SetPlatformSetting;vid.Waypoints=null;vid.NavigationPolicy=NavigationPolicy.Unspecified;
+            vid.SettingId="visual-identify";vid.SettingValue="start";vid.TrackId="track-7001";
+            Check(pBroker.Submit(ContractJson.Encode(vid),2001).Stage==FeedbackStage.Queued && pBroker.ApplyNext(2002) && pBroker.TryTakeFeedback(out var vidFb) && vidFb!.Stage==FeedbackStage.Completed &&
+                ship.CurrentOrder.Value!.SetOrderCalls==1 && ReferenceEquals(ship.CurrentOrder.Value.Target,enemy),"visual-identify invokes Order.setOrder with target");
+            // jam-track sets _associatedTarget
+            var jTrack=SurfaceCommandBrokerChecks.Command(pRow,"jam-t1");jTrack.Kind=CommandKind.SetPlatformSetting;jTrack.Waypoints=null;jTrack.NavigationPolicy=NavigationPolicy.Unspecified;
+            jTrack.SettingId="jam-track";jTrack.SettingValue="start";jTrack.TrackId="track-7001";
+            Check(pBroker.Submit(ContractJson.Encode(jTrack),2003).Stage==FeedbackStage.Queued && pBroker.ApplyNext(2004) && pBroker.TryTakeFeedback(out var jtFb) && jtFb!.Stage==FeedbackStage.Completed &&
+                ReferenceEquals(ecm._associatedTarget,enemy) && !ecm._geoPositionTargeted,"jam-track targets contact handle via JamTask");
+            // Snorkel refuses when below periscope depth or too fast, then succeeds when within limits.
+            var sn=SurfaceCommandBrokerChecks.Command(pRow,"sn-deep");sn.ActorId=pRow.OwnUnits[2].ActorId;sn.Kind=CommandKind.SetPlatformSetting;sn.Waypoints=null;sn.NavigationPolicy=NavigationPolicy.Unspecified;
+            sn.SettingId="snorkel";sn.SettingValue="raise";
+            sub.BelowPeriscopeDepth=true;
+            Check(!pCtrl.TryApply(sn,out string deepReason) && deepReason=="submarine_below_periscope_depth" && !sub.SP._snorkelMast.Raised,"snorkel refuses below periscope depth");
+            sub.BelowPeriscopeDepth=false;sub._velocityInKnots=15f;
+            Check(!pCtrl.TryApply(sn,out string fastReason) && fastReason=="submarine_speed_exceeds_snorkel_limit" && !sub.SP._snorkelMast.Raised,"snorkel refuses above max speed");
+            sub._velocityInKnots=8f;
+            Check(pCtrl.TryApply(sn,out _) && sub.SP._snorkelMast.Raised,"snorkel raises within depth and speed bounds");
+        }
     }
 }

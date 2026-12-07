@@ -537,6 +537,9 @@ namespace SeaPower
         public string _flightDeckState="";
         public ObjectBase? HomeBase;
         public VirtualAircraftRecovery VirtualRecovery {get;}=new VirtualAircraftRecovery();
+        public bool AcceptsAircraft=true;
+        public bool CanAcceptAircraft(ObjectBase aircraft,bool a,bool b,bool c)=>AcceptsAircraft && _obp._flightDeck!=null;
+        public void Rebase(ObjectBase homeBase) {HomeBase=homeBase;}
         public ObjectBase? getHomeBase()=>HomeBase;
         public void setOrder(Order.Type type,ObjectBase? destination,bool display)
         {
@@ -592,13 +595,17 @@ namespace SeaPower
     public sealed class Submarine : ObjectBase
     {
         public SubmarineParameters SP {get;}=new SubmarineParameters();
+        public BoolValue IsSubmerged {get;}=new BoolValue();
+        public bool BelowPeriscopeDepth;
+        public bool isBelowPeriscopeDepth()=>BelowPeriscopeDepth;
         public bool isSnorkelMastOut()=>SP._snorkelMast?.Raised==true;
         public void setPresetDepth(int preset,bool display) {}
     }
-    public sealed class SubmarineParameters {public SnorkelMastSystem? _snorkelMast;}
+    public sealed class SubmarineParameters {public SnorkelMastSystem? _snorkelMast;public float _periscopeDepth=0.204107f;}
     public sealed class SnorkelMastSystem
     {
         public bool Raised;
+        public float MaxForwardVelocity {get;set;}=12f;
         public void Enable(bool feedback)=>Raised=true;
         public void disable(bool feedback)=>Raised=false;
     }

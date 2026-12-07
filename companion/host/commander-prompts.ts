@@ -112,7 +112,7 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.`,
   `Theater commands every flight deck. You may ask Theater for air support if needed.`,
 
-  `Use movement_scope: formation when routing a native leader. ${coreManeuvers} ${waypointNotice}`,
+  `${coreManeuvers} ${waypointNotice}`,
   `${activityReason} A native target_too_far or target_too_close reason describes the current alignment.`,
   `Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, endurance, and recovery prospects.`,
   ...specialtyGuidance[role],

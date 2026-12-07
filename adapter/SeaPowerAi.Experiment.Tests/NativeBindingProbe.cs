@@ -126,6 +126,30 @@ public static class NativeBindingProbe
                 throw new MissingMemberException("ContextMenuItem","IsCheckable");
             phase="resolved_reference_metadata";_=new NativeReferenceBook(game);
             phase="radio_identification_constructor";_=new NativeRadioIdentification(game,source);
+            phase="tool_parity_metadata";
+            var objType=game.GetType("SeaPower.ObjectBase",true)!;
+            var geoType=game.GetType("SeaPower.GeoPosition",true)!;
+            var orderType=game.GetType("SeaPower.Order",true)!;
+            var orderEnum=game.GetType("SeaPower.Order+Type",true)!;
+            var subType=game.GetType("SeaPower.Submarine",true)!;
+            var subParamsType=game.GetType("SeaPower.SubmarineParameters",true)!;
+            var snorkelType=game.GetType("SeaPower.SnorkelMastSystem",true)!;
+            var attackType=game.GetType("SeaPower.AttackAtWaypoint",true)!;
+            var ammoParamsType=game.GetType("SeaPower.AmmunitionParameters",true)!;
+            const BindingFlags any=BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+            if (objType.GetMethod("CanAcceptAircraft",any,null,new[]{objType,typeof(bool),typeof(bool),typeof(bool)},null)==null) throw new MissingMethodException("ObjectBase","CanAcceptAircraft");
+            if (objType.GetMethod("Rebase",any,null,new[]{objType},null)==null) throw new MissingMethodException("ObjectBase","Rebase");
+            if (objType.GetMethod("EngageAtWaypointPosition",any,null,new[]{objType,ammoParamsType},null)==null) throw new MissingMethodException("ObjectBase","EngageAtWaypointPosition");
+            if (objType.GetField("_velocityInKnots",any)==null) throw new MissingFieldException("ObjectBase","_velocityInKnots");
+            if (orderType.GetMethod("setOrder",any,null,new[]{orderEnum,objType,geoType,typeof(bool)},null)==null) throw new MissingMethodException("Order","setOrder");
+            if (subType.GetMethod("isBelowPeriscopeDepth",any,null,Type.EmptyTypes,null)==null) throw new MissingMethodException("Submarine","isBelowPeriscopeDepth");
+            if (subType.GetProperty("IsSubmerged",any)==null) throw new MissingMemberException("Submarine","IsSubmerged");
+            if (subParamsType.GetField("_periscopeDepth",any)==null) throw new MissingFieldException("SubmarineParameters","_periscopeDepth");
+            if (snorkelType.GetProperty("MaxForwardVelocity",any)==null) throw new MissingMemberException("SnorkelMastSystem","MaxForwardVelocity");
+            if (game.GetType("SeaPower.Globals",true)!.GetField("_weaponLaunchAltitudeOffset",any)==null) throw new MissingFieldException("Globals","_weaponLaunchAltitudeOffset");
+            if (game.GetType("SeaPower.TerrainUtils",true)!.GetMethod("GetHeightAt",any,null,new[]{geoType,typeof(bool),typeof(bool),typeof(bool)},null)==null) throw new MissingMethodException("TerrainUtils","GetHeightAt");
+            foreach (string f in new[]{"_ammo","_altOffset","_minAltitude","_maxAltitude","_targetObject","_hasTargetObject","_engageAtWaypointPosition","_triggerRange","_targetAltitude","_salvoType","_areaRadius","_formationAttack","_attackOnlyDetected","_attackTargetRoles","_attackTargetFilters","_engageTaskCanAttackUndetectedTargets"})
+                if (attackType.GetField(f,any)==null) throw new MissingFieldException("AttackAtWaypoint",f);
             Console.WriteLine("native_metadata_bindings_ok; no_capture_tasks_or_unity_methods_invoked");return 0;
         }
         catch (Exception error)

@@ -59,7 +59,7 @@ public sealed class NativeSurfaceEngagement
     private readonly AirDefenseActivity? airDefense;
     private ConditionalWeakTable<object,Dictionary<string,string>> weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();
     private readonly Dictionary<string,int> issuedByActor=new Dictionary<string,int>(StringComparer.Ordinal);
-    private readonly Dictionary<string,Owned> owned=new Dictionary<string,Owned>(StringComparer.Ordinal);
+    private readonly Dictionary<string,List<Owned>> owned=new Dictionary<string,List<Owned>>(StringComparer.Ordinal);
     private long cacheScene,nextWeapon;private int issued,nextTask;
     private sealed class Owned
     {
@@ -135,6 +135,23 @@ public sealed class NativeSurfaceEngagement
         foreach(var choice in codes)if(choice.Value==weaponId)return choice.Key;
         return null;
     }
+    private int MaxConcurrentOwned=>PlatformCommand ? ContractValidation.MaximumOwnedTasksPerUnit-1 : 1;
+    private List<Owned>? ActorOwned(string actorId)=>owned.TryGetValue(actorId,out var list) && list.Count>0 ? list : null;
+    private Owned? FindOwned(string actorId,string? taskId=null)
+    {
+        if (ActorOwned(actorId) is not { } list) return null;
+        if (taskId==null) return list[0];
+        foreach (var item in list) if (item.Id==taskId) return item;
+        return null;
+    }
+    private bool HasReadyChaffMount(object actor,object? ammo)
+    {
+        if (ammo==null || chaffMounts==null || chaffAmmo==null || chaffReady==null || actorParameters==null) return false;
+        if (chaffMounts.Read(actorParameters.Read(actor)) is not IList mounts) return false;
+        foreach (object? mount in mounts)
+            if (mount!=null && ReferenceEquals(chaffAmmo.Read(mount),ammo) && (bool)chaffReady.Invoke(mount,null)!) return true;
+        return false;
+    }
     private int Remaining(string actorId)=>RequestLimit-(PlatformCommand ? issuedByActor.TryGetValue(actorId,out int count) ? count : 0 : issued);
     private void CountRequest(string actorId)
     {
@@ -199,6 +216,7 @@ public sealed class NativeSurfaceEngagement
             entries.Add(new SurfaceWeapon {WeaponId=weaponId,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
                 WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
+                ReadyToLaunch=PlatformCommand && typeName=="Chaff" ? HasReadyChaffMount(actor,ammo) : (bool?)null,
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
         result.Known=true;result.ReasonCode=PlatformCommand ? "owned_platform_inventory" : AllowsSalvos ? "owned_surface_capable_salvo_options" : IsGuided ? "owned_contact_guided_missiles_only" : "owned_point_launch_missiles_only";result.Entries=entries.ToArray();return result;
@@ -231,7 +249,7 @@ public sealed class NativeSurfaceEngagement
     {
         object? actor=Actor(scene,actorId,out reason);if (actor==null) return false;
         if (Remaining(actorId)<=0) {reason="engagement_request_budget_exhausted";return false;}
-        if (owned.ContainsKey(actorId)) {reason="owned_engagement_request_present";return false;}
+        if (ActorOwned(actorId)?.Count>=MaxConcurrentOwned) {reason="owned_engagement_request_present";return false;}
         string? blocked=Preflight(actor);if (blocked!=null) {reason=blocked;return false;}
         if (!PlatformCommand && Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
         reason="finite_point_request_eligible";return true;
@@ -333,7 +351,8 @@ public sealed class NativeSurfaceEngagement
              task=makeTask.Invoke(new object[] {ammunitionCode,local,authority.Actor,rounds,1000,false,false});
         }
         var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=rounds,GunDeadline=gunDeadline};
-        owned.Add(actorId,resource);CountRequest(actorId);taskId=resource.Id;
+        if (!owned.TryGetValue(actorId,out var list)) {list=new List<Owned>();owned[actorId]=list;}
+        list.Add(resource);CountRequest(actorId);taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_admission_fault_cleanup_required";return false;}
         if (!Present(resource)) {reason="native_engagement_admission_unconfirmed";return false;}
@@ -346,10 +365,9 @@ public sealed class NativeSurfaceEngagement
         foreach (var actor in owned.Keys) return Inspect(actor);
         return new SurfaceEngagementStatus();
     }
-    public SurfaceEngagementStatus Inspect(string actorId)
+    private SurfaceEngagementStatus InspectItem(Owned item)
     {
-        var result=new SurfaceEngagementStatus();if (!owned.TryGetValue(actorId,out var item)) return result;
-        result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;
+        var result=new SurfaceEngagementStatus {TaskId=item.Id,ActorId=item.ActorId,SceneGeneration=item.Scene};
         if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
         if (item.GunDeadline is double deadline)
@@ -374,8 +392,20 @@ public sealed class NativeSurfaceEngagement
             IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : "native_point_request_absent_not_launch_proof";
         return result;
     }
+    public SurfaceEngagementStatus Inspect(string actorId)=>FindOwned(actorId) is { } item ? InspectItem(item) : new SurfaceEngagementStatus();
+    public SurfaceEngagementStatus Inspect(string actorId,string taskId)=>FindOwned(actorId,taskId) is { } item ? InspectItem(item) : new SurfaceEngagementStatus();
+    public SurfaceEngagementStatus[] InspectAll(string actorId)
+    {
+        if (ActorOwned(actorId) is not { } list) return Array.Empty<SurfaceEngagementStatus>();
+        var results=new SurfaceEngagementStatus[list.Count];
+        for (int i=0;i<list.Count;i++) results[i]=InspectItem(list[i]);
+        return results;
+    }
+    public bool HasTask(string actorId,string taskId)=>FindOwned(actorId,taskId)!=null;
     internal bool TryReadOwnedClock(string actor,out double simulation)
-    {simulation=0;return owned.TryGetValue(actor,out var item) && source.TryReadOwnedClock(item.Authority,out simulation);}
+    {simulation=0;return FindOwned(actor) is { } item && source.TryReadOwnedClock(item.Authority,out simulation);}
+    internal bool TryReadOwnedClock(string actor,string taskId,out double simulation)
+    {simulation=0;return FindOwned(actor,taskId) is { } item && source.TryReadOwnedClock(item.Authority,out simulation);}
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         if (source.SurfaceEngagementMode==null) return;
@@ -388,35 +418,53 @@ public sealed class NativeSurfaceEngagement
             var inventory=CaptureWeapons(observation.SceneGeneration,actor.ActorId);
             if (airDefense!=null && source.ResolveControlledActor(observation.SceneGeneration,actor.ActorId) is object nativeActor)
                 airDefense.Project(nativeActor,defending!.TryGetValue(nativeActor,out var inFlight)?inFlight:null,actor);
-            if (ownedPlatform && inventory.Known && inventory.Entries.Length==0 && !owned.ContainsKey(actor.ActorId)) continue;
+            bool hasOwned=ActorOwned(actor.ActorId)!=null;
+            if (ownedPlatform && inventory.Known && inventory.Entries.Length==0 && !hasOwned) continue;
             actor.SurfaceWeapons=inventory;
             bool stocked=false;foreach (var entry in actor.SurfaceWeapons.Entries) if (entry.AvailableRounds>0) stocked=true;
             bool eligible=actor.SurfaceWeapons.Known && ((PlatformCommand && !air) || stocked) && (AllowsSalvos || actor.OwnedTasks.Length==0) && CanStart(observation.SceneGeneration,actor.ActorId,out _);
             var capability=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,Reason=eligible ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
             if (IsGuided) actor.EngageContact=capability;else actor.EngageEstimate=capability;
             if (PlatformCommand && actor.OwnedTasks.Length==0) actor.CancelOwnTask=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};
-            var status=Inspect(actor.ActorId);
-            if (status.TaskId.Length==0) continue;
-            var task=new OwnedTaskObservation {TaskId=status.TaskId,Kind=IsGuided ? CommandKind.EngageContact : CommandKind.EngageEstimate,
-                State=status.RequestPresent ? OwnedTaskState.NativeRunning : OwnedTaskState.Interrupted,LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=status.ReasonCode};
+            var statuses=InspectAll(actor.ActorId);
+            if (statuses.Length==0) continue;
+            var projected=new List<OwnedTaskObservation>(actor.OwnedTasks.Length+statuses.Length);
+            if (AllowsSalvos) projected.AddRange(actor.OwnedTasks);
+            bool anyReleasable=false;
+            foreach (var status in statuses)
+            {
+                if (projected.Count>=ContractValidation.MaximumOwnedTasksPerUnit) break;
+                projected.Add(new OwnedTaskObservation {TaskId=status.TaskId,Kind=IsGuided ? CommandKind.EngageContact : CommandKind.EngageEstimate,
+                    State=status.RequestPresent ? OwnedTaskState.NativeRunning : OwnedTaskState.Interrupted,LastUpdateSimulationSeconds=observation.SimulationSeconds,ReasonCode=status.ReasonCode});
+                anyReleasable|=status.CanRelease;
+            }
             if (!AllowsSalvos)
             {
                 actor.Navigation=new ActionCapability {Availability=Availability.Unavailable,Reason=CapabilityReason.ActorUnavailable};actor.MaximumWaypoints=0;
-                actor.OwnedTasks=new[] {task};
             }
-            else actor.OwnedTasks=actor.OwnedTasks.Length==0 ? new[] {task} : new[] {actor.OwnedTasks[0],task};
-            if (!AllowsSalvos || status.CanRelease)
-                actor.CancelOwnTask=new ActionCapability {Availability=status.CanRelease ? Availability.Eligible : Availability.Unavailable,Reason=status.CanRelease ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
+            actor.OwnedTasks=projected.ToArray();
+            if (!AllowsSalvos || anyReleasable)
+                actor.CancelOwnTask=new ActionCapability {Availability=anyReleasable ? Availability.Eligible : Availability.Unavailable,Reason=anyReleasable ? CapabilityReason.Supported : CapabilityReason.ActorUnavailable};
         }
     }
     public bool TryRelease(string taskId,out string reason)
     {
-        foreach (var item in owned.Values) if (item.Id==taskId) return TryRelease(item.ActorId,taskId,out reason);
+        foreach (var list in owned.Values)
+            foreach (var item in list)
+                if (item.Id==taskId) return TryRelease(item.ActorId,taskId,out reason);
         reason="foreign_or_unknown_task";return false;
+    }
+    private void RemoveOwned(string actorId,Owned item)
+    {
+        if (owned.TryGetValue(actorId,out var list))
+        {
+            list.Remove(item);
+            if (list.Count==0) owned.Remove(actorId);
+        }
     }
     public bool TryRelease(string actorId,string taskId,out string reason)
     {
-        if (!owned.TryGetValue(actorId,out var item) || item.Id!=taskId) {reason="foreign_or_unknown_task";return false;}
+        if (FindOwned(actorId,taskId) is not { } item) {reason="foreign_or_unknown_task";return false;}
         if (!source.CanCleanUpOwnedActor(item.Authority)) {reason="actor_or_authority_changed";return false;}
         try
         {
@@ -429,7 +477,7 @@ public sealed class NativeSurfaceEngagement
                 StopGunMounts(item);
                 if (Present(item) || (bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!)
                     {reason="native_engagement_cleanup_unconfirmed";return false;}
-                owned.Remove(actorId);reason="exact_native_gun_request_ended";return true;
+                RemoveOwned(actorId,item);reason="exact_native_gun_request_ended";return true;
             }
             if (Present(item))
             {
@@ -439,6 +487,6 @@ public sealed class NativeSurfaceEngagement
             if (Present(item)) {reason="native_engagement_cleanup_unconfirmed";return false;}
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException)) {reason="native_engagement_cleanup_fault_unconfirmed";return false;}
-        owned.Remove(actorId);reason="exact_point_request_absent_handoff_may_continue";return true;
+        RemoveOwned(actorId,item);reason="exact_point_request_absent_handoff_may_continue";return true;
     }
 }

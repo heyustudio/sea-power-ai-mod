@@ -96,6 +96,40 @@ namespace SeaPowerAi.Experiment.Tests
                 var retry=radio.RequestBatch(row.SceneGeneration,row.OwnUnits[0].ActorId,new[]{"track-7003"});
                 Check(retry![0].Outcome==RadioIdentificationOutcome.AlreadyAttempted && radio.RequestsIssued==2 && SeaPower.RadioFixture.Reveals.Count==3,"no duplicate attempt after a track-number change");
             }
+            // Platform mode allows airborne/surfaced-sub callers, and out-of-range communication_failed never burns the target attempt.
+            {
+                var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+                var ship=new SeaPower.Vessel();var jet=new SeaPower.Aircraft {_isInFlight=true};var parked=new SeaPower.Aircraft {_isInFlight=false};
+                var sub=new SeaPower.Submarine {Submerged=false};var deepSub=new SeaPower.Submarine {Submerged=true};
+                foreach (var u in new SeaPower.ObjectBase[]{ship,jet,parked,sub,deepSub}) side._taskforceUnits.Add(u);
+                var contact=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;var target=new SeaPower.Vessel {Owned=false};
+                target._ai!.CurrentCompliance=SeaPower.AI.Compliance.Follow;
+                contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=target;
+                SeaPower.RadioFixture.Reset();
+                var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"radio-parity",allowSurfaceCommands:true,enableRadioIdentification:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+                Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"platform profile selected");
+                var radio=new NativeRadioIdentification(Assembly.GetExecutingAssembly(),source);
+                var row=source.Capture(1000).Observation!;nav.ProjectCapabilities(row);radio.ProjectCapabilities(row);
+                Check(row.OwnUnits[0].RadioIdentify?.Availability==Availability.Eligible &&
+                    row.OwnUnits[1].RadioIdentify?.Availability==Availability.Eligible &&
+                    row.OwnUnits[2].RadioIdentify?.Availability==Availability.Unavailable &&
+                    row.OwnUnits[3].RadioIdentify?.Availability==Availability.Eligible &&
+                    row.OwnUnits[4].RadioIdentify?.Availability==Availability.Unavailable,
+                    "surfaced ship, airborne jet and surfaced sub can hail; grounded aircraft and submerged sub cannot");
+                // Out-of-range hail from ship returns communication_failed and does NOT burn the attempt.
+                SeaPower.RadioFixture.Distance=150;
+                var far=radio.RequestBatch(row.SceneGeneration,row.OwnUnits[0].ActorId,new[]{"track-7001"});
+                Check(far![0].Outcome==RadioIdentificationOutcome.CommunicationFailed && radio.RequestsIssued==0 && SeaPower.RadioFixture.Reveals.Count==0,"out-of-range hail fails without disclosure or burning attempt");
+                row=source.Capture(1001).Observation!;radio.ProjectCapabilities(row);
+                Check(!row.Contacts[0].Details!.HailAttempted,"communication_failed does not mark hail_attempted");
+                // In-range hail from airborne jet subsequently succeeds on the same target.
+                SeaPower.RadioFixture.Distance=50;
+                var near=radio.RequestBatch(row.SceneGeneration,row.OwnUnits[1].ActorId,new[]{"track-7001"});
+                Check(near![0].Outcome==RadioIdentificationOutcome.ReplyReceived && radio.RequestsIssued==1 && SeaPower.RadioFixture.Reveals.Count==2,"airborne caller succeeds after an earlier out-of-range failure");
+                row=source.Capture(1002).Observation!;radio.ProjectCapabilities(row);
+                Check(row.Contacts[0].Details!.HailAttempted,"in-range hail marks hail_attempted");
+            }
             Console.WriteLine("Radio-identification checks passed (authored native doubles; no game/hail/model).");
         }
     }

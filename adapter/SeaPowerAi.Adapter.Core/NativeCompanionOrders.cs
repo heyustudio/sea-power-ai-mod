@@ -176,7 +176,16 @@ public sealed class NativeCompanionOrders
                 break;
             case "return-to-base":
                 reason="native_recovery_unavailable";
-                if (!InFlight(actor) || !TryRecoveryDestination(command.SceneGeneration,actor,out var destination) || !recovery.TryRequest(actor,destination)) return false;
+                if (!InFlight(actor)) return false;
+                object? destination;
+                if (command.TargetActorId is string baseId)
+                {
+                    if (!recovery.CanStartRecovery(actor) || source.ResolveControlledActor(command.SceneGeneration,baseId) is not object chosen ||
+                        !OwnedDeck(command.SceneGeneration,chosen) || !recovery.Accepts(chosen,actor)) return false;
+                    destination=chosen;
+                }
+                else if (!TryRecoveryDestination(command.SceneGeneration,actor,out destination)) return false;
+                if (!recovery.TryRequest(actor,destination)) return false;
                 reason="native_recovery_ordered_not_landed";return true;
             case "cancel-rtb":
                 reason="native_rtb_cancel_unavailable";
@@ -202,8 +211,18 @@ public sealed class NativeCompanionOrders
         setPosture.Invoke(actor,new[]{Enum.Parse(weaponStatus.ValueType,posture),(object)false});
         return true;
     }
+    private bool OwnedDeck(long scene,object candidate)=>source.OwnActorId(candidate) is string id &&
+        ReferenceEquals(source.ResolveControlledActor(scene,id),candidate) && !(bool)destroyed.Read(candidate)! && Deck(candidate)!=null;
+
+    private object? FindAlternateDeck(long scene,object actor)
+    {
+        foreach (string id in source.CurrentOwnActorIds(scene))
+            if (source.ResolveControlledActor(scene,id) is object candidate && !ReferenceEquals(candidate,actor) &&
+                OwnedDeck(scene,candidate) && recovery.Accepts(candidate,actor)) return candidate;
+        return null;
+    }
+
     private bool TryRecoveryDestination(long scene,object actor,out object? destination)=>recovery.TryDestination(actor,
-        candidate=>source.OwnActorId(candidate) is string id && ReferenceEquals(source.ResolveControlledActor(scene,id),candidate) &&
-            !(bool)destroyed.Read(candidate)! && Deck(candidate)!=null,out destination);
+        candidate=>OwnedDeck(scene,candidate),out destination,()=>FindAlternateDeck(scene,actor));
     private float[]? Heights(object actor)=>airplane.IsInstanceOfType(actor) ? airHeights.Read(airParams.Read(actor)) as float[] : helicopterHeights.Read(helicopterParams.Read(actor)) as float[];
 }
