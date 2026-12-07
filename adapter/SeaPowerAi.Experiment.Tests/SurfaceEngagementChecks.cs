@@ -163,7 +163,9 @@ namespace SeaPowerAi.Experiment.Tests
                 contact.Identified.Value=false;
                 target.RangeCompatible=false;
                 Check((string?)preview.Preview(request)["status"]=="incompatible_target","native compatibility rejects the pairing without a ring");
-                target.RangeCompatible=true;contact.IsDormant.Value=true;
+                target.RangeCompatible=true;contact.HasLiveTrack=false;
+                Check((string?)preview.Preview(request)["status"]=="ok","positioned non-dormant track with unknown track_state still previews range");
+                contact.HasLiveTrack=true;contact.IsDormant.Value=true;
                 Check((string?)preview.Preview(request)["status"]=="track_unavailable","do not query a dormant track's true range");
                 contact.IsDormant.Value=false;
                 request.RangeWeaponId="foreign-weapon";

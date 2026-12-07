@@ -78,6 +78,7 @@ public sealed class NativePlayerObservationSource
     private Dictionary<object, string> actorIds = new Dictionary<object, string>(IdentityComparer.Instance);
     private Dictionary<string, int> actorRosterIndices = new Dictionary<string, int>(StringComparer.Ordinal);
     private Dictionary<string,object> reportedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
+    private HashSet<string> lostContacts=new HashSet<string>(StringComparer.Ordinal);
     private object? activeSide, activePlot;
     private long generation, sequence, nextActor, profileRevision, lastTick;
     private double lastSimulation;
@@ -230,7 +231,7 @@ public sealed class NativePlayerObservationSource
     private void Clear()
     {
         if (activeSide!=null) generation=checked(generation+1);
-        activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();actorRosterIndices.Clear();reportedContacts.Clear();
+        activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();actorRosterIndices.Clear();reportedContacts.Clear();lostContacts.Clear();
         classifications.Clear();
         objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
@@ -385,8 +386,8 @@ public sealed class NativePlayerObservationSource
     internal bool HasCompanionIdentity=>companionIdentity!=null;
     internal string? CurrentOwnActorId(object actor)=>OwnActorId(actor) is string id && ReferenceEquals(ResolveControlledActor(generation,id),actor) ? id : null;
     internal object? AdmittedVehicle(string track)=>reportedContacts.TryGetValue(track,out object vehicle) ? vehicle : null;
-    internal void RetireReportedContact(string track)=>reportedContacts.Remove(track);
-    internal bool IsLivePlotRecord(object vehicle)=>(bool)liveTrack.Read(vehicle)!&&!(bool)dormantValue.Read(dormant.Read(vehicle))!;
+    internal void RetireReportedContact(string track){reportedContacts.Remove(track);lostContacts.Remove(track);}
+    internal bool IsLivePlotRecord(string trackId,object vehicle)=>!(bool)dormantValue.Read(dormant.Read(vehicle))!&&!lostContacts.Contains(trackId);
     internal string? AdmittedTrackId(object? vehicle)
     {
         if (vehicle==null) return null;
@@ -603,6 +604,7 @@ public sealed class NativePlayerObservationSource
         }
         var contacts=new List<ContactObservation>();
         var retainedContacts=new Dictionary<string,object>(StringComparer.Ordinal);
+        var retainedLost=new HashSet<string>(StringComparer.Ordinal);
         var diagnostics=CollectClassificationDiagnostics ? new List<ClassificationDiagnostic>() : null;
         var trackIds=new HashSet<int>();
         foreach (object? vehicle in plots)
@@ -658,6 +660,7 @@ public sealed class NativePlayerObservationSource
             SharedPositionReport? sharedPosition=null;
             phase="contact_motion";
             var reportedMotion=motion.Read(vehicle,liveSeconds,contactDetails,observers,out sharedPosition);
+            if (contactDetails.TrackState==ContactTrackState.Lost) retainedLost.Add(plotId);
             phase="contact_signal";
             if (!identifiedInDetails && contactDetails.TrackState!=ContactTrackState.Lost) signals.Read(vehicle,contactDetails);
             phase="contact_geometry";
@@ -668,7 +671,7 @@ public sealed class NativePlayerObservationSource
                  ReportedMotion=reportedMotion,SharedPositionReport=position==null ? null : sharedPosition});
             contacts[contacts.Count-1].UncertaintyEllipse=uncertainty;contacts[contacts.Count-1].BearingSector=sector;
         }
-        actorIds=retained;actorRosterIndices=rosterIndices;reportedContacts=retainedContacts;
+        actorIds=retained;actorRosterIndices=rosterIndices;reportedContacts=retainedContacts;lostContacts=retainedLost;
         phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         unitLosses?.RememberPicture(ownRecords,contacts);
