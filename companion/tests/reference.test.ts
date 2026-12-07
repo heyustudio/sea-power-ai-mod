@@ -50,7 +50,7 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
-for(const lite of [false,true])test(`${lite?'Lite':'Full'} commander can read contact, fuel and stock hover details and finish with text`,{timeout:10000},async()=>{
+test('commander can read contact, fuel and stock hover details and finish with text',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-engagement-range-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir,{native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]});
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
@@ -65,7 +65,7 @@ for(const lite of [false,true])test(`${lite?'Lite':'Full'} commander can read co
       fauxToolCall('read_fuel_range',{actor_ids:['A']}),
       fauxToolCall('preview_engagement_range',args),
     ],{stopReason:'toolUse'}),fauxAssistantMessage('Review complete.')]);
-    theater=await openTheater(live,dir,models,{...defaults,lite},live.state.session!);
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);
     const done=new Promise<void>(ok=>{function reply(row:ChatLine){if(row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
     await theater.send('Check the three detail reports.','check-range');
     const {request_id,...request}=await bridge.referenceRequest();

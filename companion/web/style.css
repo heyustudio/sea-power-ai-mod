@@ -1452,11 +1452,6 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .team-card details summary{color:var(--amber-bright);font-weight:700}
 
-.lite-banner{
-  display:flex;align-items:center;justify-content:space-between;gap:.75rem;flex-wrap:wrap;
-  padding:.85rem 1.45rem;margin-top:1rem;
-}
-.lite-banner p{margin:.2rem 0 0;color:var(--plate-muted);font-size:.88rem}
 .endpoint-form{display:grid;gap:.7rem;padding:1rem 0}.endpoint-form h3,.endpoint-form p{margin:0}.endpoint-form>.label-button{justify-self:start}
 
 /* MODAL CONSOLE DIALOGS (Plane 4 Floating Bolted Units) */

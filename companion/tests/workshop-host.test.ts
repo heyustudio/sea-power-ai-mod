@@ -79,7 +79,6 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   send({action:'snapshots',enabled:true});assert.equal((await next()).snapshots,true);
   send({action:'startAllUnits',enabled:false});assert.equal((await next()).startAllUnits,false);
   send({action:'profile',revision:state.revision,side:'player',id:profile.id});state=await next();assert.equal(state.assigned.player,profile.id);
-  send({action:'lite',revision:state.revision,side:'player',enabled:true});assert.equal((await next()).lite.player,true);
   send({action:'master',enabled:false});do{state=await next();}while(state.master);
   assert.equal((await put('/api/save-snapshots',{enabled:false})).status,409);
   send({action:'master',enabled:true}); // Exit right after a change, before reading its receipt.
@@ -91,7 +90,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
       const restored=JSON.parse(line);assert.equal(restored.master,true);assert.equal(restored.player,false);
       assert.equal(restored.opponent,true);assert.equal(restored.cinematic,true);assert.equal(restored.snapshots,true);
       assert.equal(restored.startAllUnits,false);
-      assert.equal(restored.lite.player,true);assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,4);break;
+      assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,4);break;
     }
   }finally{again.stdin.end();assert.deepEqual(await closed,[0,null]);}
 });

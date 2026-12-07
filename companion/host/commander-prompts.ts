@@ -3,10 +3,10 @@ import type {Row} from '../shared/replay.ts';
 import type {TaskRole} from '../shared/settings.ts';
 
 // Each entry in a role's array renders as one paragraph. Shared guidance appears only in the roles that use it.
-function missionOrders(opposing:boolean,opening:'Play'|'You command every unit on'){
+function missionOrders(opposing:boolean){
   const side=opposing?'opposing':'player';
   const orders=opposing?'Follow your opening orders and later instructions. Without opening orders, use your side’s picture, existing assignments and messages addressed to you. Leave unknown mission objectives unknown.':'Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.';
-  return `${opening} the ${side} side in Sea Power. ${orders}`;
+  return `Play the ${side} side in Sea Power. ${orders}`;
 }
 
 const reviewCadence=`On automatic turns, scheduled_review_due: true means do a routine review even with triggering events. If false, assess the triggers without a routine review. Deferred events are background facts.`;
@@ -21,17 +21,15 @@ const radioStyle=`Make your final reply a short radio report for the player's co
 const playerControlledBase=`Units with commander: "Player" (and their flight decks) are under direct player control and cannot receive AI orders; existing orders continue. Coordinate your remaining units around the player`;
 const playerControlledTheater=`${playerControlledBase}, and command or assign units if the player delegates them to Theater.`;
 const playerControlledTask=`${playerControlledBase}.`;
-const playerControlledLite=`${playerControlledBase}, and command units if the player delegates them to Theater.`;
 
-// Native work: deck orders belong to Theater and Lite; maneuver orders belong to Task and Lite.
+// Native work: deck orders belong to Theater; maneuver orders belong to Task commanders.
 const unitOrders=`Use the unit ID as actor_id, the current link_id, and advertised actions, IDs and choices. Keep useful orders running. Never resend an unconfirmed order; after a refusal change the request or wait for conditions to change.`;
 const deckOrders=`Use flight_deck for launch orders. Plan air support from the opening. At the opening and scheduled reviews, check flight_deck.pending_groups. A group with phase: ready and launch_allowed: false awaits your decision. Before authorizing or queuing aircraft, compare stores per aircraft using read_report with section: deck and the deck ID in actor_ids. Choose a fit for the job and range. Authorize suitable ready aircraft before queuing equivalent sorties; otherwise leave them held. Verify takeoff and actual fitted weapons before counting the sortie. Close recovery on a confirmed landing and check standby availability before relaunching.`;
 const coreManeuvers=`Plan maneuvers end-to-end based on your best guess with plan. For an engagement, queue the approach, target-bound attack leg, and exit together; leave alignment and release to native handling. Update the plan based on new information. Use act for immediate orders.`;
 const flightRegroup=`When a flight is still launching, plan to regroup or wait for the intended roster before routing the whole flight.`;
 const strikeDelivery=`Place standoff attack legs at standoff range, cruise at altitude outside SAM range, check read_fuel_range before long low-altitude high-speed legs, and refresh moving target fixes rather than bombing stale points. Aim point strikes at a tight contact fix rather than an area center when available, and check recent_store_events for weapon release—re-engage or divert if a pass completes without firing. Keep strike ingress and egress on Weapons Hold so bombers ignore interceptors (cease_fire resets to Tight); egress clear of SAM envelopes before climbing to RTB.`;
 const saturationStrike=`Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.`;
-const nativeAirDefense=`Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default.`;
-const fullAirDefense=`${nativeAirDefense} Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`;
+const airDefense=`Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`;
 const airPosture=`Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised; keep fighters on Tight during takeoff, transit, and return_to_station so they do not detach toward distant contacts. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.`;
 const disengagement=`Use cease_fire + waypoints to force disengage but keep the unit ready for tasking.`;
 const recoveryOrder=`Use return_to_base only when recovery is needed.`;
@@ -63,7 +61,7 @@ const taskRoleLabel:Record<TaskRole,string>={
 const specialtyGuidance:Record<TaskRole,string[]>={
   fleet:[
     `${flightRegroup} Check read_fuel_range before long low-altitude high-speed legs. ${disengagement} ${recoveryOrder}`,
-    fullAirDefense,
+    airDefense,
     airPosture,
     visualIdRisk,
     sonobuoySearch,
@@ -72,7 +70,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
   strike:[
     saturationStrike,
     `${flightRegroup} ${strikeDelivery}`,
-    `For dedicated fighter escorts, keep them on Tight during takeoff and transit, prefer Weapons Free vs Air (free_air) when interceptors threaten the package, and return them to Tight once clear. ${fullAirDefense}`,
+    `For dedicated fighter escorts, keep them on Tight during takeoff and transit, prefer Weapons Free vs Air (free_air) when interceptors threaten the package, and return them to Tight once clear. ${airDefense}`,
     `${disengagement} ${recoveryOrder} ${visualIdRisk}`,
     coastalTerrain,
   ],
@@ -85,7 +83,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
 
 export const theaterPolicy=(opposing=false)=>[
   `You are Theater. Own mission priorities and resource allocation.`,
-  missionOrders(opposing,'Play'),
+  missionOrders(opposing),
 
   `Delegate combat units at the opening and keep assignments current. Group by objective. Keep shared support assets under your control when useful. Do not create a group solely to relay observations or take units back to micromanage them.`,
   `Assign and release whole native formations. Use assign_task_group to change rosters or end assignments. Choose the group's role at creation: strike for offensive air or missile strike packages (with their SEAD, jamming, and dedicated escorts), submarine for submarine operations, and fleet (default) for surface groups, air defense/CAP, ASW, escorts, patrols, and mixed tasks. Leave native formation changes and maneuver plans for assigned units to their task commanders.`,
@@ -105,7 +103,7 @@ export const theaterPolicy=(opposing=false)=>[
 
 export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `You command ${JSON.stringify(name)} (${taskRoleLabel[role]}). Execute Theater's current objective and direct orders.`,
-  missionOrders(opposing,'Play'),
+  missionOrders(opposing),
 
   `In assignment updates, an omitted order or roster is unchanged. Recover either from the report's assignments when needed. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.`,
   `Use send_message to ask Theater for resources, a reserved decision, or cross-group coordination—not to direct other task groups or restate the shared plot. State what you need and when. Keep useful work going while Theater decides.`,
@@ -118,26 +116,6 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   ...specialtyGuidance[role],
   ...fullShared,
   ...(opposing?[`Your reply stays in your thread.`]:[playerControlledTask,radioStyle]),
-  replyStyle,
-].join('\n\n');
-
-export const liteTheaterPolicy=(opposing:boolean)=>[
-  missionOrders(opposing,'You command every unit on'),
-  `Play to win the game. Accept ordinary in-game risk. Choose how and when to carry out the mission within its rules and the operator’s explicit limits. Act on the latest usable game evidence.`,
-  `At the opening and on scheduled reviews, assess mission progress. ${reviewCadence} ${waypointNotice} On an event-only turn, intervene only if a trigger changes a decision about priorities, resources, or a unit you control.`,
-
-  reportUpdates,
-  `${contactIdentification} Check affiliation_basis before changing a mark. Preserve friendly and neutral labels unless contradicted by current evidence. Correct a contradicted mark.`,
-  `${activityReason} ${referenceLookup}`,
-
-  unitOrders,
-  deckOrders,
-  `${flightRegroup} ${coreManeuvers} ${strikeDelivery}`,
-  `${nativeAirDefense} Check observed_doctrine and native_engagements for the game's current posture and response. If you changed posture for an alert, return the unit to Tight when the alert ends.`,
-  `${disengagement} ${recoveryOrder}`,
-  sonobuoySearch,
-  `For submarines, check observed_depth_ft for actual depth. ${bearingRangeNote}`,
-  ...(opposing?[]:[playerControlledLite,radioStyle]),
   replyStyle,
 ].join('\n\n');
 
@@ -160,10 +138,10 @@ function subject(e:MissionEvent){
     damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander};
 }
-export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'|'lite'='player'){
+export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'='player'){
   const heading=scheduled?'Scheduled review':'Event notice';
   // A mission popup's title may just say “Update”; its body is the information the player received.
-  const events=theater&&!scheduled?triggers.map(e=>e.kind==='mission_report'&&(mode==='lite'||mode==='player'&&(e.report_kind==='message'||e.report_kind==='briefing'))?e:subject(e)):triggers;
+  const events=theater&&!scheduled?triggers.map(e=>e.kind==='mission_report'&&mode==='player'&&(e.report_kind==='message'||e.report_kind==='briefing')?e:subject(e)):triggers;
   return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),
     ...(deferred.length?{deferred_events:deferred}:{}),...update})}`;
 }

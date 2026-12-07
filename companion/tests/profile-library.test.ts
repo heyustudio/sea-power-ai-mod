@@ -75,13 +75,14 @@ test('version 2 profiles migrate cleanly to version 3 without retired context an
   const saved={version:2,revision:7,assigned:{player:profile.id,opponent:profile.id},profiles:[{...profile,settings:{
     theater:{...defaults.theater,context:'standard'},subagents:{...defaults.fleet,context:'long'},
   }}],lite:{player:true,opponent:false}};
+  const {lite:_,...expectedSaved}=saved;
   await writeFile(path,JSON.stringify(saved));
   const store=await profileLibrary(dir);
   assert.equal(store.warning,undefined);
-  assert.deepEqual(store.value,{...saved,version:3,profiles:[profile]});
+  assert.deepEqual(store.value,{...expectedSaved,version:3,profiles:[profile]});
   assert.equal(await readFile(path,'utf8'),JSON.stringify(saved));
   await store.change({revision:7,profile:{...profile,name:'Renamed team'}});
-  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{...saved,version:3,revision:8,profiles:[{...profile,name:'Renamed team'}]});
+  assert.deepEqual(JSON.parse(await readFile(path,'utf8')),{...expectedSaved,version:3,revision:8,profiles:[{...profile,name:'Renamed team'}]});
   const configured:NamedProfile={...profile,settings:{...defaults,
     theater:{...defaults.theater,model:'gemini-4-neon',maxOutputTokens:8192,toolSchema:'original'},
     strike:{inheritFleet:true,instructions:'Coordinate SEAD first.'},
@@ -101,25 +102,10 @@ test('version 2 profiles migrate cleanly to version 3 without retired context an
   ]}];
   assert.equal(readiness(configured.settings,catalog),'model','custom unavailable submarine model is caught by readiness');
   assert.equal(readiness({...configured.settings,submarine:{inheritFleet:true,instructions:'Prefer below_layer.'}},catalog),'ready');
+  await writeFile(join(dir,'legacy-lite.profiles.json'),JSON.stringify({...configured.settings,lite:true}));
+  assert.deepEqual(freezeProfiles(dir,'legacy-lite',defaults),configured.settings,'frozen legacy lite profiles load cleanly without lite');
   freezeProfiles(dir,'compatibility',nextMatchSettings(reloaded,'player'));
-  assert.deepEqual(freezeProfiles(dir,'compatibility',defaults),{...configured.settings,lite:true});
-});
-
-test('Lite belongs to the side, survives restart and stays frozen with the mission',async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'commander-lite-mode-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-  await writeFile(join(dir,'profiles.json'),JSON.stringify({version:1,revision:0,assigned:{player:'balanced',opponent:'economy'},profiles:[]}));
-  let store=await profileLibrary(dir);
-  freezeProfiles(dir,'old',nextMatchSettings(store.value,'player'));
-  await store.change({revision:0,lite:true,sides:['player','opponent']});
-  await store.change({revision:1,lite:false,side:'opponent'});
-  await store.change({revision:2,id:'imported-economy',side:'player'});
-  store=await profileLibrary(dir);
-  const player=nextMatchSettings(store.value,'player');assert.ok(player);
-  assert.equal(player.lite,true);assert.equal(player.theater.model,assignedProfile(store.value,'player').settings.theater.model);
-  assert.equal(nextMatchSettings(store.value,'opponent')?.lite,undefined);
-  assert.deepEqual(freezeProfiles(dir,'old',player),defaults);
-  freezeProfiles(dir,'new',player);assert.deepEqual(freezeProfiles(dir,'new',defaults),player);
-  await assert.rejects(store.change({revision:3,id:'balanced',lite:true,side:'player'}));
+  assert.deepEqual(freezeProfiles(dir,'compatibility',defaults),configured.settings);
 });
 
 test('review interval minute conversion rounds decimals to whole seconds and starter presets seed Aggressive, Balanced, and Cautious',async t=>{

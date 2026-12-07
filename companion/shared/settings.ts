@@ -22,9 +22,8 @@ export type Profile={provider:string;model:string;effort:string;reviewIntervalSe
 export type InheritedProfile={inheritFleet:true;instructions:string};
 export type SpecialtyProfile=InheritedProfile|Profile;
 export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile};
-export type MatchSettings=Settings & {lite?:boolean};
 export type NamedProfile={id:string;name:string;settings:Settings};
-export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;lite?:Record<CommanderSide,boolean>};
+export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>};
 export type Choice={id:string;name:string;efforts:string[];maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
@@ -46,15 +45,13 @@ export function resolveProfile(settings:Settings,role:Role):Profile{
 }
 export function findProfile(library:Library,id:string|undefined){return library.profiles.find(p=>p.id===id);}
 export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side]);}
-export function nextMatchSettings(library:Library,side:CommanderSide):MatchSettings|undefined{
-  const settings=assignedProfile(library,side)?.settings;if(!settings)return;
-  return library.lite?.[side]?{...settings,lite:true}:settings;
+export function nextMatchSettings(library:Library,side:CommanderSide):Settings|undefined{
+  return assignedProfile(library,side)?.settings;
 }
-export const activeRoles=(settings:MatchSettings):readonly Role[]=>settings.lite?['theater']:roles;
-export function configuredRoles(settings:MatchSettings):Role[]{
-  return activeRoles(settings).filter(role=>!isInheritedProfile(settings[role]));
+export function configuredRoles(settings:Settings):Role[]{
+  return roles.filter(role=>!isInheritedProfile(settings[role]));
 }
-export function readiness(team:MatchSettings|undefined,catalog:ProviderChoice[]){
+export function readiness(team:Settings|undefined,catalog:ProviderChoice[]){
   if(!team)return 'profile';
   for(const role of configuredRoles(team)){
     const p=resolveProfile(team,role),provider=catalog.find(c=>c.id===p.provider);

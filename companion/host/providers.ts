@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { builtinModels, radiusProvider } from '@earendil-works/pi-ai/providers/all';
 import { getSupportedThinkingLevels,type CreateModelsOptions,type Models } from '@earendil-works/pi-ai/models';
 import type {Credential, CredentialStore} from '@earendil-works/pi-ai';
-import {roleName,configuredRoles,resolveProfile,sideName,type AuthMethod,type CommanderSide,type MatchSettings,type ProviderChoice} from '../shared/settings.ts';
+import {roleName,configuredRoles,resolveProfile,sideName,type AuthMethod,type CommanderSide,type ProviderChoice,type Settings} from '../shared/settings.ts';
 import {azureSetup} from './azure-setup.ts';
 import {compatibilityChoices} from './model-compatibility.ts';
 
@@ -108,7 +108,7 @@ export async function providerCatalog(models:Models,hasSavedCredentials:(id:stri
 }
 
 export class CommanderConfigError extends Error{}
-export async function checkTeam(models:Models,settings:MatchSettings,side:CommanderSide,signal:AbortSignal){
+export async function checkTeam(models:Models,settings:Settings,side:CommanderSide,signal:AbortSignal){
   const checked=new Set<string>();
   for(const role of configuredRoles(settings)){
     const p=resolveProfile(settings,role),key=`${p.provider}\0${p.model}\0${p.effort}`;
