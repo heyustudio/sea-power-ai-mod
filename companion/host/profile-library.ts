@@ -26,7 +26,7 @@ function readLibrary(raw:string):Library{
       saved.version=2;
     }
     const legacyVersion=saved.version===2;
-    if((saved.version===2||saved.version===3)&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every((p:NamedProfile)=>validProfileShape(p,legacyVersion))&&sides.every(s=>findProfile(saved,saved.assigned?.[s])&&(saved.lite===undefined||typeof saved.lite?.[s]==='boolean'))){
+    if((saved.version===2||saved.version===3)&&Number.isSafeInteger(saved.revision)&&Array.isArray(saved.profiles)&&saved.profiles.every((p:NamedProfile)=>validProfileShape(p,legacyVersion))&&sides.every(s=>findProfile(saved,saved.assigned?.[s]))){
       saved.version=3;
       delete saved.lite;
       for(const profile of saved.profiles)profile.settings=normalizeSavedSettings(profile.settings);

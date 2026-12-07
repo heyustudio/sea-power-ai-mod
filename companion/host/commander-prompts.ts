@@ -29,8 +29,7 @@ const coreManeuvers=`Plan maneuvers end-to-end based on your best guess with pla
 const flightRegroup=`When a flight is still launching, plan to regroup or wait for the intended roster before routing the whole flight.`;
 const strikeDelivery=`Place standoff attack legs at standoff range, cruise at altitude outside SAM range, check read_fuel_range before long low-altitude high-speed legs, and refresh moving target fixes rather than bombing stale points. Aim point strikes at a tight contact fix rather than an area center when available, and check recent_store_events for weapon release—re-engage or divert if a pass completes without firing. Keep strike ingress and egress on Weapons Hold so bombers ignore interceptors (cease_fire resets to Tight); egress clear of SAM envelopes before climbing to RTB.`;
 const saturationStrike=`Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.`;
-const nativeAirDefense=`Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default.`;
-const fullAirDefense=`${nativeAirDefense} Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`;
+const airDefense=`Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`;
 const airPosture=`Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised; keep fighters on Tight during takeoff, transit, and return_to_station so they do not detach toward distant contacts. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.`;
 const disengagement=`Use cease_fire + waypoints to force disengage but keep the unit ready for tasking.`;
 const recoveryOrder=`Use return_to_base only when recovery is needed.`;
@@ -62,7 +61,7 @@ const taskRoleLabel:Record<TaskRole,string>={
 const specialtyGuidance:Record<TaskRole,string[]>={
   fleet:[
     `${flightRegroup} Check read_fuel_range before long low-altitude high-speed legs. ${disengagement} ${recoveryOrder}`,
-    fullAirDefense,
+    airDefense,
     airPosture,
     visualIdRisk,
     sonobuoySearch,
@@ -71,7 +70,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
   strike:[
     saturationStrike,
     `${flightRegroup} ${strikeDelivery}`,
-    `For dedicated fighter escorts, keep them on Tight during takeoff and transit, prefer Weapons Free vs Air (free_air) when interceptors threaten the package, and return them to Tight once clear. ${fullAirDefense}`,
+    `For dedicated fighter escorts, keep them on Tight during takeoff and transit, prefer Weapons Free vs Air (free_air) when interceptors threaten the package, and return them to Tight once clear. ${airDefense}`,
     `${disengagement} ${recoveryOrder} ${visualIdRisk}`,
     coastalTerrain,
   ],
