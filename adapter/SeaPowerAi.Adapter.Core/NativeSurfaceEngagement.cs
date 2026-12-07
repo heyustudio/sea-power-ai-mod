@@ -58,7 +58,6 @@ public sealed class NativeSurfaceEngagement
     private readonly Type? helicopter;
     private readonly AirDefenseActivity? airDefense;
     private ConditionalWeakTable<object,Dictionary<string,string>> weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();
-    private readonly Dictionary<string,int> issuedByActor=new Dictionary<string,int>(StringComparer.Ordinal);
     private readonly Dictionary<string,List<Owned>> owned=new Dictionary<string,List<Owned>>(StringComparer.Ordinal);
     private long cacheScene,nextWeapon;private int issued,nextTask;
     private sealed class Owned
@@ -127,7 +126,7 @@ public sealed class NativeSurfaceEngagement
     public bool AllowsSalvos=>PlatformCommand || source.SurfaceEngagementMode==SalvoMode;
     public bool IsGuided=>AllowsSalvos || source.SurfaceEngagementMode==GuidedMode;
     public int MaximumRounds=>PlatformCommand ? ContractValidation.MaximumPlatformRounds : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRounds : 1;
-    private int RequestLimit=>PlatformCommand ? ContractValidation.MaximumPlatformRequests : AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
+    private int RequestLimit=>AllowsSalvos ? ContractValidation.MaximumSurfaceSalvoRequests : MaximumRequests;
     public int RequestsIssued=>issued;
     internal string? PreviewWeaponCode(long scene,object actor,string weaponId)
     {
@@ -152,12 +151,8 @@ public sealed class NativeSurfaceEngagement
             if (mount!=null && ReferenceEquals(chaffAmmo.Read(mount),ammo) && (bool)chaffReady.Invoke(mount,null)!) return true;
         return false;
     }
-    private int Remaining(string actorId)=>RequestLimit-(PlatformCommand ? issuedByActor.TryGetValue(actorId,out int count) ? count : 0 : issued);
-    private void CountRequest(string actorId)
-    {
-        if (PlatformCommand) issuedByActor[actorId]=RequestLimit-Remaining(actorId)+1;
-        issued++;
-    }
+    private int Remaining(string actorId)=>PlatformCommand ? Math.Max(0,MaxConcurrentOwned-(ActorOwned(actorId)?.Count ?? 0)) : RequestLimit-issued;
+    private void CountRequest(string actorId)=>issued++;
     private object? Actor(long scene,string actor,out string reason)
     {
         reason="engagement_backend_unarmed";
@@ -248,10 +243,11 @@ public sealed class NativeSurfaceEngagement
     public bool CanStart(long scene,string actorId,out string reason)
     {
         object? actor=Actor(scene,actorId,out reason);if (actor==null) return false;
-        if (Remaining(actorId)<=0) {reason="engagement_request_budget_exhausted";return false;}
+        if (!PlatformCommand && Remaining(actorId)<=0) {reason="engagement_request_budget_exhausted";return false;}
         if (ActorOwned(actorId)?.Count>=MaxConcurrentOwned) {reason="owned_engagement_request_present";return false;}
         string? blocked=Preflight(actor);if (blocked!=null) {reason=blocked;return false;}
         if (!PlatformCommand && Queue(actor).Count!=0) {reason="existing_native_engagement_work";return false;}
+        if (PlatformCommand && queue.Read(actor) is IList currentQueue && currentQueue.Count>=MaximumEngagementQueue) {reason="engagement_queue_limit";return false;}
         reason="finite_point_request_eligible";return true;
     }
     internal bool TryResolveRouteSonobuoy(long scene,string actorId,string weaponId,out string? code,out string reason)

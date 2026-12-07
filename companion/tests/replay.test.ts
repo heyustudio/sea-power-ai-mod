@@ -465,6 +465,45 @@ test('deleting a recording checks the selected sides and removes both traces wit
   assert.equal(await deleteRecording(dir,{id:other,player:other},inactive),'deleted');
 });
 
+test('a sidecar deletion failure preserves the paired replay for idempotent retry without orphaning private sidecars',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'sp-replay-partial-delete-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const dir=join(root,'matches');
+  await mkdir(dir);
+  const [player,opponent]=['1','2'].map(n=>`00000000-0000-0000-0000-00000000000${n}`);
+  await Promise.all([
+    writeFile(join(dir,player+'.jsonl'),JSON.stringify({event:'companion_session',control_role:'player',title:'Partial'})+'\n'),
+    writeFile(join(dir,opponent+'.jsonl'),JSON.stringify({event:'companion_session',control_role:'opponent',title:'Opposing side'})+'\n'),
+    saveReplayMetadata(dir,player,{mission:player}),
+    saveReplayMetadata(dir,opponent,{mission:player}),
+    // Make player.sqlite a directory so unlinkSync fails deterministically (EISDIR/EPERM) without relying on permissions.
+    mkdir(join(dir,player+'.sqlite')).then(()=>writeFile(join(dir,player+'.sqlite','lock'),'held')),
+    writeFile(join(dir,player+'.profiles.json'),'{}'),
+    writeFile(join(dir,opponent+'.sqlite'),'opponent-db'),
+    writeFile(join(dir,opponent+'.opening'),'brief'),
+    mkdir(join(dir,player+'.pending')).then(()=>writeFile(join(dir,player+'.pending','order'),'{}')),
+    mkdir(join(dir,'tacview'),{recursive:true}).then(()=>writeFile(join(dir,'tacview',player+'.json'),'{}')),
+  ]);
+
+  const selection={id:player,player,opponent};
+  const inactive=()=>false;
+  await assert.rejects(()=>deleteRecording(dir,selection,inactive));
+
+  // Both visible traces, mission links, and the paired library entry must still exist for ordinary retry.
+  const listed=await listRecordings(dir);
+  assert.equal(listed.length,1);
+  assert.deepEqual({id:listed[0].id,player:listed[0].player,opponent:listed[0].opponent},selection);
+  assert.deepEqual((await readdir(join(dir,'tacview'))),[player+'.json']);
+
+  // Clear the simulated lock/failure on player.sqlite and retry the exact same deletion.
+  await rm(join(dir,player+'.sqlite'),{recursive:true,force:true});
+  await writeFile(join(dir,player+'.sqlite'),'player-db');
+  assert.equal(await deleteRecording(dir,selection,inactive),'deleted');
+  assert.equal(await deleteRecording(dir,selection,inactive),'missing');
+  assert.deepEqual((await readdir(dir)).sort(),['tacview']);
+  assert.deepEqual(await readdir(join(dir,'tacview')),[]);
+});
+
 test('compaction keeps a seekable transcript, recorded clock and Tacview association without map frames',async t=>{
   const root=await mkdtemp(join(tmpdir(),'sp-replay-transcript-'));t.after(()=>rm(root,{recursive:true,force:true}));
   const dir=join(root,'matches'),id='00000000-0000-0000-0000-000000000001';

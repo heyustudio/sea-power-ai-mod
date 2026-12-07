@@ -306,15 +306,52 @@ public static class PlatformControlChecks
         Check(broker.PollNative() && a._currentEngageTasks.Count==0 && b._currentEngageTasks.Count==1 && air._currentEngageTasks.Count==1,
             "one completed engagement leaves the other live requests alone");
         Check(broker.TryStop(out _) && b._currentEngageTasks.Count==0 && air._currentEngageTasks.Count==0,"stop cleans every active unit separately");
-        for (int i=1;i<ContractValidation.MaximumPlatformRequests;i++)
+        int maxConcurrent=ContractValidation.MaximumOwnedTasksPerUnit-1;
+        for (int i=0;i<ContractValidation.MaximumPlatformRequests+10;i++)
         {
             var cmd=Fire(0);
             Check(engagement.TryStart(row.SceneGeneration,first,null,cmd.WeaponId,1,out string task,out _,cmd.Waypoints![0]) &&
-                engagement.TryRelease(first,task,out _),"only the issuing unit spends a request");
+                engagement.TryRelease(first,task,out _),"sequential engagements in platform mode never exhaust a lifetime quota");
+        }
+        Check(engagement.CaptureWeapons(row.SceneGeneration,first).RemainingRequestBudget==maxConcurrent &&
+            engagement.CanStart(row.SceneGeneration,first,out _),"released engagements restore full concurrent capacity");
+        var held=new string[maxConcurrent];
+        for (int i=0;i<maxConcurrent;i++)
+        {
+            var cmd=Fire(0);
+            Check(engagement.TryStart(row.SceneGeneration,first,null,cmd.WeaponId,1,out string task,out _,cmd.Waypoints![0]),"concurrent slot admitted");
+            held[i]=task;
         }
         Check(engagement.CaptureWeapons(row.SceneGeneration,first).RemainingRequestBudget==0 &&
-            engagement.CaptureWeapons(row.SceneGeneration,second).RemainingRequestBudget==63 && engagement.CanStart(row.SceneGeneration,flight,out _),
-            "exhaustion on one ship does not spend the other ship's or aircraft's budget");
+            !engagement.CanStart(row.SceneGeneration,first,out string limitReason) && limitReason=="owned_engagement_request_present" &&
+            engagement.CaptureWeapons(row.SceneGeneration,second).RemainingRequestBudget==maxConcurrent && engagement.CanStart(row.SceneGeneration,flight,out _),
+            "platform engagement enforces per-actor concurrent bounds without blocking other actors");
+        Check(engagement.TryRelease(first,held[0],out _) && engagement.CaptureWeapons(row.SceneGeneration,first).RemainingRequestBudget==1 &&
+            engagement.CanStart(row.SceneGeneration,first,out _),"releasing one concurrent engagement restores capacity immediately");
+        for (int i=1;i<held.Length;i++) Check(engagement.TryRelease(first,held[i],out _),"release remaining concurrent engagements");
+
+        // Platform per-actor command history retires terminal entries past their replay horizon instead of permanently exhausting at 256.
+        long historyWall=2000;
+        var historyRow=source.Capture(historyWall).Observation!;controls.ProjectCapabilities(historyRow);nav.ProjectCapabilities(historyRow);engagement.ProjectCapabilities(historyRow);
+        var historyBroker=new SurfaceCommandBroker(nav,engagement,controls:controls);historyBroker.Retain(historyRow,historyWall);
+        for (int i=0;i<ContractValidation.MaximumIdempotencyEntries;i++)
+        {
+            var reject=SurfaceCommandBrokerChecks.Command(historyRow,"plat-hist-"+i);reject.ActorId=first;reject.Kind=CommandKind.EngageContact;
+            reject.NavigationPolicy=NavigationPolicy.Unspecified;reject.WeaponId=historyRow.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;reject.Rounds=99;
+            Check(historyBroker.Submit(ContractJson.Encode(reject),historyWall+1).Stage==FeedbackStage.Rejected,"platform semantic reject recorded");
+        }
+        var blocked=SurfaceCommandBrokerChecks.Command(historyRow,"plat-hist-burst");blocked.ActorId=first;blocked.Kind=CommandKind.EngageContact;
+        blocked.NavigationPolicy=NavigationPolicy.Unspecified;blocked.WeaponId=historyRow.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;blocked.Rounds=1;
+        Check(historyBroker.Submit(ContractJson.Encode(blocked),historyWall+1).ReasonCode=="command_history_full","burst within replay horizon still bounded");
+        long laterWall=historyWall+SurfaceCommandBroker.MinimumIdempotencyRetentionMs+2;
+        var laterRow=source.Capture(laterWall).Observation!;controls.ProjectCapabilities(laterRow);nav.ProjectCapabilities(laterRow);engagement.ProjectCapabilities(laterRow);
+        historyBroker.Retain(laterRow,laterWall);
+        var resumed=SurfaceCommandBrokerChecks.Command(laterRow,"plat-hist-after");resumed.ActorId=first;resumed.Kind=CommandKind.EngageContact;
+        resumed.NavigationPolicy=NavigationPolicy.Unspecified;resumed.WeaponId=laterRow.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;resumed.Rounds=1;
+        Check(historyBroker.Submit(ContractJson.Encode(resumed),laterWall+1).Stage==FeedbackStage.Queued && historyBroker.ApplyNext(laterWall+2) &&
+            historyBroker.TryTakeFeedback(out var resumedFb) && resumedFb!.Stage==FeedbackStage.TaskAdmitted,
+            "expired terminal platform history retires so the same actor can continue issuing commands");
+        Check(historyBroker.TryStop(out _),"clean up after platform history retirement check");
     }
 
     private static void FormationMovement()

@@ -186,13 +186,31 @@ public static class SurfaceCommandBrokerChecks
         Check(broker.TryTakeFeedback(out _) && broker.ApplyNext(1003) && ship._userRoot.AddCalls==1,"draining feedback resumes bounded processing, not order reassertion");
 
         (ship,source,broker,snapshot)=World();
-        for (int i=0;i<256;i++)
+        var activeCmd=Command(snapshot,"history-active");
+        Check(Submit(broker,activeCmd).Stage==FeedbackStage.Queued && broker.ApplyNext(1002) && broker.TryTakeFeedback(out var activeFb) &&
+            activeFb!.Stage==FeedbackStage.TaskAdmitted,"live work occupies one non-evictable history slot");
+        CommandEnvelope? firstRejected=null;
+        for (int i=0;i<255;i++)
         {
             command=Command(snapshot,"history-"+i);command.Waypoints![0].LatitudeDegrees=91;
+            firstRejected??=command;
             Check(Submit(broker,command).Stage==FeedbackStage.Rejected,"rejected semantic requests retain bounded idempotency receipts");
         }
-        Check(Submit(broker,Command(snapshot,"history-overflow")).ReasonCode=="command_history_full" && ship._userRoot.AddCalls==0,
+        Check(Submit(broker,Command(snapshot,"history-overflow")).ReasonCode=="command_history_full" && ship._userRoot.AddCalls==1,
             "history limit never silently reuses IDs/evicts live native work");
+        long afterHorizon=1001+SurfaceCommandBroker.MinimumIdempotencyRetentionMs+1;
+        var freshSnapshot=source.Capture().Observation!;
+        var freshActor=freshSnapshot.OwnUnits[0];freshActor.MovementOwner=MovementOwner.NativeRoute;freshActor.FormationControl=FormationControl.Independent;
+        freshActor.Navigation=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported};freshActor.MaximumWaypoints=1;
+        freshActor.CancelOwnTask=new ActionCapability {Availability=Availability.Eligible,Reason=CapabilityReason.Supported};
+        broker.Retain(freshSnapshot,afterHorizon);
+        var afterCmd=Command(freshSnapshot,"history-after-horizon");
+        Check(Submit(broker,afterCmd,afterHorizon+1).Stage==FeedbackStage.Queued,
+            "terminal history entries past their replay horizon retire when capacity is needed");
+        Check(Submit(broker,activeCmd,afterHorizon+2).Stage==FeedbackStage.TaskAdmitted && ship._userRoot.AddCalls==1,
+            "active native work is never evicted from idempotency history even past the replay horizon");
+        Check(Submit(broker,firstRejected!,afterHorizon+3).ReasonCode=="stale_snapshot" && ship._userRoot.AddCalls==1,
+            "replaying a retired command past its horizon is still rejected and cannot execute");
         (ship,source,broker,snapshot)=World();Submit(broker,Command(snapshot,"stop-pending"));
         Check(broker.TryStop(out _) && broker.ApplyNext(1003) && broker.TryTakeFeedback(out var stopped) &&
             stopped!.ReasonCode=="stopped_before_native_admission" && ship._userRoot.AddCalls==0,"explicit stop rejects queued work without native admission");
