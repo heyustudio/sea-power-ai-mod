@@ -100,12 +100,15 @@ public sealed class SurfaceCommandBroker
              AlsoAirDefense=value.Entries[i].AlsoAirDefense,GunWindowSeconds=value.Entries[i].GunWindowSeconds,WeaponType=value.Entries[i].WeaponType,ReadyToLaunch=value.Entries[i].ReadyToLaunch};
         return result;
     }
+    private static RadioIdentificationResult Copy(RadioIdentificationResult value)=>new RadioIdentificationResult {TrackId=value.TrackId,Outcome=value.Outcome,
+        Affiliation=value.Affiliation,Identification=value.Identification,
+        Classification=value.Classification==null ? null : new ContactClassification {Label=value.Classification.Label,Basis=value.Classification.Basis,DetailLabel=value.Classification.DetailLabel}};
     private static CommandFeedback Copy(CommandFeedback value)=>new CommandFeedback {SchemaVersion=value.SchemaVersion,SessionId=value.SessionId,
         SceneGeneration=value.SceneGeneration,ObjectiveGeneration=value.ObjectiveGeneration,ExecutionProfileId=value.ExecutionProfileId,
         CommandId=value.CommandId,ActorId=value.ActorId,TaskId=value.TaskId,Stage=value.Stage,ReasonCode=value.ReasonCode,
         CommandOnlyCompletion=value.CommandOnlyCompletion,
-        RadioIdentification=value.RadioIdentification==null ? null : new RadioIdentificationResult {TrackId=value.RadioIdentification.TrackId,Outcome=value.RadioIdentification.Outcome},
-         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,r=>new RadioIdentificationResult {TrackId=r.TrackId,Outcome=r.Outcome}),
+        RadioIdentification=value.RadioIdentification==null ? null : Copy(value.RadioIdentification),
+         RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,Copy),
           WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
               Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
           FormationRouteEffects=value.FormationRouteEffects==null?null:Array.ConvertAll(value.FormationRouteEffects,e=>new FormationRouteEffect {
@@ -385,9 +388,9 @@ public sealed class SurfaceCommandBroker
                 }
                 else
                 {
-                    bool attempted=radio.TryRequest(command.SceneGeneration,command.ActorId,command.TrackId!,out var outcome,out string reason);
-                    result=Outcome(command,attempted ? outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
-                    if (attempted) result.RadioIdentification=new RadioIdentificationResult {TrackId=command.TrackId!,Outcome=outcome};
+                    bool attempted=radio.TryRequestResult(command.SceneGeneration,command.ActorId,command.TrackId!,out var item,out string reason);
+                    result=Outcome(command,attempted ? item!.Outcome==RadioIdentificationOutcome.EffectsUnconfirmed ? FeedbackStage.Interrupted : FeedbackStage.Completed : FeedbackStage.Rejected,reason,simulation);
+                    if (attempted) result.RadioIdentification=item;
                 }
             }
             else

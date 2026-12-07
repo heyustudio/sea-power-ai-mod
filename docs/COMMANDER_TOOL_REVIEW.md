@@ -156,7 +156,7 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `set_sonobuoy_mode` | `mode`: `above_layer`, `below_layer`, or `intermittent`, from the aircraft's `sonobuoy_mode_choices`. Confirm the aircraft-wide setting in `observed_sonobuoy_mode`; it remains in effect for later releases. |
 | `set_towed_array` | `system_id`; `state`: `deploy` or `retract`. |
 | `jam` | Either `track_id` (positioned track, dynamically tracked) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
-| `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced player unit (ship, airborne aircraft, surfaced sub) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. |
+| `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced/airborne player unit (ship, aircraft, helicopter, surfaced sub, land unit) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. Returns `radio_results` with immediate plot identification on `reply_received`. |
 | `visual_identify` | `track_id`: a current positioned track (mobile units only). |
 | `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |

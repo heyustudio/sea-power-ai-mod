@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
+import {radioResult} from '../host/radio.ts';
 import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 test('assigned radio caller refuses a vanished track and returns the bridge outcome for a current plot',{timeout:10000},async t=>{
@@ -51,4 +52,15 @@ test('assigned radio caller refuses a vanished track and returns the bridge outc
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Vanished track: 0 commands. Current bearing-only track: 1 hail; bridge outcome 5 returned as reply_received. Player plot still reported detected.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('radioResult includes immediate player-plot identification fields on reply_received',()=>{
+  const formatted=radioResult({radio_identifications:[
+    {track_id:'track-1',outcome:5,affiliation:2,identification:3,classification:{label:'Merchant',detail_label:'Container Ship',basis:1}},
+    {track_id:'track-2',outcome:3},
+  ]});
+  assert.deepEqual(formatted,{radio_results:[
+    {track_id:'track-1',outcome:'reply_received',affiliation:'neutral',identification:'identified',classification:{label:'Merchant',detail_label:'Container Ship',basis:'controlled_side_plot'}},
+    {track_id:'track-2',outcome:'no_response'},
+  ]});
 });

@@ -275,7 +275,7 @@
       "id": "radio_identify", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"],
       "arguments": {"actor_id": "owned_surfaced_caller", "track_ids": "bounded_list_of_current_side_tracks"},
       "native": {"evidence": "inspected", "members": ["SeapowerUI.MapUnitViewModel.CommunicationResult", "SeaPower.Utils.RevealContactToObject", "SeaPower.RadarCalculator.GetCommPosition", "SeaPower.RadarCalculator.getRadarHorizon"], "notes": "Mirrors native CommunicationResult for any surfaced controllable player unit (isUnit && !isSubmerged), with LOS and 1.2x radio horizon."},
-      "effect": "Request a reply; may disclose caller once within LOS and horizon range.", "observe": ["typed communication outcome", "subsequent side plot update"],
+      "effect": "Request a reply; may disclose caller once within LOS and horizon range.", "observe": ["typed communication outcome and post-hail player-plot identification on reply_received", "subsequent side plot update"],
       "lifecycle": "Platform profile: one in-range attempt per actual target per scenario in bounded batches (out-of-range/no-LOS communication_failed does not burn the attempt). No hidden target identity returned.",
       "bridge": {"operations": ["radio_identify"], "evidence": {"surface": "live", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "Live command outcomes recorded in Narvik and Gulf of Sidra; not a universal reply/identification guarantee."}
     },
