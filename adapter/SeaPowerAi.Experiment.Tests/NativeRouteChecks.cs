@@ -779,6 +779,13 @@ internal static class NativeRouteChecks
         mtePlan.TargetTaskId=nav.Inspect(aewId).TaskId;mtePlan.ReplaceActiveLeg=true;
         mtePlan.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.5,LongitudeDegrees=30.5}}};
         Check(Send2(mtePlan).Stage==FeedbackStage.TaskAdmitted,"MoveToEngage aircraft admits replacing active route");
+        // Explicit RTB with current home base actor_id succeeds even though native CanAcceptAircraft rejects same-base rebase.
+        string homeId=r2.OwnUnits[^2].ActorId;
+        var rtbHome=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-home");rtbHome.ActorId=aewId;rtbHome.Kind=CommandKind.SetPlatformSetting;rtbHome.Waypoints=null;
+        rtbHome.NavigationPolicy=NavigationPolicy.Unspecified;rtbHome.SettingId="return-to-base";rtbHome.SettingValue="start";rtbHome.TargetActorId=homeId;
+        Check(Send2(rtbHome).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,homeDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,homeDeck),
+            "return-to-base with explicit current home base_actor_id succeeds");
+        aew.CurrentOrder.Value=new SeaPower.Order();
         // Explicit alternate RTB diverts and rebases to altDeck.
         var rtbAlt=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-alt");rtbAlt.ActorId=aewId;rtbAlt.Kind=CommandKind.SetPlatformSetting;rtbAlt.Waypoints=null;
         rtbAlt.NavigationPolicy=NavigationPolicy.Unspecified;rtbAlt.SettingId="return-to-base";rtbAlt.SettingValue="start";rtbAlt.TargetActorId=altId;

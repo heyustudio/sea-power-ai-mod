@@ -18,7 +18,7 @@
         {"orders": ["SetFormationMode"], "catalog_actions": ["set_formation_control_mode"], "patch": "src/Gameplay/HarmonyPatches.cs#L529-L558"},
         {"orders": ["FormationCommand"], "catalog_actions": ["return_to_station", "change_formation_membership", "change_station", "offset_formation_station_route", "swap_formation_leader", "formation_cease_fire"], "patch": "src/Gameplay/FormationPatches.cs#L165-L401", "note": "Only overlapping sub-operations. Formation cease-fire without recall is distinct from cease-fire-and-return. Formation create, rename, recall-all and disband are not covered by this mapping."},
         {"orders": ["SetEMCON", "SensorToggle", "SubmarineMast"], "catalog_actions": ["set_emcon", "set_radar_role", "set_sonar_mode", "set_submarine_mast"], "note": "Match fitted capabilities and explicit desired state rather than copying the multiplayer groups or raw mast toggles."},
-        {"orders": ["JamSystem"], "catalog_actions": ["jam_point"], "note": "Multiplayer includes both target and point forms; only the point form overlaps this bridge action."},
+        {"orders": ["JamSystem"], "catalog_actions": ["jam_point"], "note": "Both target-tracking and fixed-point offensive ECM are supported via act op: jam."},
         {"orders": ["ClassifyContact", "RequestIdentify"], "catalog_actions": ["mark_contact", "radio_identify"], "note": "Do not reuse remote entity IDs; use current side plot references and the bridge's own hail/affiliation semantics."},
         {"orders": ["SetWeaponStatus"], "catalog_actions": ["set_weapon_posture"]},
         {"orders": ["FireWeapon", "ManualGunFire"], "catalog_actions": ["engage_contact", "engage_point"], "note": "Nearby, not one-to-one. Manual gun trigger is not exact native request admission."},

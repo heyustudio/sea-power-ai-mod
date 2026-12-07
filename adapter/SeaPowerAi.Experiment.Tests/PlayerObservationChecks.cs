@@ -538,7 +538,7 @@ namespace SeaPower
         public ObjectBase? HomeBase;
         public VirtualAircraftRecovery VirtualRecovery {get;}=new VirtualAircraftRecovery();
         public bool AcceptsAircraft=true;
-        public bool CanAcceptAircraft(ObjectBase aircraft,bool a,bool b,bool c)=>AcceptsAircraft && _obp._flightDeck!=null;
+        public bool CanAcceptAircraft(ObjectBase aircraft,bool a,bool b,bool c)=>AcceptsAircraft && _obp._flightDeck!=null && !ReferenceEquals(aircraft.HomeBase,this);
         public void Rebase(ObjectBase homeBase) {HomeBase=homeBase;}
         public ObjectBase? getHomeBase()=>HomeBase;
         public void setOrder(Order.Type type,ObjectBase? destination,bool display)

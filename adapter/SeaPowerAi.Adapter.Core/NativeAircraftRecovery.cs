@@ -48,7 +48,8 @@ internal sealed class NativeAircraftRecovery
         return homeBase.Invoke(actor,null);
     }
 
-    public bool Accepts(object candidate,object aircraft)=>canAcceptAircraft==null || (bool)canAcceptAircraft.Invoke(candidate,new object[]{aircraft,false,true,false})!;
+    public bool Accepts(object candidate,object aircraft)=>ReferenceEquals(candidate,homeBase.Invoke(aircraft,null)) ||
+        canAcceptAircraft==null || (bool)canAcceptAircraft.Invoke(candidate,new object[]{aircraft,false,true,false})!;
 
     public bool CanStartRecovery(object actor)=>!(bool)landing.Read(actor)! && string.IsNullOrEmpty(flightDeckState.Read(actor) as string) && !Returning(actor);
 
