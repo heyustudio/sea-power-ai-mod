@@ -256,6 +256,9 @@ namespace SeaPower
         private void Insert(VisualActionTask task,int index)
         {
             outConnections.Insert(index,new NodeCanvas.Framework.Connection {targetNode=new NodeCanvas.BehaviourTrees.ActionNode {task=task}});
+            // Mirror stock UserRootNode.UpdateSimulation -> WaypointViewModel.SetSimulated dereferencing _baseObject._taskforce.
+            if(task is AttackAtWaypoint atk && atk._targetObject!=null && atk._baseObject==null)
+                throw new NullReferenceException("authored attack waypoint missing _baseObject");
             if(ThrowAfterAdd)throw new InvalidOperationException("authored native partial admission");
         }
         public void DeleteTask(VisualActionTask task)

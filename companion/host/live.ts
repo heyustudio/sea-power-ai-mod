@@ -35,7 +35,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-37';
+export const bridgeRevision='companion-38';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -273,8 +273,8 @@ export class LiveSession extends EventEmitter{
   returnToStation(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
   }
-  returnToBase(session:string,actor:string,thread:string,linkId:string,baseActorId?:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start',...(baseActorId?{target_actor_id:baseActorId}:{})});
+  returnToBase(session:string,actor:string,thread:string,linkId:string,baseActorId?:string,speed?:'cruise'){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:speed==='cruise'?'cruise':'start',...(baseActorId?{target_actor_id:baseActorId}:{})});
   }
   cancelRtb(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-rtb',setting_value:'start'});
@@ -312,7 +312,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'cancel-rtb';setting_value:'start'}|
-    {kind:7;setting_id:'return-to-base';setting_value:'start';target_actor_id?:string}|
+    {kind:7;setting_id:'return-to-base';setting_value:'start'|'cruise';target_actor_id?:string}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
     {kind:7;setting_id:'formation-station';setting_value:'start';formation_roster:string[];formation_station:FormationStationOffset}|
     {kind:7;setting_id:'formation-reform';setting_value:'start';formation_roster:string[];formation_pattern?:FlightPattern;formation_spacing?:FlightSpacing}|

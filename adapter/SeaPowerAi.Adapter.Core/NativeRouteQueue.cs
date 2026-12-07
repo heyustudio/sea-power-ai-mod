@@ -473,7 +473,8 @@ public sealed partial class NativeSurfaceNavigation
                 // Stock insertion may succeed before a view-model notification throws.
                 if(task==null&&p.Leg.Attack!=null&&links.Count==countBefore+1){
                     var candidate=TaskAt(links,after==null?countBefore:index);
-                    if(candidate!=null&&routeBinding.IsAttack(candidate)&&ReferenceEquals(baseObject.GetValue(candidate),actor))task=candidate;
+                    var owner=candidate!=null?baseObject.GetValue(candidate):null;
+                    if(candidate!=null&&routeBinding.IsAttack(candidate)&&(owner==null||ReferenceEquals(owner,actor)))task=candidate;
                 }
                 if(task!=null&&IndexOf(links,task)>=0)staged.Add(new QueuedLeg{Task=task,Order=p.Leg});
                 admissionFailure=new RouteAdmissionFailure {LegNumber=legIndex+1,Detail=AdmissionFailureDetail(ex)};

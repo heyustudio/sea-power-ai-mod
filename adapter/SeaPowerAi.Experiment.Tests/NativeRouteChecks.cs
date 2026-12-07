@@ -773,6 +773,14 @@ internal static class NativeRouteChecks
         Check(badTargetFb.Stage==FeedbackStage.Rejected&&badTargetFb.RouteAdmissionFailure?.Detail=="weapon_incompatible_with_target",
             "genuinely incompatible weapon reports weapon_incompatible_with_target: "+badTargetFb.RouteAdmissionFailure?.Detail);
         aew.RefuseAttackTask=false;samTarget.RangeCompatible=true;
+        // Inoperable weapon mount rejects attack waypoint admission with route_weapon_unavailable.
+        var deadMount=new SeaPower.WeaponSystem();deadMount.Inoperable.Value=true;
+        aew._ammunitionToWeaponSystemsDictionary["agm88"]=new System.Collections.Generic.List<SeaPower.WeaponSystem>{deadMount};
+        var deadMountPlan=SurfaceCommandBrokerChecks.Command(Snap2(),"dead-mount-plan");deadMountPlan.ActorId=aewId;deadMountPlan.Waypoints=null;
+        deadMountPlan.TargetTaskId=nav.Inspect(aewId).TaskId;deadMountPlan.ReplaceActiveLeg=true;
+        deadMountPlan.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.45,LongitudeDegrees=30.45},Attack=new NativeWaypointAttack {TrackId=r2.Contacts[0].TrackId,WeaponId=harmId,Rounds=1}}};
+        Check(Send2(deadMountPlan).ReasonCode=="route_weapon_unavailable","inoperable weapon mount rejects attack waypoint admission");
+        aew._ammunitionToWeaponSystemsDictionary.Clear();
         // MoveToEngage also admits replacing the active route (previously failed with native_active_leg_not_editable).
         aew.StateMachine.CurrentState=new AircraftStates.MoveToEngage();
         var mtePlan=SurfaceCommandBrokerChecks.Command(Snap2(),"mte-plan");mtePlan.ActorId=aewId;mtePlan.Waypoints=null;
@@ -780,17 +788,21 @@ internal static class NativeRouteChecks
         mtePlan.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.5,LongitudeDegrees=30.5}}};
         Check(Send2(mtePlan).Stage==FeedbackStage.TaskAdmitted,"MoveToEngage aircraft admits replacing active route");
         // Explicit RTB with current home base actor_id succeeds even though native CanAcceptAircraft rejects same-base rebase.
+        // Stock RTB (setting_value "start") preserves combat/afterburner speed by default.
         string homeId=r2.OwnUnits[^2].ActorId;
+        aew._telegraph=5;aew.Speed.CommandSpeedInKnots=1034;
         var rtbHome=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-home");rtbHome.ActorId=aewId;rtbHome.Kind=CommandKind.SetPlatformSetting;rtbHome.Waypoints=null;
         rtbHome.NavigationPolicy=NavigationPolicy.Unspecified;rtbHome.SettingId="return-to-base";rtbHome.SettingValue="start";rtbHome.TargetActorId=homeId;
-        Check(Send2(rtbHome).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,homeDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,homeDeck),
-            "return-to-base with explicit current home base_actor_id succeeds");
+        Check(Send2(rtbHome).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,homeDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,homeDeck)&&
+            aew._telegraph==5&&aew.Speed.CommandSpeedInKnots==1034,
+            "default return-to-base preserves stock speed while succeeding with explicit home base_actor_id");
         aew.CurrentOrder.Value=new SeaPower.Order();
-        // Explicit alternate RTB diverts and rebases to altDeck.
+        // Optional cruise RTB (setting_value "cruise") resets fixed-wing throttle to Cruise telegraph (3).
         var rtbAlt=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-alt");rtbAlt.ActorId=aewId;rtbAlt.Kind=CommandKind.SetPlatformSetting;rtbAlt.Waypoints=null;
-        rtbAlt.NavigationPolicy=NavigationPolicy.Unspecified;rtbAlt.SettingId="return-to-base";rtbAlt.SettingValue="start";rtbAlt.TargetActorId=altId;
-        Check(Send2(rtbAlt).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,altDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,altDeck),
-            "return-to-base with explicit base_actor_id rebases and diverts to alternate deck");
+        rtbAlt.NavigationPolicy=NavigationPolicy.Unspecified;rtbAlt.SettingId="return-to-base";rtbAlt.SettingValue="cruise";rtbAlt.TargetActorId=altId;
+        Check(Send2(rtbAlt).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,altDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,altDeck)&&
+            aew._telegraph==3,
+            "return-to-base with cruise option rebases and resets fixed-wing throttle to cruise telegraph");
         // When home base is destroyed, default RTB falls back to an undamaged compatible deck.
         aew.CurrentOrder.Value=new SeaPower.Order();aew.HomeBase=homeDeck;homeDeck.IsDestroyed=true;
         var r3=Snap2();

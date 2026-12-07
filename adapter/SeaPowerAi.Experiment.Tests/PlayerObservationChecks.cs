@@ -554,6 +554,8 @@ namespace SeaPower
         public ReferenceValue<Order> CurrentOrder {get;}=new ReferenceValue<Order> {Value=new Order()};
         public System.Collections.Generic.Dictionary<string,Ammunition> AmmunitionNameToAmmunitionDictionary {get;}=new System.Collections.Generic.Dictionary<string,Ammunition>();
         public System.Collections.Generic.Dictionary<string,int> AmmunitionAmountDictionary {get;}=new System.Collections.Generic.Dictionary<string,int>();
+        public System.Collections.Generic.Dictionary<string,System.Collections.Generic.List<WeaponSystem>> _ammunitionToWeaponSystemsDictionary {get;}=new System.Collections.Generic.Dictionary<string,System.Collections.Generic.List<WeaponSystem>>();
+        public System.Collections.Generic.List<WeaponSystem>? GetWeaponSystemsForAmmunition(string name,bool copy)=>_ammunitionToWeaponSystemsDictionary.TryGetValue(name,out var list)?(copy?new System.Collections.Generic.List<WeaponSystem>(list):list):null;
         public System.Collections.Generic.List<EngageTask> _currentEngageTasks=new System.Collections.Generic.List<EngageTask>();
         public bool ThrowAfterEngagementAdd,EngagementRemoveNoop;
         public int EngagementAddCalls,EngagementRemoveCalls;
@@ -601,7 +603,7 @@ namespace SeaPower
         public bool isSnorkelMastOut()=>SP._snorkelMast?.Raised==true;
         public void setPresetDepth(int preset,bool display) {}
     }
-    public sealed class SubmarineParameters {public SnorkelMastSystem? _snorkelMast;public float _periscopeDepth=0.204107f;}
+    public sealed class SubmarineParameters {public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};public SnorkelMastSystem? _snorkelMast;public float _periscopeDepth=0.204107f;}
     public sealed class SnorkelMastSystem
     {
         public bool Raised;

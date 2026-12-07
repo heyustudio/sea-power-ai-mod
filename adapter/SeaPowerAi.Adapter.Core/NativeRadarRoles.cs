@@ -52,13 +52,28 @@ internal sealed class NativeRadarRoles
         }
     }
 
-    public bool Apply(object actor,object? parameters,string id,string? value)
+    public bool Apply(object actor,object? parameters,string id,string? value,Func<object,bool>? operable,Func<object,string?>? blockReason,out string? blocked)
     {
+        blocked=null;
         if (value!="on" && value!="off") return false;
         foreach (var role in roles)
-            if (role.Id==id && Devices(role,parameters)!=null)
+            if (role.Id==id && Devices(role,parameters) is IList list)
             {
-                if (value=="on") role.Enable.Invoke(actor,new object[]{false,false});
+                if (value=="on")
+                {
+                    if (blockReason!=null)
+                    {
+                        bool anyUnblocked=false;string? firstBlock=null;
+                        foreach (object? device in list)
+                        {
+                            if (device==null || (operable!=null && !operable(device))) continue;
+                            if (blockReason(device) is string reason) firstBlock??=reason;
+                            else anyUnblocked=true;
+                        }
+                        if (!anyUnblocked && firstBlock!=null) {blocked=firstBlock;return false;}
+                    }
+                    role.Enable.Invoke(actor,new object[]{false,false});
+                }
                 else role.Disable.Invoke(actor,new object[]{false});
                 return true;
             }

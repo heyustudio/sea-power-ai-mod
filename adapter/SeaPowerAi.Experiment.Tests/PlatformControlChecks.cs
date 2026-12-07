@@ -568,11 +568,40 @@ public static class PlatformControlChecks
             vid.SettingId="visual-identify";vid.SettingValue="start";vid.TrackId="track-7001";
             Check(pBroker.Submit(ContractJson.Encode(vid),2001).Stage==FeedbackStage.Queued && pBroker.ApplyNext(2002) && pBroker.TryTakeFeedback(out var vidFb) && vidFb!.Stage==FeedbackStage.Completed &&
                 ship.CurrentOrder.Value!.SetOrderCalls==1 && ReferenceEquals(ship.CurrentOrder.Value.Target,enemy),"visual-identify invokes Order.setOrder with target");
-            // jam-track sets _associatedTarget
+            // jam-track sets _associatedTarget and re-targeting the same contact stays idempotent instead of toggling jamming off.
             var jTrack=SurfaceCommandBrokerChecks.Command(pRow,"jam-t1");jTrack.Kind=CommandKind.SetPlatformSetting;jTrack.Waypoints=null;jTrack.NavigationPolicy=NavigationPolicy.Unspecified;
             jTrack.SettingId="jam-track";jTrack.SettingValue="start";jTrack.TrackId="track-7001";
             Check(pBroker.Submit(ContractJson.Encode(jTrack),2003).Stage==FeedbackStage.Queued && pBroker.ApplyNext(2004) && pBroker.TryTakeFeedback(out var jtFb) && jtFb!.Stage==FeedbackStage.Completed &&
                 ReferenceEquals(ecm._associatedTarget,enemy) && !ecm._geoPositionTargeted,"jam-track targets contact handle via JamTask");
+            Check(pCtrl.TryApply(jTrack,out _) && ReferenceEquals(ecm._associatedTarget,enemy),"re-issuing jam-track on the same contact does not toggle jamming off");
+            // visual-identify rejects when native Order.setOrder reverts to None.
+            ship.CurrentOrder.Value=new SeaPower.Order {RejectIdentify=true};
+            Check(!pCtrl.TryApply(vid,out string vidReject) && vidReject=="native_visual_identification_unavailable","visual-identify verifies OrderType stayed Identify");
+            ship.CurrentOrder.Value=new SeaPower.Order();
+            // Towed-array deploy preflights Sea Power's speed/depth/surfaced gates instead of returning silent stage=8.
+            var towSensor=new SeaPower.SensorSystemSonar {_parentTowedSystem=new SeaPower.TowedSystem(),TowedSpeedOk=false};
+            ship._obp._towedSonarSystems.Add(towSensor);
+            var pRow2=pSource.Capture(2005).Observation!;pCtrl.ProjectCapabilities(pRow2);
+            var towId=Array.Find(pRow2.OwnUnits[0].PlatformControls!.Settings,x=>x.SettingId.StartsWith("sensor-tow-",StringComparison.Ordinal))!.SettingId;
+            var towCmd=SurfaceCommandBrokerChecks.Command(pRow2,"tow-fast");towCmd.Kind=CommandKind.SetPlatformSetting;towCmd.Waypoints=null;towCmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            towCmd.SettingId=towId;towCmd.SettingValue="deploy";
+            Check(!pCtrl.TryApply(towCmd,out string towSpeedReason) && towSpeedReason=="towed_speed_out_of_range" && !towSensor.IsOn.Value,"towed array deploy rejects outside speed bounds");
+            towSensor.TowedSpeedOk=true;towSensor.TooShallow=true;
+            Check(!pCtrl.TryApply(towCmd,out string towShallowReason) && towShallowReason=="water_too_shallow" && !towSensor.IsOn.Value,"towed array deploy rejects in shallow water");
+            towSensor.TooShallow=false;
+            Check(pCtrl.TryApply(towCmd,out _) && towSensor.IsOn.Value,"towed array deploy succeeds when deploy conditions are satisfied");
+            // Submarine mast radar refuses below periscope depth and succeeds at periscope depth.
+            var subMastRadar=new SeaPower.SensorSystemRadar {_isSubmarineMast=true};
+            sub._obp._surfaceSearchRadars.Add(subMastRadar);sub._obp._sensorSystems.Add(subMastRadar);
+            sub.BelowPeriscopeDepth=true;
+            var mastCmd=SurfaceCommandBrokerChecks.Command(pRow2,"sub-mast");mastCmd.ActorId=pRow2.OwnUnits[2].ActorId;mastCmd.Kind=CommandKind.SetPlatformSetting;mastCmd.Waypoints=null;mastCmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            mastCmd.SettingId="radar-surface-search";mastCmd.SettingValue="on";
+            Check(!pCtrl.TryApply(mastCmd,out string mastDeepReason) && mastDeepReason=="submarine_below_periscope_depth" && !subMastRadar.IsOn.Value,"submerged submarine radar mast refuses below periscope depth");
+            sub.BelowPeriscopeDepth=false;
+            Check(pCtrl.TryApply(mastCmd,out _) && subMastRadar.IsOn.Value,"submarine radar mast raises at periscope depth");
+            // Submarine SetSpeed syncs _telegraph and _previousTelegraphSetting so alignment exit preserves speed.
+            var subSpd=SurfaceCommandBrokerChecks.Command(pRow2,"sub-spd");subSpd.ActorId=pRow2.OwnUnits[2].ActorId;subSpd.Kind=CommandKind.SetSpeed;subSpd.Waypoints=null;subSpd.NavigationPolicy=NavigationPolicy.Unspecified;subSpd.SpeedKnots=19;
+            Check(pCtrl.TryApply(subSpd,out _) && sub._telegraph==3 && sub._previousTelegraphSetting==3 && sub.Speed.CommandSpeedInKnots==19,"submarine SetSpeed syncs telegraph alongside Knots");
             // Snorkel refuses when below periscope depth or too fast, then succeeds when within limits.
             var sn=SurfaceCommandBrokerChecks.Command(pRow,"sn-deep");sn.ActorId=pRow.OwnUnits[2].ActorId;sn.Kind=CommandKind.SetPlatformSetting;sn.Waypoints=null;sn.NavigationPolicy=NavigationPolicy.Unspecified;
             sn.SettingId="snorkel";sn.SettingValue="raise";

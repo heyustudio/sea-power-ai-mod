@@ -25,7 +25,7 @@ function member(u:Row){
   const air=u.kind===3||u.kind===4;
   const inventory=u.surface_weapons;
   if(inventory?.known)for(const w of inventory.entries){
-    if(w.available_rounds===0||!supportedStores.has(w.weapon_type))continue;
+    if(w.available_rounds===0||w.ready_to_launch===false||!supportedStores.has(w.weapon_type))continue;
     for(const role of (w.target_roles??'').split(',')){
       const nmi=role==='AAW'&&w.weapon_type==='Projectile'?(w.reference_aa_range_nmi??w.reference_range_nmi):w.reference_range_nmi;
       if(!positive(nmi)||!positive(w.available_rounds)){unknown.add(w.weapon_id);continue;}
@@ -114,9 +114,11 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
   }
   return false;
 }
+const salvoCooldownSimS=30;
 export class ContactBubbles {
   private groups=new Map<string,Map<string,Entry>>();
-  clear(){this.groups.clear();}
+  private missileSalvos=new Map<string,Map<string,number>>();
+  clear(){this.groups.clear();this.missileSalvos.clear();}
   ownersOf(trackId:string):string[]{
     const owners:string[]=[];
     for(const [who,tracks] of this.groups){
@@ -128,12 +130,13 @@ export class ContactBubbles {
   retainOwners(owners:Ownership,changed:ReadonlySet<string>){
     const active=new Set(Object.values(owners));
     for(const who of changed){
+      this.missileSalvos.delete(who);
       if(!active.has(who)){this.groups.delete(who);continue;}
       for(const entry of this.groups.get(who)?.values()??[])retainMembers(entry,id=>owners[id]===who);
     }
   }
 
-  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string)=>void){
+  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string,salvoRepeat?:boolean)=>void){
     const groups=new Map<string,Member[]>();
     const present=new Set<string>();
     for(const u of s.own_units){
@@ -141,7 +144,7 @@ export class ContactBubbles {
       present.add(u.actor_id);
       let units=groups.get(who);if(!units){units=[];groups.set(who,units);}units.push(member(u));
     }
-    if(!groups.size){this.groups.clear();return;}
+    if(!groups.size){this.groups.clear();this.missileSalvos.clear();return;}
     const at=s.simulation_s;
     for(const c of s.contacts){
       const id=c.track_id,prior=before.get(id);
@@ -169,11 +172,24 @@ export class ContactBubbles {
         if(reasons.length){
           const change=affiliationChanges.get(id)??(crossedRange(reasons,prior,previousUnits,c)?'entered_range':'newly_relevant');
           const ranged=reasons.some(r=>r.kind!=='visual_detection');
-          emit({...plotEvent('contact_became_relevant',s,c),change,...(ranged?{range_factor:factor}:{}),reasons},who);
+          let salvoRepeat=false;
+          // Coalesce staggered missile-salvo potential_target wakes per task group and ~30 nmi cell.
+          if(c.details?.reported_type==='missile'&&fix&&reasons.every(r=>r.kind==='potential_target')){
+            const cell=`${Math.round(fix.latitude_deg*2)}:${Math.round(fix.longitude_deg*2)}`;
+            let byCell=this.missileSalvos.get(who);if(!byCell){byCell=new Map();this.missileSalvos.set(who,byCell);}
+            const last=byCell.get(cell);
+            if(last!==undefined&&at>=last&&at-last<salvoCooldownSimS)salvoRepeat=true;
+            else byCell.set(cell,at);
+          }
+          emit({...plotEvent('contact_became_relevant',s,c),change,...(ranged?{range_factor:factor}:{}),reasons},who,salvoRepeat);
         }
       }
     }
     // Keep an intermittent track's latch briefly. No extrapolation or cross-ID association.
     for(const tracks of this.groups.values())for(const [id,entry] of tracks)if(at-entry.last>60)tracks.delete(id);
+    for(const [who,byCell] of this.missileSalvos){
+      for(const [cell,last] of byCell)if(at-last>=salvoCooldownSimS)byCell.delete(cell);
+      if(!byCell.size)this.missileSalvos.delete(who);
+    }
   }
 }

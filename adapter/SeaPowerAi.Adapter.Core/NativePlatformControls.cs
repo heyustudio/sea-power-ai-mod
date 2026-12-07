@@ -17,10 +17,13 @@ public sealed class NativePlatformControls
     private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,on,label,text,boolValue,weaponStatus,vesselParameters,telegraphSpeeds,previousTelegraph;
     private readonly Member controllable,hasControl,destroyed,towedSonars,isTowed,parentTowed,towedState,minimumDeploySpeed,maximumDeploySpeed;
     private readonly MethodInfo deployConditions;
+    private readonly MethodInfo? towedSpeedOk,towedAltOk,tooShallow,surfacedSub,subNearBottom,subBelowPeriscope,envExists;
+    private readonly PropertyInfo? envInstance,envSeaState;
+    private readonly Member? isSubMast,associatedTargets,subParameters,subTelegraphSpeeds,subSubmerged,subSubmergedValue;
     private readonly NativeSensorModes sensorModes;
     private readonly NativeRadarRoles radarRoles;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
-    private readonly Type landUnit,aircraft,helicopter;
+    private readonly Type landUnit,aircraft,helicopter,submarine;
     private readonly Member aircraftInFlight,helicopterInFlight;
     private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
@@ -58,7 +61,29 @@ public sealed class NativePlatformControls
         if (knots==null || setSpeed==null || setTelegraph==null || setEmcon==null || enable==null || disable==null) throw new MissingMethodException("platform_controls");
         landUnit=game.GetType("SeaPower.LandUnit",true)!;
         aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
+        submarine=game.GetType("SeaPower.Submarine",true)!;
         aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
+        subParameters=TryBind(submarine,"SP");
+        if (subParameters!=null) subTelegraphSpeeds=TryBind(subParameters.ValueType,"_telegraphVelocities");
+        subSubmerged=TryBind(submarine,"IsSubmerged");
+        if (subSubmerged!=null) subSubmergedValue=TryBind(subSubmerged.ValueType,"Value");
+        subBelowPeriscope=submarine.GetMethod("isBelowPeriscopeDepth",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null);
+        towedSpeedOk=system.GetMethod("isTowedSystemSpeedWithinDeployConditions",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        towedAltOk=system.GetMethod("isTowedSystemAltitudeWithinDeployConditions",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        tooShallow=system.GetMethod("itIsTooShallow",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        surfacedSub=system.GetMethod("isSurfacedSubmarine",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        subNearBottom=system.GetMethod("isSubmarineNearBottom",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        isSubMast=TryBind(system,"_isSubmarineMast");
+        associatedTargets=TryBind(sensor,"_associatedTargets");
+        var envType=game.GetType("SeaPower.Environment",false);
+        var singletonType=game.GetType("SeaPower.Singleton`1",false);
+        if (envType!=null && singletonType!=null)
+        {
+            var envSingleton=singletonType.MakeGenericType(envType);
+            envExists=envSingleton.GetMethod("InstanceExists",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static,null,new[]{typeof(bool)},null);
+            envInstance=envSingleton.GetProperty("Instance",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static);
+            envSeaState=envType.GetProperty("SeaState",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance);
+        }
         visualSensors=Bind(parameters.ValueType,"_visualSensors");ecmSystems=Bind(parameters.ValueType,"_ecmSystems");
         Type jammer=ecmSystems.ValueType.GetGenericArguments()[0];inoperable=Bind(system,"Inoperable");
         ecm=Bind(jammer,"_ecm");ecmParams=Bind(ecm.ValueType,"_ep");ecmType=Bind(ecmParams.ValueType,"_type");
@@ -78,6 +103,28 @@ public sealed class NativePlatformControls
         ceaseJamming=ecm.ValueType.GetMethod("ceaseOffensiveJam",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null) ?? throw new MissingMethodException("native_cancel_jamming");
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
+    private string? SensorEnableBlockReason(object actor,object device)
+    {
+        if ((bool)isTowed.Read(device)!)
+        {
+            if (towedSpeedOk!=null && towedSpeedOk.Invoke(device,new[]{actor}) is false) return "towed_speed_out_of_range";
+            if (towedAltOk!=null && towedAltOk.Invoke(device,new[]{actor}) is false) return "towed_altitude_out_of_range";
+            if (tooShallow!=null && tooShallow.Invoke(device,new[]{actor}) is true) return "water_too_shallow";
+            if (surfacedSub!=null && surfacedSub.Invoke(device,new[]{actor}) is true) return "submarine_surfaced";
+            if (subNearBottom!=null && subNearBottom.Invoke(device,new[]{actor}) is true) return "submarine_near_bottom";
+        }
+        if (submarine.IsInstanceOfType(actor) && subSubmerged!=null && subSubmergedValue!=null &&
+            subSubmerged.Read(actor) is object submergedState && subSubmergedValue.Read(submergedState) is true &&
+            isSubMast!=null && isSubMast.Read(device) is true)
+        {
+            if (subBelowPeriscope!=null && subBelowPeriscope.Invoke(actor,null) is true) return "submarine_below_periscope_depth";
+            if (envExists!=null && envInstance!=null && envSeaState!=null && envExists.Invoke(null,new object[]{false}) is true &&
+                envInstance.GetValue(null) is object env && envSeaState.GetValue(env) is int seaState && seaState>5)
+                return "sea_state_too_high";
+        }
+        return null;
+    }
     private object? Actor(long scene,string actor)
     {
         if (source.SurfaceEngagementMode!=NativeSurfaceEngagement.PlatformMode || !source.CommandsSurfaceActor(scene,actor) ||
@@ -174,8 +221,9 @@ public sealed class NativePlatformControls
                 if (settings.Count<66 && detail.CoveredBySensorGroup==covered) settings.Add(detail);
     }
 
-    private bool ApplySensorGroup(object actor,string id,string? value)
+    private bool ApplySensorGroup(object actor,string id,string? value,out string? blocked)
     {
+        blocked=null;
         if (value!="on" && value!="off") return false;
         bool applied=false;
         foreach (var (_,device) in Sensors(actor))
@@ -185,7 +233,12 @@ public sealed class NativePlatformControls
                 applied|=sensorModes.TrySetSonarMode(device,Powered(device),value=="on" ? "active" : "passive");
             else if (id==SensorGroupPrefix+group.Id)
             {
-                if (value=="on") enable.Invoke(device,new object[]{false,false});else disable.Invoke(device,new object[]{false});
+                if (value=="on")
+                {
+                    if (SensorEnableBlockReason(actor,device) is string reason) {blocked??=reason;continue;}
+                    enable.Invoke(device,new object[]{false,false});
+                }
+                else disable.Invoke(device,new object[]{false});
                 applied=true;
             }
         }
@@ -227,17 +280,31 @@ public sealed class NativePlatformControls
         }
         return matched;
     }
+    private bool AlreadyJammingTarget(object actor,object target)
+    {
+        if (Emitters(actor) is not IList emitters) return false;
+        foreach (object? emitter in emitters)
+        {
+            if (emitter==null || !Powered(emitter) || !Operable(emitter) || OffensiveController(emitter)==null) continue;
+            if (ReferenceEquals(jamTarget.Read(emitter),target)) return true;
+            if (associatedTargets?.Read(emitter) is IList targets && targets.Contains(target)) return true;
+        }
+        return false;
+    }
     private bool StartPointJam(object actor,object point)
     {
         if (!CanJam(actor)) return false;
         jamAtPoint.Invoke(new[]{actor,null,point,(object)false,true});
-        return true;
+        return CheckActiveJams(actor);
     }
     private bool StartTrackJam(object actor,object target,object point)
     {
         if (!CanJam(actor)) return false;
+        // Stock JamTask toggles jamming OFF (and emits a StopJam alert) if an active ECM emitter
+        // already tracks this target; treat re-targeting the same contact as idempotent instead.
+        if (AlreadyJammingTarget(actor,target)) return true;
         jamAtPoint.Invoke(new[]{actor,target,point,(object)false,true});
-        return true;
+        return CheckActiveJams(actor);
     }
     private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
     public void ProjectCapabilities(ObservationEnvelope row)
@@ -269,20 +336,24 @@ public sealed class NativePlatformControls
         if (actor==null) return false;
         if (command.Kind==CommandKind.SetSpeed)
         {
-            if (source.IsSurfaceShip(actor))
+            if (source.IsSurfaceShip(actor) || submarine.IsInstanceOfType(actor))
             {
-                // Surface alignment/collision exit restores the native telegraph, not a
-                // prior Knots request. Preserve the same intent as a normal ship order.
-                var table=telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[];
-                if (table==null || table.Length<2 || table.Length>32) {reason="native_telegraph_unavailable";return false;}
-                int nearest=0;double error=double.PositiveInfinity;
-                for (int i=0;i<table.Length;i++)
+                // Surface and submarine alignment/collision exit restores the native telegraph, not a
+                // prior Knots request. Preserve the same intent as a normal order.
+                var table=source.IsSurfaceShip(actor) ? telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[] :
+                    subParameters!=null && subTelegraphSpeeds!=null && subParameters.Read(actor) is object sp ? subTelegraphSpeeds.Read(sp) as float[] : null;
+                if (source.IsSurfaceShip(actor) && (table==null || table.Length<2 || table.Length>32)) {reason="native_telegraph_unavailable";return false;}
+                if (table!=null && table.Length>=2 && table.Length<=32)
                 {
-                    double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
-                    if (candidate<error) {nearest=i;error=candidate;}
+                    int nearest=0;double error=double.PositiveInfinity;
+                    for (int i=0;i<table.Length;i++)
+                    {
+                        double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
+                        if (candidate<error) {nearest=i;error=candidate;}
+                    }
+                    int step=nearest-1;
+                    setTelegraph.Invoke(actor,new object[]{step});previousTelegraph.Write(actor,step);
                 }
-                int step=nearest-1;
-                setTelegraph.Invoke(actor,new object[]{step});previousTelegraph.Write(actor,step);
             }
             setSpeed.Invoke(actor,new[]{knots.Invoke(null,new object[]{(float)command.SpeedKnots!.Value})});
             reason="native_speed_order_returned_not_motion_proof";return true;
@@ -310,6 +381,7 @@ public sealed class NativePlatformControls
             if (!source.TryResolveReportedContact(command.SceneGeneration,command.TrackId!,out var plot,out var estimate,out _) || !(contactTarget.Read(plot) is object target))
             {reason="native_visual_contact_unavailable";return false;}
             ApplyOrder(order!,identify,target,Position(estimate!));
+            if (!HasVisualOrder(actor)) {reason="native_visual_identification_unavailable";return false;}
         }
         else if (command.SettingId=="jam-point")
         {
@@ -337,11 +409,13 @@ public sealed class NativePlatformControls
         }
         else if (radarRoles.Handles(command.SettingId))
         {
-            if (!radarRoles.Apply(actor,parameters.Read(actor),command.SettingId!,value)) {reason="native_radar_role_unavailable";return false;}
+            if (!radarRoles.Apply(actor,parameters.Read(actor),command.SettingId!,value,Operable,d=>SensorEnableBlockReason(actor,d),out var radarBlock))
+            {reason=radarBlock??"native_radar_role_unavailable";return false;}
         }
         else if (command.SettingId?.StartsWith(SensorGroupPrefix,StringComparison.Ordinal)==true)
         {
-            if (!ApplySensorGroup(actor,command.SettingId,value)) {reason="native_sensor_group_unavailable";return false;}
+            if (!ApplySensorGroup(actor,command.SettingId,value,out var groupBlock))
+            {reason=groupBlock??"native_sensor_group_unavailable";return false;}
         }
         else
         {
@@ -356,7 +430,12 @@ public sealed class NativePlatformControls
                 if (radarRoles.IsRadar(device)) {reason="use_advertised_radar_role";return false;}
                 bool deployment=(bool)isTowed.Read(device)!;
                 if (deployment ? value!="deploy" && value!="retract" : value!="on" && value!="off") {reason="unknown_setting_value";return false;}
-                if (value=="on" || value=="deploy") enable.Invoke(device,new object[]{false,false});else disable.Invoke(device,new object[]{false});
+                if (value=="on" || value=="deploy")
+                {
+                    if (SensorEnableBlockReason(actor,device) is string block) {reason=block;return false;}
+                    enable.Invoke(device,new object[]{false,false});
+                }
+                else disable.Invoke(device,new object[]{false});
                 reason="native_setting_order_returned_check_observation";return true;
             }
             reason="unknown_platform_setting";return false;

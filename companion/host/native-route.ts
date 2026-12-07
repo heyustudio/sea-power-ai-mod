@@ -15,7 +15,8 @@ const salvo={weapon_id:weaponId,rounds:opt(num({minimum:1,maximum:32,multipleOf:
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({track_id:opt(trackId),point:opt(pointRef),...salvo},
   {description:'Provide one target: track_id or point. Formation attacks require a non-local control mode.'});
-const returnToBase=lit('return_to_base',{description:'Start recovery (defaults to home base, or pass base_actor_id for an alternate friendly deck/airfield). New routes are blocked during recovery.'});
+const returnToBase=lit('return_to_base',{description:'Start stock recovery (defaults to home base, or pass base_actor_id for an alternate friendly deck/airfield). Stock RTB clears waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps current speed and altitude (including combat afterburner); pass speed: "cruise" to reset fixed-wing throttle to cruise, or use plan with speed/altitude and finish: "return_to_base". New routes are blocked during recovery.'});
+const rtbSpeed=oneOf(['cruise'] as const,{description:'Optional: reset fixed-wing throttle to cruise on RTB instead of keeping current speed.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
 const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
 const waypoint=obj({
@@ -41,9 +42,9 @@ export const waypointToolArgs=obj({...unitArgs,
   legs:arr(leg,{maxItems:8,description:'Replaces the unit’s user-order queue unless keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
   loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, or sonobuoy_line).'}))});
 export const movementActions=[
-  obj({op:returnToBase,base_actor_id:opt(baseActorId)}),
+  obj({op:returnToBase,base_actor_id:opt(baseActorId),speed:opt(rtbSpeed)}),
   obj({op:returnToStation}),
-  obj({op:lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. Set posture after cancel_rtb.'})}),
+  obj({op:lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. The home-bound waypoint and RTB weapons posture remain active until replaced with plan and set_doctrine.'})}),
   obj({op:refuel,tanker_id:tankerId}),
   obj({op:lit('release_route',{description:'Cancel the unit’s current owned commander route. Optional route_id checks an exact match.'}),route_id:opt(routeId)}),
 ];

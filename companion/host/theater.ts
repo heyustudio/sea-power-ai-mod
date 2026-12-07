@@ -63,18 +63,18 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
   obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Pass track_id to track a contact, or destination for a fixed point.'}),track_id:opt(positionedTrackId),destination:opt(pointRef)}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
-  obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s speed_scope.'}))}),
+  obj({op:lit('set_unit_speed',{description:'Set speed in knots. Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s speed_scope.'}))}),
   obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),action:opt(oneOf(['set_height','set_depth'],{description:'Optional; inferred from unit type.'})),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
   obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
-  obj({op:lit('set_emcon',{description:'on silences emitters; off only clears EMCON without re-enabling sensors.'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
-  obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
+  obj({op:lit('set_emcon',{description:'on silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; off clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON).'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
+  obj({op:lit('set_sensor_power',{description:'Toggle sensor group or device power. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role',{description:'Toggle air- or surface-search radars. Enabling clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),role:oneOf(radarRoles),state:oneOf(powerStates)}),
   obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes,{description:'Use this setting’s choices (on/off for the active-sonar group; active/passive for a device).'})}),
-  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions,{description:'Physical deploy/retract within reported deploy speed bounds.'})}),
+  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions,{description:'Physical deploy/retract within reported deploy speed, altitude, and water-depth bounds.'})}),
   obj({op:lit('set_sonobuoy_mode',{description:'Aircraft-wide depth mode for future sonobuoy drops.'}),mode:oneOf(sonobuoyModes)}),
   ...weaponActions,
   ...movementActions,
   obj({op:lit('release_engagement',{description:'Cancel one owned engagement. Omit task_id if the unit has only one active engagement.'}),task_id:opt(exactEngagementId)}),
-  obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
+  obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; cancel active visual_identify and return_to_base orders; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
   obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall (preserves weapons posture; independent members may continue).'})}),
 ])});
 export function validateActInput(args:Row){
@@ -84,6 +84,8 @@ export function validateActInput(args:Row){
 function availableActions(u:Row,r:Row){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
+  const usableWeapon=(w:Row)=>w.ready_to_launch!==false&&(w.available_rounds==null||w.available_rounds>0)&&w.weapon_type!=='Chaff'&&w.weapon_type!=='Noisemaker';
+  const hasTrackWeapon=canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.weapon_type!=='Sonobuoy');
   const releasable=u.cancel_own_task?.availability===2&&u.owned_tasks_known;
   const hasTask=(...kinds:number[])=>releasable&&u.owned_tasks?.some((t:Row)=>kinds.includes(t.kind));
   const leader=r.formation.role==='leader',native=u.tactical_state?.native_actions;
@@ -94,7 +96,7 @@ function availableActions(u:Row,r:Row){
     [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
     [r.sonobuoy_mode_choices?.length,'set_sonobuoy_mode'],
     [r.can_radio_identify,'radio_identify'],[r.can_mark_contact,'mark_contact'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
-    [canEngage,'attack_track'],[canEngage,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>w.accepts_point),'engage_point'],
+    [hasTrackWeapon,'attack_track'],[hasTrackWeapon,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.accepts_point),'engage_point'],
     [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&((w.weapon_type==='Chaff'&&w.ready_to_launch!==false)||w.weapon_type==='Noisemaker'||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
     [hasTask(5),'release_engagement'],[hasTask(1),'release_route'],
     [r.formation.id,'detach'],[r.formation.id&&leader,'set_control_mode'],[r.formation.id&&leader,'disband'],[r.formation.id&&leader,'merge'],[r.formation.role==='independent','join'],
@@ -250,11 +252,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean;message?:OutgoingMessage;radioText?:string}){
     const context=requirePlay(epoch);fresh();
     const warnings=details?.triggers?.filter(isThreatWarning)??[];
+    const hits=details?.triggers?.filter(e=>e.kind==='own_unit_hit')??[];
     const priority=warnings.length?Symbol():undefined;
     if(priority)queuedWarnings.set(c.id,priority);
     const release=()=>{if(priority&&queuedWarnings.get(c.id)===priority)queuedWarnings.delete(c.id);};
     const placed=()=>{
-      missionEvents.acknowledgeWarnings(warnings,c.id===root.id?undefined:thread);
+      const owner=c.id===root.id?undefined:thread;
+      missionEvents.acknowledgeWarnings(warnings,owner);
+      missionEvents.acknowledgeHits(hits,owner);
       release();details?.placed?.();
       if(details?.radioText!==undefined&&playing(epoch))live.reportCommanderTraffic(session,sender,details.radioText,thread);
     };
@@ -589,7 +594,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
     if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,name=>live.cancelRtb(session,action.actor_id,name,action.link_id));
     if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,name=>
-      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id,action.base_actor_id):live.returnToStation(session,action.actor_id,name,action.link_id));
+      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id,action.base_actor_id,action.speed):live.returnToStation(session,action.actor_id,name,action.link_id));
     if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       const engagements=(unit?.owned_tasks??[]).filter((t:Row)=>t.kind===5);

@@ -9,7 +9,8 @@ internal sealed class NativeAircraftRecovery
 {
     private readonly Member currentOrder,orderValue,orderType,orderTarget,landing,flightDeckState,virtualRecovery,virtualAvailable;
     private readonly MethodInfo homeBase,setOrder;
-    private readonly MethodInfo? canAcceptAircraft,rebase;
+    private readonly MethodInfo? canAcceptAircraft,rebase,setTelegraph;
+    private readonly Type? aircraft;
     private readonly object returnToBase,noOrder;
 
     public NativeAircraftRecovery(Type actor)
@@ -23,6 +24,8 @@ internal sealed class NativeAircraftRecovery
         setOrder=actor.GetMethod("setOrder",new[]{orderType.ValueType,actor,typeof(bool)}) ?? throw new MissingMethodException("native_recovery_order");
         canAcceptAircraft=actor.GetMethod("CanAcceptAircraft",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor,typeof(bool),typeof(bool),typeof(bool)},null);
         rebase=actor.GetMethod("Rebase",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        aircraft=actor.Assembly.GetType("SeaPower.Aircraft",false);
+        setTelegraph=actor.GetMethod("setTelegraph",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(int)},null);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
@@ -63,12 +66,17 @@ internal sealed class NativeAircraftRecovery
         return false;
     }
 
-    public bool TryRequest(object actor,object? destination)
+    public bool TryRequest(object actor,object? destination,bool cruise=false)
     {
         if (destination!=null && !ReferenceEquals(destination,homeBase.Invoke(actor,null)) && rebase!=null)
             rebase.Invoke(actor,new[]{destination});
         // This overload dispatches the specific stock RTB branch with display/voice disabled.
         setOrder.Invoke(actor,new[]{returnToBase,destination,(object)false});
-        return Returning(actor);
+        if (!Returning(actor)) return false;
+        // Stock RTB preserves prior combat/evasion speed (e.g. afterburner); only reset
+        // fixed-wing aircraft to Cruise telegraph (3) when explicitly requested.
+        if (cruise && aircraft!=null && aircraft.IsInstanceOfType(actor) && setTelegraph!=null)
+            setTelegraph.Invoke(actor,new object[]{3});
+        return true;
     }
 }

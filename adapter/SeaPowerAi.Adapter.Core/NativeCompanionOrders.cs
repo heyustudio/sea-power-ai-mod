@@ -185,7 +185,7 @@ public sealed class NativeCompanionOrders
                     destination=chosen;
                 }
                 else if (!TryRecoveryDestination(command.SceneGeneration,actor,out destination)) return false;
-                if (!recovery.TryRequest(actor,destination)) return false;
+                if (!recovery.TryRequest(actor,destination,command.SettingValue=="cruise")) return false;
                 reason="native_recovery_ordered_not_landed";return true;
             case "cancel-rtb":
                 reason="native_rtb_cancel_unavailable";

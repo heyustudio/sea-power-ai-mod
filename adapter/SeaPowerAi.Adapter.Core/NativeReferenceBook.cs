@@ -277,6 +277,35 @@ public sealed partial class NativeReferenceBook
         return row;
     }
     private bool Published(object entry) => Read(entry,"HiddenInEncyclopedia") is false && Read(entry,"IsGroupNode") is not true && Id(entry)!=null;
+    private static string? StripNationPrefix(string? iniRef)
+    {
+        if(string.IsNullOrEmpty(iniRef))return null;
+        int sep=iniRef!.IndexOf('_');
+        return sep>0&&sep+1<iniRef.Length ? iniRef.Substring(sep+1) : null;
+    }
+    private static bool ContainsTokenPrefix(string? haystack,string needle)
+    {
+        if(string.IsNullOrEmpty(haystack)||needle.Length<2)return false;
+        int index=0;
+        while((index=haystack!.IndexOf(needle,index,StringComparison.OrdinalIgnoreCase))>=0)
+        {
+            if(index==0||!char.IsLetterOrDigit(haystack[index-1]))return true;
+            index++;
+        }
+        return false;
+    }
+    private bool ExactNameMatch(object entry,string name)
+    {
+        var iniRef=Text(Read(entry,"IniRef"));
+        return Same(name,Text(Read(entry,"DisplayName")))||Same(name,Text(Read(entry,"DisplayClassName")))||
+            Same(name,Text(Read(entry,"LongName")))||Same(name,iniRef)||Same(name,StripNationPrefix(iniRef));
+    }
+    private bool PartialNameMatch(object entry,string name)
+    {
+        var iniRef=Text(Read(entry,"IniRef"));
+        return ContainsTokenPrefix(Text(Read(entry,"DisplayName")),name)||ContainsTokenPrefix(Text(Read(entry,"DisplayClassName")),name)||
+            ContainsTokenPrefix(Text(Read(entry,"LongName")),name)||ContainsTokenPrefix(iniRef,name);
+    }
 
     public Dictionary<string,object?> Lookup(ReferenceRequest request)
     {
@@ -288,7 +317,7 @@ public sealed partial class NativeReferenceBook
         if(string.IsNullOrEmpty(name)==string.IsNullOrEmpty(id) || request.Kind is not (null or "platform" or "weapon") ||
             section.Length>0&&!Sections.Contains(section,StringComparer.Ordinal))return Status("invalid_query");
         // The game publishes definition collections independently of the visible encyclopedia panel.
-        var matches=new List<object>();int scanned=0;
+        var matches=new List<object>();var fallback=new List<object>();int scanned=0;
         foreach(var book in new[]{platforms,weapons})
         {
             if(request.Kind=="weapon"&&book==platforms||request.Kind=="platform"&&book==weapons||id!=null&&id.StartsWith("ammunition:",StringComparison.OrdinalIgnoreCase)!=(book==weapons))continue;
@@ -297,10 +326,13 @@ public sealed partial class NativeReferenceBook
             {
                 if(++scanned>8192)return Status("reference_unavailable");
                 if(entry==null)continue;
-                if(id!=null ? Same(id,Id(entry)) : Same(name,Text(Read(entry,"DisplayName")))||Same(name,Text(Read(entry,"DisplayClassName"))))
-                    if(Published(entry))matches.Add(entry);
+                if(id!=null ? Same(id,Id(entry)) : ExactNameMatch(entry,name!))
+                {if(Published(entry))matches.Add(entry);}
+                else if(id==null&&matches.Count==0&&PartialNameMatch(entry,name!)&&Published(entry))
+                    fallback.Add(entry);
             }
         }
+        if(matches.Count==0&&fallback.Count>0)matches=fallback;
         if(matches.Count==0)return Status("not_found");
         // A class name often matches all named hull variants; the class entry is the reference default.
         var exact=matches.Where(e=>Same(name,Text(Read(e,"DisplayName")))||((int?)Read(e,"VariantIndex")??0)<=0).ToArray();
