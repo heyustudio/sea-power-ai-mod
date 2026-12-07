@@ -46,7 +46,7 @@ public sealed class NativeEngagementRange
         if(source.ResolveControlledActor(scene,actorId) is not object actor||(bool)destroyed.Read(actor)!)return answer;
         if(weapons.PreviewWeaponCode(scene,actor,weaponId) is not string code||getAmmo.Invoke(actor,new[]{code}) is not object ammo||parameters.Read(ammo) is not object data)
         {answer["status"]="weapon_unavailable";return answer;}
-        if(!source.TryResolveReportedContact(scene,track,out var vehicle,out var estimate,out _)||!source.IsLivePlotRecord(vehicle!)||plotActor.Read(vehicle) is not object target||(bool)destroyed.Read(target)!)
+        if(!source.TryResolveReportedContact(scene,track,out var vehicle,out var estimate,out _)||!source.IsLivePlotRecord(track,vehicle!)||plotActor.Read(vehicle) is not object target||(bool)destroyed.Read(target)!)
         {answer["status"]="track_unavailable";return answer;}
         bool homeOnEmitter=guidanceType.Read(data)?.ToString()=="AntiRadiationHoming";
         if(!(bool)compatible.Invoke(actor,new[]{code,target,(object)homeOnEmitter})!)
