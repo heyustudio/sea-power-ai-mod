@@ -26,9 +26,9 @@ export function storeReport(unit:Row){
 const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
 const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
 const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
-function projectWeaponInFlight(w:Row){
+function projectWeaponInFlight(w:Row,i:number){
   const {shot_id,...rest}=w;
-  return [shot_id,{...rest,
+  return [typeof shot_id==='string'&&shot_id?shot_id:String(i),{...rest,
     ...(rest.position?{position:{latitude_deg:round4(rest.position.latitude_deg),longitude_deg:round4(rest.position.longitude_deg)}}:{}),
     ...(rest.heading_deg!==undefined?{heading_deg:roundInt(rest.heading_deg)}:{}),
     ...(rest.height_m!==undefined?{height_m:round1(rest.height_m)}:{})}];

@@ -123,27 +123,31 @@ function fallbackWaypoints(unit:Row){
   });
   return duplicate?undefined:points;
 }
+function projectPlayerUnit(u:Row,lite:boolean,includeDeckStores:boolean,deckSummaryOnly:boolean){
+  const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row,i:number)=>{const {task_id,...rest}=reportedReceipt(t);return [typeof task_id==='string'&&task_id?task_id:String(i),rest];})):undefined;
+  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
+    ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
+      fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
+      ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
+     damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
+     electronic_warfare:electronicWarfare(u,true),
+    air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
+    native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
+     can_jam:canJam(u),maximum_speed_knots:round1(u.maximum_speed_knots),observed_heading_deg:roundInt(u.tactical_state?.heading_deg),
+     course_terrain:u.tactical_state?.course_terrain,
+    observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
+    observed_activity_reason:u.tactical_state?.activity_reason??null,
+    active_tasks:tasks,active_tasks_known:u.owned_tasks_known,
+     queued_waypoints:fallbackWaypoints(u),
+    navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
+     speed_scope:u.speed?.availability===2?movementScope(u):null};
+  return {...r,available_actions:availableActions(u,r,lite)};
+}
 export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false,includeDeckStores=false,deckSummaryOnly=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
-  own_units:snapshot.own_units.map((u:Row)=>{const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row)=>{const {task_id,...rest}=reportedReceipt(t);return [task_id,rest];})):undefined;
-    const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
-      ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
-        fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
-        ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
-       damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
-       electronic_warfare:electronicWarfare(u,true),
-      air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
-      native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
-       can_jam:canJam(u),maximum_speed_knots:round1(u.maximum_speed_knots),observed_heading_deg:roundInt(u.tactical_state?.heading_deg),
-       course_terrain:u.tactical_state?.course_terrain,
-      observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
-      observed_activity_reason:u.tactical_state?.activity_reason??null,
-      active_tasks:tasks,active_tasks_known:u.owned_tasks_known,
-       queued_waypoints:fallbackWaypoints(u),
-      navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
-       speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r,lite)};}),
+  own_units:snapshot.own_units.map((u:Row)=>projectPlayerUnit(u,lite,includeDeckStores,deckSummaryOnly)),
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
 
@@ -272,17 +276,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
+  function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>){
+    const playerOwned=raw.player_controlled===true;
+    const commander=playerOwned?'Player':(owners.get(u.id)??'Theater');
+    return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:playerOwned?'Player':'Theater'}}:{}),
+      native_route:raw.native_route??null,waypoint_queue:raw.waypoint_queue,native_route_loop:raw.native_route_loop===true,
+      can_tanker:raw.tactical_state?.can_tanker===true,can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,
+      native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null};
+  }
   function sharedReport(s:Row,all:Assignment[],includeDeckStores=false,deckSummaryOnly=false){
     const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite,includeDeckStores,deckSummaryOnly),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
-    return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
-      const raw=s.own_units[i];
-      const playerOwned=raw.player_controlled===true;
-      const commander=playerOwned?'Player':(owners.get(u.id)??'Theater');
-      return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:playerOwned?'Player':'Theater'}}:{}),
-        native_route:raw.native_route??null,waypoint_queue:raw.waypoint_queue,native_route_loop:raw.native_route_loop===true,
-        can_tanker:raw.tactical_state?.can_tanker===true,can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,
-        native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null};
-    }),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
+    return {...report,own_units:report.own_units.map((u:Row,i:number)=>projectSharedUnit(s.own_units[i],u,owners)),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
       recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind))??null,
       battlefield_events_degraded:s.battlefield_events_degraded??false,
        assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
@@ -375,10 +379,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         }
       }
     }
-    const subsetSnap={...s,own_units:activeUnitList,contacts:(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id))};
-    const report=sharedReport(subsetSnap,all,false,!!group);
-    const units=Object.fromEntries(report.own_units.map((u:Row)=>[u.id,u]));
-    const contacts=report.contacts;
+    const owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    // Event context keeps flight decks summarized so carrier takeoff/landing notices stay compact.
+    const units=Object.fromEntries(activeUnitList.map(raw=>[raw.actor_id,projectSharedUnit(raw,projectPlayerUnit(raw,lite,false,true),owners)]));
+    const relevantContacts=trackIds.size?(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id)):[];
+    const contacts=relevantContacts.length?contactsByTrack(relevantContacts,s.simulation_s,c=>live.contactHistory.motion.read(s,c)):{};
     const actors=activeUnitList.length?[...unitIds]:[];
     const store=actors.length?storeObservations(s,actors):undefined;
     const destroyedTracks=new Set<string>([...trackIds,...[...triggers,...deferred].filter(e=>e.kind==='contact_destroyed'&&typeof e.track_id==='string').map(e=>e.track_id as string)]);
@@ -519,7 +524,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         return {before,after,name:group.name,remaining};},requirePlay(epoch));
       syncHandoffs(before,after);return {name,remaining};
     },epoch);
-    const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};record('agent_tool','release_units',r,name);
+    const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};resetReadStreak(api.conversationId);record('agent_tool','release_units',r,name);
     try{await deliver(root,'Theater',`Handoff from ${name}: You now command ${r.actors.join(', ')}. Existing orders continue. ${handoff}`,`release-${api.taskId}`,name,epoch);}
     catch{if(playing(epoch))record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
     return result(r);
@@ -635,7 +640,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const watches=new Map<ConversationId,RequestWatch>();
   const episodes=new Map<ConversationId,{failures:number;delayed:boolean}>();
   function forgetRequest(id:ConversationId){const w=watches.get(id);if(w){clearTimeout(w.late);w.stop.abort();watches.delete(id);}episodes.delete(id);}
-  function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();}
+  function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();turnReads.clear();}
   const requestHealth=defineExtension({name:'commander-request-health',hooks:[hook(GenerationTask,{
     beforeRequest:async({messages},api,context)=>{
       const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);if(!name||!playing(epoch))return;
