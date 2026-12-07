@@ -84,6 +84,13 @@ export async function cleanupFinishedMatch(dir:string,id:string){
   await rmdir(join(dir,id+'.pending')).catch(()=>{});
 }
 
+const privateSidecars=['.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.profiles.json.tmp','.opening','.opening.tmp'] as const;
+
+function unlinkIfPresent(path:string){
+  try{unlinkSync(path);}
+  catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
+}
+
 export async function deleteRecording(dir:string,selection:RecordingSelection,isActive:(id:string)=>boolean){
   const group=(await listRecordings(dir)).find(r=>r.id===selection.id);
   if(!group)return 'missing';
@@ -95,25 +102,38 @@ export async function deleteRecording(dir:string,selection:RecordingSelection,is
     if(mission)missions.add(mission);
   }
 
-  // Keep the live-session check and unlinks in one turn. Remove the opponent first
-  // so the group keeps its library ID if removing the player trace fails.
+  // Keep the live-session check and unlinks in one turn. Remove private sidecars
+  // across every side before touching .mission or .jsonl so a partial failure leaves
+  // the recording visible and grouped for idempotent retry.
   if(sides.some(isActive))return 'active';
+  let firstError:unknown;
+  const attempt=(fn:()=>void)=>{try{fn();}catch(e){firstError??=e;}};
   for(const side of sides){
-    unlinkSync(join(dir,side+'.jsonl'));
-    for(const suffix of ['.mission','.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.opening']){
-      try{unlinkSync(join(dir,side+suffix));}
-      catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
-    }
-    rmSync(join(dir,side+'.pending'),{recursive:true,force:true});
+    for(const suffix of privateSidecars)attempt(()=>unlinkIfPresent(join(dir,side+suffix)));
+    attempt(()=>rmSync(join(dir,side+'.pending'),{recursive:true,force:true}));
   }
-  if(missions.size){
-    const remaining=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
-    const referenced=new Set<string>();
-    for(const e of remaining)if(e.isFile()&&e.name.endsWith('.mission')){
-      const m=await recordedMission(dir,e.name.slice(0,-8));
-      if(m)referenced.add(m);
+  if(firstError!==undefined)throw firstError;
+
+  // All private sidecars are gone. Remove opponent before player so the group keeps
+  // its library ID if removing the player trace fails, and remove .mission before .jsonl
+  // so no sidecar outlives its visible trace.
+  let removedMission=false;
+  try{
+    for(const side of sides){
+      unlinkIfPresent(join(dir,side+'.mission'));
+      removedMission=true;
+      unlinkIfPresent(join(dir,side+'.jsonl'));
     }
-    for(const mission of missions)if(!referenced.has(mission))await rm(join(dir,'tacview',mission+'.json'),{force:true}).catch(()=>{});
+  }finally{
+    if(removedMission&&missions.size){
+      const remaining=await readdir(dir,{withFileTypes:true}).catch(()=>[]);
+      const referenced=new Set<string>();
+      for(const e of remaining)if(e.isFile()&&e.name.endsWith('.mission')){
+        const m=await recordedMission(dir,e.name.slice(0,-8));
+        if(m)referenced.add(m);
+      }
+      for(const mission of missions)if(!referenced.has(mission))await rm(join(dir,'tacview',mission+'.json'),{force:true}).catch(()=>{});
+    }
   }
   return 'deleted';
 }

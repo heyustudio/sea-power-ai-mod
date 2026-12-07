@@ -16,6 +16,7 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class SurfaceCommandBroker
 {
     public const int MaximumRetainedSnapshots=16;
+    public const long MinimumIdempotencyRetentionMs=15000;
     public const int MaximumCompanionSimulationRate=5000; // Highest step in this game's GameTime selector.
 
     public static bool AllowsCompanionCommandRate(double rate)=>rate>=0 && rate<=MaximumCompanionSimulationRate;
@@ -72,7 +73,7 @@ public sealed class SurfaceCommandBroker
     {
         public CommandEnvelope Command=null!;
         public string Fingerprint="";
-        public long CapturedWall;
+        public long CapturedWall,RetainUntilWall;
         public CommandFeedback Latest=null!;
     }
     public SurfaceCommandBroker(NativeSurfaceNavigation native,NativeSurfaceEngagement? engagement=null,NativeRadioIdentification? radio=null,NativePlatformControls? controls=null,PlayerUnitControl? playerControl=null) {this.native=native;this.engagement=engagement;this.radio=radio;this.controls=controls;this.playerControl=playerControl;}
@@ -285,13 +286,58 @@ public sealed class SurfaceCommandBroker
                 return Outcome(command,FeedbackStage.Rejected,"actor_outside_command_profile",latest.Simulation);
             perActorHistory.TryGetValue(command.ActorId,out int count);
             if ((platform ? count : history.Count)>=ContractValidation.MaximumIdempotencyEntries)
-                return Outcome(command,FeedbackStage.Rejected,"command_history_full",latest.Simulation);
+            {
+                RetireExpiredHistory(latest,nowMs);
+                perActorHistory.TryGetValue(command.ActorId,out count);
+                if ((platform ? count : history.Count)>=ContractValidation.MaximumIdempotencyEntries)
+                    return Outcome(command,FeedbackStage.Rejected,"command_history_full",latest.Simulation);
+            }
             if (platform) perActorHistory[command.ActorId]=count+1;
-            var entry=new Entry {Command=command,Fingerprint=fingerprint,CapturedWall=captured,
+            long wallHorizon=captured>=0 ? captured+Math.Max(0L,Math.Min((long)command.MaxSnapshotWallAgeMs,10000L)) : nowMs;
+            long minRetain=nowMs>long.MaxValue-MinimumIdempotencyRetentionMs ? long.MaxValue : nowMs+MinimumIdempotencyRetentionMs;
+            var entry=new Entry {Command=command,Fingerprint=fingerprint,CapturedWall=captured,RetainUntilWall=Math.Max(wallHorizon,minRetain),
                 Latest=Outcome(command,error==null ? FeedbackStage.Queued : FeedbackStage.Rejected,error ?? "worker_checked_not_applied",latest.Simulation)};
             history.Add(command.CommandId,entry);
             if (error==null) pending.Enqueue(entry);
             return Copy(entry.Latest);
+        }
+    }
+
+    private bool IsTerminalAndInactive(Entry entry)
+    {
+        if (entry.Latest.Stage is not (FeedbackStage.Completed or FeedbackStage.Cancelled or FeedbackStage.Rejected or FeedbackStage.Expired or FeedbackStage.Interrupted))
+            return false;
+        if (activeNavigations.TryGetValue(entry.Command.ActorId,out var nav) && ReferenceEquals(nav,entry)) return false;
+        if (entry.Latest.TaskId is string task && activeEngagements.TryGetValue(task,out var eng) && ReferenceEquals(eng,entry)) return false;
+        return true;
+    }
+
+    private bool PastReplayHorizon(Entry entry,Retained current,long nowMs)
+    {
+        if (nowMs<=entry.RetainUntilWall) return false;
+        var cmd=entry.Command;
+        if (entry.CapturedWall>=0) return true;
+        if (cmd.SourceSnapshotSequence<=current.Sequence && !captureTimes.ContainsKey(cmd.SourceSnapshotSequence)) return true;
+        return double.IsNaN(cmd.ValidUntilSimulationSeconds) || double.IsInfinity(cmd.ValidUntilSimulationSeconds) ||
+            current.Simulation>cmd.ValidUntilSimulationSeconds;
+    }
+
+    private void RetireExpiredHistory(Retained current,long nowMs)
+    {
+        List<string>? expired=null;
+        foreach (var item in history)
+            if (IsTerminalAndInactive(item.Value) && PastReplayHorizon(item.Value,current,nowMs))
+                (expired ??= new List<string>()).Add(item.Key);
+        if (expired==null) return;
+        foreach (string key in expired)
+        {
+            if (!history.TryGetValue(key,out var entry)) continue;
+            history.Remove(key);
+            if (perActorHistory.TryGetValue(entry.Command.ActorId,out int actorCount))
+            {
+                if (actorCount<=1) perActorHistory.Remove(entry.Command.ActorId);
+                else perActorHistory[entry.Command.ActorId]=actorCount-1;
+            }
         }
     }
 

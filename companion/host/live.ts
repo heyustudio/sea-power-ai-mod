@@ -163,7 +163,41 @@ export class LiveSession extends EventEmitter{
   private feedSequence=0;
   // Suppress a second send while observations still show the old queue state.
   // These records track issued commands, never ownership of a deck task.
-  private deckRequests=new Map<string,{actor:string;id:string;list:'pending_groups'|'owned_pending'|'force_recoverable_aircraft'}>();
+  private deckRequests=new Map<string,{actor:string;id:string;settingId:'launch-prepared-aircraft'|'cancel-launch'|'force-recover-launch';commandId:string;sessionId:string}>();
+  private timedOutAtSeq=new Map<string,number>();
+  receiptTimeoutMs=15000;
+  private static deckActionEligible(unit:Row|undefined,settingId:'launch-prepared-aircraft'|'cancel-launch'|'force-recover-launch',target:unknown):boolean{
+    if(!unit||typeof target!=='string')return false;
+    if(settingId==='launch-prepared-aircraft')return readyOnDeck(unit,target);
+    if(settingId==='cancel-launch')return cancellableOnDeck(unit,target);
+    return forceRecoverableOnDeck(unit,target);
+  }
+  private reconcileDeckOrders(row:Row){
+    for(const [key,req] of this.deckRequests){
+      if(this.outstanding.has(req.commandId))continue;
+      const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor);
+      const timedOutAt=this.timedOutAtSeq.get(req.commandId);
+      const freshAfterTimeout=timedOutAt!==undefined&&row.snapshot_sequence>timedOutAt;
+      if(req.sessionId!==row.session_id||freshAfterTimeout||!LiveSession.deckActionEligible(unit,req.settingId,req.id))
+        this.deckRequests.delete(key);
+    }
+    if(!this.pendingRecovery.length)return;
+    const keep:Row[]=[];
+    for(const order of this.pendingRecovery){
+      const setting=order.setting_id;
+      if(setting!=='launch-prepared-aircraft'&&setting!=='cancel-launch'&&setting!=='force-recover-launch'){keep.push(order);continue;}
+      const target=setting==='force-recover-launch'?order.target_actor_id:order.setting_value;
+      const unit=row.own_units.find((u:Row)=>u.actor_id===order.actor_id);
+      const timedOutAt=typeof order.command_id==='string'?this.timedOutAtSeq.get(order.command_id):undefined;
+      const freshAfterDisconnect=order.outcome==='unknown_after_disconnect'||order.session_id!==row.session_id;
+      const freshAfterTimeout=timedOutAt!==undefined&&row.snapshot_sequence>timedOutAt;
+      const noLongerEligible=!LiveSession.deckActionEligible(unit,setting,target);
+      if(freshAfterDisconnect||freshAfterTimeout||noLongerEligible){
+        if(typeof order.command_id==='string'){this.journal?.settle(order.command_id);this.timedOutAtSeq.delete(order.command_id);}
+      }else keep.push(order);
+    }
+    this.pendingRecovery=keep;
+  }
   movementCredit(){return this.outstanding.size<4;}
   async waitForCommandCredit(remainingMs:number):Promise<void>{
     if(remainingMs<=0)throw Error('Native command queue busy');
@@ -303,7 +337,7 @@ export class LiveSession extends EventEmitter{
       if(!tracks.length||tracks.length>radioBatchLimit||new Set(tracks).size!==tracks.length)throw Error('Provide one to eight distinct track IDs');
       if(!tracks.every(id=>row.contacts.some((c:Row)=>c.track_id===id)))throw Error('Radio request requires current player-side tracks');
     }
-    let deckKey:string|undefined,deckRequest:{actor:string;id:string;list:'pending_groups'|'owned_pending'|'force_recoverable_aircraft'}|undefined;
+    let deckKey:string|undefined,deckRequest:{actor:string;id:string;settingId:'launch-prepared-aircraft'|'cancel-launch'|'force-recover-launch';commandId:string;sessionId:string}|undefined;
     if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
@@ -367,7 +401,7 @@ export class LiveSession extends EventEmitter{
         if(cancel&&!cancellableOnDeck(unit,target))throw Error('No cancellable owned pending request with this ID on this deck');
         if(!force&&!cancel&&!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
         deckKey=JSON.stringify([actor,body.setting_id,target]);
-        deckRequest={actor,id:target,list:force?'force_recoverable_aircraft':cancel?'owned_pending':'pending_groups'};
+        deckRequest={actor,id:target,settingId:body.setting_id,commandId:id,sessionId:linkId};
         if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&(force?o.target_actor_id:o.setting_value)===target))
           throw Error(`${force?'Force Recover':cancel?'Cancellation':'Authorization'} already sent; inspect deck observations`);
       }else if(!presetsFor(unit,body.setting_id==='height-preset'?'set_height':'set_depth').some(p=>p.preset_id===body.setting_value))throw Error('Preset is not currently advertised for this action on this unit');
@@ -382,8 +416,9 @@ export class LiveSession extends EventEmitter{
     try {this.wire.sendCommand(command);}catch(e){this.outstanding.delete(id);this.wakeCommandWaiters();throw e;}
     if(deckKey&&deckRequest)this.deckRequests.set(deckKey,deckRequest);
     const timer=setTimeout(()=>{const pending=this.outstanding.get(id);if(!pending)return;
+      this.timedOutAtSeq.set(id,this.snapshot?.snapshot_sequence??row.snapshot_sequence);
       const receipt={command_id:id,outcome:'unknown',reason:'No application receipt; do not resend automatically'};this.pendingRecovery.push({...pending.order,...receipt});
-      this.outstanding.delete(id);pending.resolve(receipt);this.wakeCommandWaiters();},15000);
+      this.outstanding.delete(id);pending.resolve(receipt);this.wakeCommandWaiters();},this.receiptTimeoutMs);
     try{const receipt=await reply;if(deckKey&&this.deckRequests.get(deckKey)===deckRequest&&(receipt.stage===10||receipt.stage===11))this.deckRequests.delete(deckKey);return receipt;}finally{clearTimeout(timer);}
   }
   reportChat(line:ChatLine){if(line.session!==this.state.session)return;
@@ -469,7 +504,7 @@ export class LiveSession extends EventEmitter{
       out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceLatestTime})+'\n');
     this.trace=undefined;this.traceGap=0;out.end();
   }
-  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -656,7 +691,7 @@ export class LiveSession extends EventEmitter{
       }
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;
-      if(!this.trace&&!this.snapshot){this.syncPreviewBeforeSession();this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+      if(!this.trace&&!this.snapshot){this.syncPreviewBeforeSession();this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();this.timedOutAtSeq.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
         if(this.recordingSession&&this.recordingSession!==session)this.finishRecording();
         if(this.opposing&&!this.opponentBrief){
           this.opponentBrief=savedGeneratedOpening(dir,session);
@@ -676,11 +711,11 @@ export class LiveSession extends EventEmitter{
            created_ms:resumed?undefined:createdMs,recovery_destinations_recorded:true,
           side:this.profile.controlled_side_id,control_role:this.opposing?'opponent':'player',native_settings:this.profile.native_settings,
           wire_session:row.session_id,command_rate_limit:this.commandRateLimit,uncertain_orders:this.pendingRecovery,simulation_s:row.simulation_s});
+        this.reconcileDeckOrders(row);
         this.persistReplay(session);
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
-      for(const [key,req] of this.deckRequests){const unit=row.own_units.find((u:Row)=>u.actor_id===req.actor),entries=unit?.tactical_state?.flight_deck?.[req.list];
-        if(!unit||(Array.isArray(entries)&&!entries.some((p:Row|string)=>(typeof p==='string'?p:p.launch_id)===req.id)))this.deckRequests.delete(key);}
+      else this.reconcileDeckOrders(row);
         this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
        if(this.opposing&&!this.opponentBrief){
          const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
@@ -688,7 +723,7 @@ export class LiveSession extends EventEmitter{
          if(briefing)this.publishOpening(briefing,row);
        }
        this.syncCommanderPrompt();this.emit('snapshot',row);return;}
-    if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);const pending=this.outstanding.get(row.command_id);
+    if(kind===4){this.record(row);if(row.stage>2){this.journal?.settle(row.command_id);this.timedOutAtSeq.delete(row.command_id);const pending=this.outstanding.get(row.command_id);
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
