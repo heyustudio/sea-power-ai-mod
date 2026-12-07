@@ -112,8 +112,8 @@ public static class NativeBindingProbe
             foreach(var fieldName in new[]{"menuOpen","consoleOpen","typingActive"})
                 if(inputHandler.GetField(fieldName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType!=typeof(bool))
                     throw new MissingFieldException("InputHandler",fieldName);
-            if(inputHandler.GetProperty("RebindMode",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)==null)
-                throw new MissingMemberException("InputHandler","RebindMode");
+            if(inputHandler.GetProperty("RebindMode",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.PropertyType.GetProperty("Value")?.PropertyType!=typeof(bool))
+                throw new MissingMemberException("InputHandler","RebindMode.Value");
             phase="player_unit_control_menu_hooks";
             var objVm=game.GetType("SeapowerUI.ViewModels.ObjectBaseViewModel",true)!;
             if(objVm.GetMethod("GetContextMenuItems",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)

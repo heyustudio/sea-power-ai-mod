@@ -99,9 +99,13 @@ internal sealed class CinemaCamera
         try{input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}
         try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();
     }
-    private static readonly BepInEx.Configuration.KeyboardShortcut toggleShortcut=new BepInEx.Configuration.KeyboardShortcut(KeyCode.F6);
     private static bool TogglePressed(){
-        if(!toggleShortcut.IsDown())return false;
+        if(!Input.GetKeyDown(KeyCode.F6))return false;
+        if(Input.GetKey(KeyCode.LeftControl)||Input.GetKey(KeyCode.RightControl)||
+           Input.GetKey(KeyCode.LeftAlt)||Input.GetKey(KeyCode.RightAlt)||Input.GetKey(KeyCode.AltGr)||
+           Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift)||
+           Input.GetKey(KeyCode.LeftCommand)||Input.GetKey(KeyCode.RightCommand))return false;
+        if(Globals._mainGameViewModel?.RollingReplayActive==true)return false;
         if(InputHandler.InstanceExists(false)){
             var ih=InputHandler.Instance;
             if(ih.menuOpen||ih.consoleOpen||ih.typingActive||ih.RebindMode?.Value==true)return false;
