@@ -232,11 +232,10 @@ internal sealed class WorkshopMenu
             });
         }
         if(side=="player"){
-            var startAllLabel=new TextBlock{Text="AI commands all player units at match start",FontSize=13,TextWrapping=TextWrapping.Wrap};
+            var startAllLabel=new TextBlock{Text="Delegate all units to AI at mission start",FontSize=13,TextWrapping=TextWrapping.Wrap};
             Check(box,startAllLabel,()=>(bool?)state?["startAllUnits"]!=false,()=>Enabled&&state!=null,v=>host.Send(new{action="startAllUnits",enabled=v}));
-            var hint=Text(box,"You can delegate selected unit/formation to AI in context menu.",12,0);
+            var hint=Text(box,"You can switch individual delegations in context menu.",12,0);
             hint.Margin=new Thickness(20,0,0,2);hint.Opacity=.72f;
-            Bind(()=>hint.Visibility=(bool?)state?["startAllUnits"]==false?Visibility.Visible:Visibility.Collapsed);
         }
     }
 }
