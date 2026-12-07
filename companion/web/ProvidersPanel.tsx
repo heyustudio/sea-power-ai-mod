@@ -102,8 +102,8 @@ function ProviderRow(props:{provider:ProviderChoice;locked:boolean;open:()=>void
   </div>;
 }
 
-export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>;startEndpoint?:boolean;completed?:(id:string)=>Promise<void>}){
-  const [editingEndpoint,setEditingEndpoint]=createSignal(!!props.startEndpoint);
+export function ProvidersPanel(props:{providers:ProviderChoice[];reload:()=>Promise<unknown>;completed?:(id:string)=>Promise<void>}){
+  const [editingEndpoint,setEditingEndpoint]=createSignal(false);
   const [query,search]=createSignal(''),[chosen,choose]=createSignal(''),[model,setModel]=createSignal('');
   const filtered=()=>props.providers.filter(p=>`${p.name} ${p.id}`.toLowerCase().includes(query().toLowerCase()));
   const provider=()=>props.providers.find(p=>p.id===chosen());

@@ -3,7 +3,7 @@ import {constants} from 'node:fs';
 import {isAbsolute,join,relative,resolve,sep} from 'node:path';
 import type {Context,ThinkingLevel} from '@earendil-works/pi-ai';
 import type {Models} from '@earendil-works/pi-ai/models';
-import {resolveProfile,type MatchSettings} from '../shared/settings.ts';
+import {resolveProfile,type Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveState} from './live.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
@@ -363,7 +363,7 @@ function cleanGeneratedBrief(text:string):string|undefined{
 
 export async function generateOpposingBrief(args:{
   models:Models;
-  settings:MatchSettings;
+  settings:Settings;
   input:OpposingBriefInput;
   signal?:AbortSignal;
   deadlineMs?:number;

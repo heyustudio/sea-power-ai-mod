@@ -11,7 +11,7 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {nextMatchSettings,activeRoles,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
+import {nextMatchSettings,readiness,resolveProfile,roles,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {starterProfiles} from '../shared/default-profile.ts';
 import {LiveSession,gamePath,type LiveState} from './live.ts';
 import type {Row} from '../shared/replay.ts';
@@ -258,11 +258,11 @@ function nativeState(error?:string){
   const addr=listener.address();if(!addr||typeof addr==='string')return;
   const lib=library.value;
   const modelName=({provider,model}:{provider:string;model:string})=>models.getModel(provider,model)?.name??model;
-  const active=(current:typeof playerCommander.current)=>current?{model:modelName(current.theater),lite:!!current.lite}:undefined;
+  const active=(current:typeof playerCommander.current)=>current?{model:modelName(current.theater)}:undefined;
   const text=JSON.stringify({port:addr.port,master:captureEnabled,player:live.playEnabled,opponent:opposing.playEnabled,
     startAllUnits:live.startAllUnits,
     current:{player:active(playerCommander.current),opponent:active(opponentCommander.current)},
-    cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,lite:lib.lite,
+    cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,
     profiles:lib.profiles.map(({id,name,settings})=>({id,name,model:modelName(settings.theater)})),
     providerConnected:catalogState.some(p=>p.configured),readiness:{player:sideReadiness('player'),opponent:sideReadiness('opponent')},error});
   if(text!==lastNativeState){lastNativeState=text;if(workshop)process.stdout.write(text+'\n');}
@@ -354,8 +354,8 @@ async function nativeRequest(line:string){
         }
       }
       break;
-    case 'profile':case 'lite':
-      await library.change(v.action==='lite'?{revision:v.revision,side:v.side,lite:v.enabled}:{revision:v.revision,side:v.side,id:v.id});
+    case 'profile':
+      await library.change({revision:v.revision,side:v.side,id:v.id});
       restoreTeamsBeforeMission();
       break;
     case 'player':case 'opponent':case 'cinematic':case 'snapshots':case 'startAllUnits':
@@ -449,7 +449,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='GET' && url.pathname==='/api/status'){
       const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');
-      const commanderModels=Object.fromEntries(await Promise.all((team?activeRoles(team):[]).map(async role=>{
+      const commanderModels=Object.fromEntries(await Promise.all((team?roles:[]).map(async role=>{
         const {provider,model}=resolveProfile(team!,role);return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
       })));
       json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;

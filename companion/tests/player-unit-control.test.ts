@@ -6,7 +6,7 @@ import {LiveSession} from '../host/live.ts';
 import {defaults} from './fixture-settings.ts';
 import {formationConflicts,requireWholeFormations} from '../host/formation.ts';
 import {MissionEvents} from '../host/mission-events.ts';
-import {liteTheaterPolicy,taskPolicy,theaterPolicy} from '../host/commander-prompts.ts';
+import {taskPolicy,theaterPolicy} from '../host/commander-prompts.ts';
 import {receiptLabel} from '../shared/feed-display.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -36,9 +36,9 @@ test('player-controlled units stay separate in formation checks, prompts, events
   assert.deepEqual(events.since(c0,()=>true,true).filter(e=>e.kind==='owned_unit_added'),[],'newly spawned player-controlled aircraft does not emit owned_unit_added to Theater');
   assert.deepEqual(events.pending(c0,()=>false,false,undefined,'Player').immediate,[],'ContactBubbles does not create dead Player task alerts');
 
-  for(const text of [theaterPolicy(false),taskPolicy('Screen','fleet',false),liteTheaterPolicy(false)])
+  for(const text of [theaterPolicy(false),taskPolicy('Screen','fleet',false)])
     assert.match(text,/commander: "Player"/);
-  for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true),liteTheaterPolicy(true)])
+  for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true)])
     assert.doesNotMatch(text,/commander: "Player"/);
   assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Player controlled');
 });
