@@ -411,10 +411,12 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const local=await taskWake;await taskReply;
     assert.equal(local.data?.sender,'Game events');assert.deepEqual(local.data?.triggering_events.map((e:Row)=>e.kind),['objective_changed',hit.kind]);
     const [taskHeading,taskPacket]=local.text.split('\n');assert.equal(taskHeading,'Event notice');
-    const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);assert.equal(update.battlefield_delta.base_snapshot_sequence,30);
+    const update=JSON.parse(taskPacket);assert.equal(update.scheduled_review_due,false);
+    assert.equal(update.battlefield_delta,undefined);
+    assert.equal(update.event_context.snapshot_sequence,37);assert.deepEqual(Object.keys(update.event_context.units),['A']);
     assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),[hit]);
-    assert.deepEqual(update.battlefield_delta.state_changes.set.recent_unit_events,[hit]);
-    assert.deepEqual(update.battlefield_delta.state_changes.set.recent_contact_events,[destroyed]);
+    assert.deepEqual(update.event_context.recent_unit_events,[hit]);
+    assert.deepEqual(update.event_context.recent_contact_events,[destroyed]);
     assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/prefer Weapons Free vs Air \(free_air\) where advertised/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
@@ -425,7 +427,7 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.fleet.reviewIntervalSeconds;advance(150,[],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Review clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
-    assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,37);
+    assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,30);
     assert.deepEqual(JSON.parse(routinePacket).deferred_events,[arrival]);
     const pacedNotice=next('Theater','agent_prompt'),pacedReplies=Promise.all([next('Theater','agent_reply'),next('Survey','agent_reply')]);
     wall=300;advance(330,[hit],3);
@@ -521,12 +523,16 @@ test('a task receives documented entry evidence and the fresh plot; Theater rece
     assert.ok(packet.triggering_events.every((e:Row)=>!('relevant_actor_ids' in e)));
     assert.deepEqual(packet.triggering_events[0].position_estimate,point(.09));
     assert.deepEqual(packet.triggering_events[0].reasons[0].own_weapons,[{actor_id:'ship',weapon_id:'fixture'}]);
-    const plots=packet.battlefield_delta.state_changes.patch.contacts.set;
+    assert.equal(packet.battlefield_delta,undefined);
+    assert.deepEqual(Object.keys(packet.event_context.units),['ship']);
+    const plots=packet.event_context.contacts;
     assert.equal(plots['new-missile'].reported_type,'missile');assert.ok(!('detections' in plots['new-missile']));
     assert.equal(plots['new-air'].detected_signature_count,1);assert.ok(!('detected_signatures' in plots['new-air']));
     const rootWake=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt').at(-1)!;
     const notice=JSON.parse(rootWake.text.split('\n')[1]);
     assert.equal(notice.scheduled_review_due,false);assert.equal(notice.battlefield_delta,undefined);
+    assert.deepEqual(Object.keys(notice.event_context.contacts).sort(),['new-air','new-missile']);
+    assert.equal(notice.event_context.units,undefined);
     assert.deepEqual(notice.triggering_events.map((e:Row)=>[e.kind,e.track_id,e.reported_type]),[
       ['contact_new','new-missile','missile'],['contact_new','new-air','aircraft'],['contact_changed','new-air','aircraft'],
     ]);

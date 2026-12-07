@@ -54,7 +54,9 @@ test('delegated actions carry native orders, receipts and shared observations',{
     }
     await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/exact owned engagement ID/);assert.match(refused[3],/Selection unavailable/);
     const reports=live.chat.filter(l=>l.thread==='Survey'),initial=reports.find(l=>l.text==='read_report')!.data!.result;
-    assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor,peer]);assert.deepEqual(initial.own_units[0].weapons,inventory.entries);assert.deepEqual(initial.recent_store_events,[{kind:'sonobuoy_deployed',actor_id:peer}]);
+    assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor,peer]);
+    assert.deepEqual(initial.own_units[0].weapons,Object.fromEntries(inventory.entries.map(({weapon_id,...rest})=>[weapon_id,rest])));
+    assert.deepEqual(initial.recent_store_events,[{kind:'sonobuoy_deployed',actor_id:peer}]);
     assert.deepEqual(initial.own_units[0].engage_contact,eligible);
     const weaponOps=['attack_track','engage_track','engage_point','deploy_store'];
     assert.ok(weaponOps.every(op=>initial.own_units[0].available_actions.includes(op)));

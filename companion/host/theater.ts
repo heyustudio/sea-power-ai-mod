@@ -16,13 +16,13 @@ import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
 import {canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
-import {point,pointRef} from './point-ref.ts';
+import {distanceNmi,point,pointRef,validPoint} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
 import {towedArrayReport,arrayActions} from './towed-array.ts';
 import {deckReport,flightDeckToolArgs,takeoffReports,validateFlightDeckInput} from './deck.ts';
-import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations} from './contacts.ts';
+import {canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations,reportedAffiliation,reportedContactPoint} from './contacts.ts';
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {weaponActions,storeReport,storeObservations} from './native-orders.ts';
 import {ReportCursor} from '../shared/report-delta.ts';
@@ -49,6 +49,13 @@ type Assignment={name:string;id:ConversationId;role?:TaskRole;actors:string[];or
 const assignmentRole=(a:Pick<Assignment,'role'>):TaskRole=>a.role??'fleet';
 const theaterOpeningSimS=30;
 const theaterContactSettleSimS=15;
+const liteNoticeCooldownWallS=30;
+const eventThreatRadiusNmi=25;
+const eventOrdnanceRadiusNmi=60;
+const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
+const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
+const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
+const roundedPoint=(p?:Row)=>p&&{latitude_deg:round4(p.latitude_deg),longitude_deg:round4(p.longitude_deg)};
 const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',version:1,scope:'conversation',history:'latest',fork:'initial',initial:()=>({items:[]}),checkpointWhen:()=>false});
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
@@ -116,11 +123,12 @@ function fallbackWaypoints(unit:Row){
   });
   return duplicate?undefined:points;
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false,includeDeckStores=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,lite=false,includeDeckStores=false,deckSummaryOnly=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
-  own_units:snapshot.own_units.map((u:Row)=>{const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:u.speed_knots,command_speed_knots:u.platform_controls?.command_speed_knots,position:u.position,
+  own_units:snapshot.own_units.map((u:Row)=>{const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row)=>{const {task_id,...rest}=reportedReceipt(t);return [task_id,rest];})):undefined;
+    const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
       ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
         fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
         ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
@@ -128,13 +136,12 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,l
        electronic_warfare:electronicWarfare(u,true),
       air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
       native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
-       can_jam:canJam(u),maximum_speed_knots:u.maximum_speed_knots,observed_heading_deg:u.tactical_state?.heading_deg,
+       can_jam:canJam(u),maximum_speed_knots:round1(u.maximum_speed_knots),observed_heading_deg:roundInt(u.tactical_state?.heading_deg),
        course_terrain:u.tactical_state?.course_terrain,
       observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
       observed_activity_reason:u.tactical_state?.activity_reason??null,
-      active_tasks:u.owned_tasks?.map(reportedReceipt),active_tasks_known:u.owned_tasks_known,active_waypoint:u.platform_controls?.active_waypoint??null,
+      active_tasks:tasks,active_tasks_known:u.owned_tasks_known,
        queued_waypoints:fallbackWaypoints(u),
-       navigation:u.navigation,cancel_own_task:u.cancel_own_task,
       navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
        speed_scope:u.speed?.availability===2?movementScope(u):null};return {...r,available_actions:availableActions(u,r,lite)};}),
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
@@ -265,8 +272,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
-  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false){
-    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite,includeDeckStores),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false,deckSummaryOnly=false){
+    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),lite,includeDeckStores,deckSummaryOnly),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>{
       const raw=s.own_units[i];
       const playerOwned=raw.player_controlled===true;
@@ -281,32 +288,118 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
        assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}])),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
   }
   const reads=new ReportReads<ConversationId>();
+  const turnReads=new Map<ConversationId,{counts:Map<string,{n:number;seq:number}>;readRounds:number;lastReadRound:number;roundId:number}>();
+  const resetReadStreak=(id:ConversationId)=>{const st=turnReads.get(id);if(st){st.counts.clear();st.readRounds=0;st.lastReadRound=0;}};
+  function guardReportRead(id:ConversationId,s:Row,key:string){
+    const st=turnReads.get(id);if(!st)return;
+    const prev=st.counts.get(key);
+    const repeatedSameSnap=prev!==undefined&&prev.seq===s.snapshot_sequence;
+    const repeatedAcrossSnaps=prev!==undefined&&prev.n>=3;
+    const overRounds=st.lastReadRound!==st.roundId&&st.readRounds>=5;
+    if(repeatedSameSnap||repeatedAcrossSnaps||overRounds)
+      return {status:'already_current',snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,
+        note:'Already read this turn. Orders take minutes of sim time—end your turn and wait for the next event or review.'};
+    st.counts.set(key,{n:(prev?.n??0)+1,seq:s.snapshot_sequence});
+    if(st.lastReadRound!==st.roundId){st.lastReadRound=st.roundId;st.readRounds++;}
+  }
   async function outbound(id:ConversationId,context=ctx,all?:Assignment[]){
     const recipients=id===root.id?(all??await current()):[{id:root.id,name:'Theater'}];
     return pendingMessages(harness,id,recipients,context);
   }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section includes stores per aircraft for standby loadouts and pending groups; null means unknown. A complete unscoped read resets your cursor. In report_page, each entry gives a value at path (keys or zero-based indices). If append_text is true, append to that field. Continue with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
+  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section lists flight decks with stores per aircraft. A complete unscoped read resets your cursor. Accepted orders take minutes; do not re-read in the same turn to poll. Continue report_page with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
     execute:(args,api)=>{validateReportInput(args);const {actor_ids,section,page_token}=args;return withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){packet=reads.next(id,key,page_token);}
-      else{const shared=sharedReport(s,all,section==='deck');
-        if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
+      else{
+        const readKey=`read_report:${section??''}:${actor_ids?[...actor_ids].sort().join(','):''}`;
+        const guarded=worker?undefined:guardReportRead(id,s,readKey);
+        if(guarded){packet=guarded;}
         else{
-          const pending=worker?[]:await outbound(id,ctx,all);
-          packet=reads.start(id,key,s,pending.length?{...shared,pending_messages:pending}:shared,prepareReport(id,s,all,undefined,shared).placed);
-        }}
+          const deckSummary=!worker&&id!==root.id;
+          const shared=sharedReport(s,all,section==='deck'&&!deckSummary,deckSummary);
+          if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
+          else{
+            const pending=worker?[]:await outbound(id,ctx,all);
+            packet=reads.start(id,key,s,pending.length?{...shared,pending_messages:pending}:shared,prepareReport(id,s,all,undefined,shared,worker).placed);
+          }
+        }
+      }
        if(!worker)record('agent_tool','read_report',{result:packet},name);return result(packet);});}});
   const cursors=new Map<ConversationId,ReportCursor>();
-  function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report=sharedReport(s,all)){
-    const {own_units,snapshot_sequence,simulation_s,...shared}=report;
+  function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report?:Row,worker=false){
+    const full=report??sharedReport(s,all,false,!worker&&id!==root.id);
+    const {own_units,snapshot_sequence,simulation_s,...shared}=full;
     const previous=cursors.get(id),c=previous?.fork()??new ReportCursor();
     const packet=c.next(readScopeKey(s),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
   }
+  function eventContext(s:Row,all:Assignment[],triggers:MissionEvent[],deferred:MissionEvent[],group?:Assignment){
+    const rawUnits=new Map<string,Row>((s.own_units??[]).map((u:Row)=>[u.actor_id,u]));
+    const delegated=new Set(all.flatMap(g=>g.actors));
+    const unitIds=new Set<string>(group?.actors??[]);
+    const trackIds=new Set<string>();
+    const addActor=(id:unknown,allowDelegated=false)=>{
+      if(typeof id!=='string'||!rawUnits.has(id))return;
+      if(!lite&&!group&&!allowDelegated&&delegated.has(id))return;
+      unitIds.add(id);
+      if(!allowDelegated)for(const member of formationMembers(s,id)??[])if(lite||group||!delegated.has(member))unitIds.add(member);
+    };
+    for(const e of triggers){
+      addActor(e.actor_id);addActor(e.deck_actor_id,true);addActor(e.launcher_id);
+      if(Array.isArray(e.members))for(const m of e.members)addActor(m);
+      if(typeof e.track_id==='string')trackIds.add(e.track_id);
+      if(Array.isArray(e.reasons))for(const r of e.reasons)if(Array.isArray(r?.own_weapons))for(const w of r.own_weapons)addActor(w?.actor_id);
+    }
+    const activeUnitList=[...unitIds].map(id=>rawUnits.get(id)).filter((u):u is Row=>!!u);
+    const unitPoints=activeUnitList.map(u=>u.position).filter(validPoint);
+    for(const u of activeUnitList){
+      if(typeof u.tactical_state?.activity_target_track_id==='string')trackIds.add(u.tactical_state.activity_target_track_id);
+      for(const l of u.native_route??[]){
+        if(typeof l.attack?.track_id==='string')trackIds.add(l.attack.track_id);
+        if(typeof l.visual_track_id==='string')trackIds.add(l.visual_track_id);
+      }
+      for(const eng of u.native_engagements??[])if(typeof eng.track_id==='string')trackIds.add(eng.track_id);
+    }
+    const includeThreats=activeUnitList.length>0||triggers.some(isThreatWarning);
+    if(includeThreats){
+      for(const c of s.contacts??[]){
+        if(reportedAffiliation(c)!=='hostile'||c.details?.track_state===2||c.details?.track_state===3)continue;
+        const type=c.details?.reported_type;
+        const pt=reportedContactPoint(c);
+        if(type==='missile'||type==='torpedo'){
+          if(!unitPoints.length||!pt||unitPoints.some(up=>distanceNmi(up,pt)<=eventOrdnanceRadiusNmi))trackIds.add(c.track_id);
+        }else if(unitPoints.length&&pt&&unitPoints.some(up=>distanceNmi(up,pt)<=eventThreatRadiusNmi)){
+          trackIds.add(c.track_id);
+        }
+      }
+    }
+    const subsetSnap={...s,own_units:activeUnitList,contacts:(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id))};
+    const report=sharedReport(subsetSnap,all,false,!!group);
+    const units=Object.fromEntries(report.own_units.map((u:Row)=>[u.id,u]));
+    const contacts=report.contacts;
+    const actors=activeUnitList.length?[...unitIds]:[];
+    const store=actors.length?storeObservations(s,actors):undefined;
+    const destroyedTracks=new Set<string>([...trackIds,...[...triggers,...deferred].filter(e=>e.kind==='contact_destroyed'&&typeof e.track_id==='string').map(e=>e.track_id as string)]);
+    const recentUnitEvents=actors.length?(s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind)&&typeof e.actor_id==='string'&&unitIds.has(e.actor_id))??[]):[];
+    const recentContactEvents=destroyedTracks.size?(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&typeof e.track_id==='string'&&destroyedTracks.has(e.track_id))??[]):[];
+    return {event_context:{
+      link_id:s.session_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
+      ...(Object.keys(units).length?{units}:{}),
+      ...(Object.keys(contacts).length?{contacts}:{}),
+      ...(store?.own_weapons_in_flight&&Object.keys(store.own_weapons_in_flight).length?{own_weapons_in_flight:store.own_weapons_in_flight}:{}),
+      ...(store?.recent_store_events?.length?{recent_store_events:store.recent_store_events}:{}),
+      ...(recentUnitEvents.length?{recent_unit_events:recentUnitEvents}:{}),
+      ...(recentContactEvents.length?{recent_contact_events:recentContactEvents}:{}),
+    }};
+  }
   const changes=defineTool({name:'read_changes',description:'Use the last complete battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_report(page_token: next_page).',parameters:reportChangesArgs,replay:'safe',
-    execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),update=prepareReport(id,s,all,since),packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);
+    execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh();
+      const guarded=worker?undefined:guardReportRead(id,s,`read_changes:${since??''}`);
+      let packet:Row;
+      if(guarded){packet=guarded;}
+      else{const update=prepareReport(id,s,all,since,undefined,worker);packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);}
        if(!worker)record('agent_tool','read_changes',{result:packet},name);return result(packet);})});
   const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: electronic_warfare, detected signatures, sensor reports and ages, uncertainty, and history. Jammed means under ECM coverage. Jamming means a recent ESM source report. Signatures are accumulated evidence.',parameters:obj({track_id:trackId}),replay:'safe',
      execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
@@ -364,6 +457,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       },epoch);
       // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
       if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
+      resetReadStreak(conversation);
       const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
@@ -378,6 +472,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
     const deliveryMode=mode??(api.conversationId===root.id?'steer':'queue');
     const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission},radioText:text});
+    resetReadStreak(api.conversationId);
     record('agent_tool','send_message',{to,message:text,...receipt},name);
     return result(receipt);
   }).catch(error=>{
@@ -389,7 +484,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);forgetRequest(group.id);}
     publishOwnership(after,snap);
   }
   function publishOwnership(roster:Assignment[],snap=live.snapshot){
@@ -544,6 +639,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const requestHealth=defineExtension({name:'commander-request-health',hooks:[hook(GenerationTask,{
     beforeRequest:async({messages},api,context)=>{
       const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);if(!name||!playing(epoch))return;
+      const tr=turnReads.get(id)??{counts:new Map(),readRounds:0,lastReadRound:0,roundId:0};
+      if(messages.at(-1)?.role==='user'){tr.counts.clear();tr.readRounds=0;tr.lastReadRound=0;}
+      tr.roundId++;turnReads.set(id,tr);
       const s=fresh(),episode=episodes.get(id)??{failures:0,delayed:false};episodes.set(id,episode);
       const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
@@ -609,7 +707,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     agent:analysisAgent,
     active:async id=>(await requester(id))!==undefined,
     finished:id=>{cursors.delete(id);reads.forget(id);},
-    launched:async(id,jobId,question)=>{const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
+    launched:async(id,jobId,question)=>{resetReadStreak(id);const name=await requester(id);if(name)record('agent_tool','delegate_analysis',{job_id:jobId,question},name);},
     report:async(id,jobId,text)=>{
       const epoch=live.playEpoch;if(!playing(epoch))return;
       try{await withLease(async()=>{
@@ -667,6 +765,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }}};
     },epoch);
     const groupRole=target?assignmentRole(target):prevRole;
+    resetReadStreak(api.conversationId);
     const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
     if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?.packet?{role:assignmentRole(target)}:{}),
       ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
@@ -929,7 +1028,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(lite&&!routine&&wallSeconds()<nextLiteNotice)continue;
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
-          if(isTheater&&!lite&&!routine&&!gap){
+          if(isTheater&&!routine&&!gap){
             const settle=missionEvents.theaterDigest.settleSince(triggers);
             if(settle!==undefined&&s.simulation_s>=settle&&s.simulation_s-settle<theaterContactSettleSimS)continue;
           }
@@ -947,10 +1046,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               continue;
             }
             if(!eligible.length&&!routine&&!gap)continue;
-            // Theater can triage event-only notices without pulling the whole plot or moving its report cursor.
-            const includeReport=lite||routine||!isTheater||gap;
+            // Full reports advance the cursor on scheduled reviews and recovery; event-only wakes carry only scoped event context.
+            const includeReport=routine||gap||!cursors.has(id);
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
-            const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:update?.packet;
+            const scoped=includeReport?undefined:eventContext(s,roster,eligible,deferred,group);
+            const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:(update?.packet??scoped);
             const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
                 if(!playing(epoch))return;
@@ -959,7 +1059,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
                 if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
                 eventCursors.set(id,latest);
                 const placedAt=wallSeconds();
-                if(lite)nextLiteNotice=placedAt+5;
+                if(lite)nextLiteNotice=placedAt+liteNoticeCooldownWallS;
                 if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,interval,s.simulation_s,baseReviewInterval,activeCount);
               }});
             if(!playing(epoch))break;

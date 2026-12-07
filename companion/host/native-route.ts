@@ -78,9 +78,10 @@ export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.inc
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;
   const sensors=Array.isArray(unit.native_waypoint_sensors)?unit.native_waypoint_sensors.filter((s:string)=>s!=='towed_sonar'):null;
+  const weapons=report.weapons?Object.values(report.weapons as Record<string,Row>):[];
   return {speed:true,vertical:sub?[...subDepthBands]:null,altitude_ft:air,
     sensors,posture:report.can_set_doctrine??false,
-    explicit_weapon:!!report.weapons?.length,sonobuoy_line:air&&report.navigation_scope==='unit'&&!!report.weapons?.some((w:Row)=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0),
+    explicit_weapon:weapons.length>0,sonobuoy_line:air&&report.navigation_scope==='unit'&&weapons.some(w=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0),
     return_to_base:report.can_return_to_base??false};
 }
 

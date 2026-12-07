@@ -125,6 +125,10 @@ test('Theater controls all decks, including a delegated escort without a deck ki
     assert.equal(advertised.get('Theater'),true);assert.equal(advertised.get('Screen'),false);
     const units=live.chat.find(l=>l.thread==='Screen'&&l.text==='read_report')?.data?.result.own_units;
     assert.deepEqual(units.map((u:Row)=>[u.id,u.commander,u.flight_deck.commander]),[[carrier,'Screen','Theater'],[base,'Screen','Theater'],[escort,'Screen','Theater']]);
+    // Task commanders receive flight-deck summaries only (type counts, no loadout arrays).
+    assert.equal(units[0].flight_deck.standby_aircraft,undefined);
+    assert.equal(units[0].flight_deck.pending_group_count,1);
+    assert.deepEqual(units[0].flight_deck.standby_counts,{aircraft:1});
     assert.ok(units.every((u:Row)=>u.available_actions.every((op:string)=>!op.includes('launch'))));
     const air=live.chat.find(l=>l.thread==='Air'&&l.event==='agent_prompt');
     assert.equal(JSON.parse(air!.text).battlefield_baseline.state.units[aircraft].commander,'Air');

@@ -39,8 +39,16 @@ export function forceRecoverableOnDeck(unit:Row,aircraftId:string):boolean {
   const aircraft=unit.tactical_state?.flight_deck?.force_recoverable_aircraft;
   return Array.isArray(aircraft)&&aircraft.includes(aircraftId);
 }
-export function deckReport(unit:Row,includeStores=false){
+export function deckReport(unit:Row,includeStores=false,summaryOnly=false){
   const deck=unit.tactical_state?.flight_deck;if(!deck)return {};
+  if(summaryOnly){
+    const stock=unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0);
+    const standby_counts=stock?Object.fromEntries(stock.reduce((m:Map<string,number>,a:Row)=>{
+      const label=String(a.name??a.aircraft_id);m.set(label,(m.get(label)??0)+a.count);return m;
+    },new Map<string,number>())):null;
+    return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,
+      landing_in_progress:deck.landing_in_progress??null,pending_group_count:deck.pending_groups?.length??0,standby_counts}};
+  }
   return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,landing_in_progress:deck.landing_in_progress??null,
      can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,

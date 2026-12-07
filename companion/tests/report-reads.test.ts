@@ -89,3 +89,54 @@ test('direct and nested scoped reads survive a large side picture; only a comple
      assert.deepEqual(checks,[]);assert.ok(nested.includes(lastName));assert.ok(wholeUnitSeen&&appendSeen);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('scopedReport with section deck omits units without a flight deck unless explicitly requested',async()=>{
+  const {scopedReport}=await import('../host/report-reads.ts');
+  const report={snapshot_sequence:5,simulation_s:60,simulation_rate:1,own_units:[
+    {id:'cv-1',name:'Carrier',commander:'Theater',flight_deck:{deck_kind:'carrier'}},
+    {id:'dd-1',name:'Escort',commander:'Theater'},
+  ]};
+  const allDecks=scopedReport(report,undefined,'deck');
+  assert.deepEqual(allDecks.own_units.map((u:Row)=>u.id),['cv-1']);
+  const explicit=scopedReport(report,['dd-1'],'deck');
+  assert.deepEqual(explicit.own_units,[{id:'dd-1',name:'Escort',commander:'Theater',flight_deck:null}]);
+  assert.deepEqual(explicit.unavailable_actor_ids,[]);
+});
+
+test('read_report poll guard blocks same-snapshot repeats and runaway polling streaks within a turn',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-poll-guard-'));await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Poll guard',briefing:'',description:'',session:'poll-fixture'};
+  live.playEnabled=true;
+  const frame=(seq:number)=>{
+    live.snapshot={session_id:'poll-link',scene_generation:1,execution_profile_id:'p',snapshot_sequence:seq,simulation_s:seq*5,simulation_rate:1,
+      contacts:[],own_units:[{actor_id:'ship-1',kind:1,position:{latitude_deg:34.123456,longitude_deg:18.987654},speed_knots:19.784,tactical_state:{heading_deg:270.94}}]};
+  };frame(1);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const results:Row[]=[];let step=0;
+  fake.setResponses(Array.from({length:8},()=>async context=>{
+    const last=context.messages.at(-1);
+    if(last?.role==='toolResult'){const txt=last.content.find(b=>b.type==='text');if(txt)results.push(JSON.parse(txt.text));}
+    switch(step++){
+      case 0:return fauxAssistantMessage(fauxToolCall('read_report',{section:'summary'}),{stopReason:'toolUse'});
+      // Same snapshot repeat -> blocked immediately.
+      case 1:return fauxAssistantMessage(fauxToolCall('read_report',{section:'summary'}),{stopReason:'toolUse'});
+      // Advance snapshot: 2nd and 3rd reads succeed; 4th identical read without action -> blocked.
+      case 2:frame(2);return fauxAssistantMessage(fauxToolCall('read_report',{section:'summary'}),{stopReason:'toolUse'});
+      case 3:frame(3);return fauxAssistantMessage(fauxToolCall('read_report',{section:'summary'}),{stopReason:'toolUse'});
+      case 4:frame(4);return fauxAssistantMessage(fauxToolCall('read_report',{section:'summary'}),{stopReason:'toolUse'});
+      default:return fauxAssistantMessage('Ending turn.');
+    }
+  }));
+  const theater=await openTheater(live,dir,models,defaults,'poll-fixture');
+  const done=new Promise<void>(ok=>{const listen=(l:ChatLine)=>{if(l.event==='agent_reply'){live.off('chat',listen);ok();}};live.on('chat',listen);});
+  try{
+    await theater.send('Check status.','poll-1');await done;
+    assert.equal(results.length,5);
+    assert.equal(results[0].snapshot_sequence,1);assert.equal(results[0].status,undefined);
+    assert.equal(results[1].status,'already_current');
+    assert.equal(results[2].snapshot_sequence,2);assert.equal(results[2].status,undefined);
+    assert.equal(results[3].snapshot_sequence,3);assert.equal(results[3].status,undefined);
+    assert.equal(results[4].status,'already_current');
+    assert.equal(results[4].snapshot_sequence,4);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

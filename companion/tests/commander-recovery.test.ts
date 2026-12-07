@@ -65,7 +65,7 @@ test('a timeout places one fresh review with a queued directive; other roles and
     assert.equal(recoveries.length,1);const packet=recoveries[0];assert.equal(packet.alert_history_incomplete,true);assert.equal(packet.recent_confirmed_losses[0].actor_id,'B');
     assert.ok(packet.triggering_events.some((e:Row)=>e.kind==='own_unit_hit'&&e.simulation_s===19));
     const update=packet.battlefield_baseline;assert.equal(update.snapshot_sequence,22);assert.deepEqual(Object.keys(update.state.units),['A']);
-    assert.equal(update.state.units.A.active_tasks[0].task_id,'existing');assert.equal(update.state.unconfirmed_orders[0].command_id,'already-sent');
+    assert.ok(update.state.units.A.active_tasks.existing);assert.equal(update.state.unconfirmed_orders[0].command_id,'already-sent');
     assert.deepEqual(instructions,['Keep the original route.']);assert.deepEqual(sends,['A']);assert.equal(step,4);assert.equal(lines.filter(l=>l.data?.state==='recovered').length,1);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
