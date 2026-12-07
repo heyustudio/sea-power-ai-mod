@@ -52,7 +52,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private CommanderTraffic? commanderTraffic;
     private PlayerUnitControlMenu? playerControlMenu;
     private readonly Channel player=new Channel(),opponent=new Channel(true);
-    private ConfigEntry<KeyboardShortcut>? cinemaShortcut;
     private ConfigEntry<bool>? mainMenuPanelOpen;
     private enum Attach { Stop, Automatic, ManualRead, ManualEncoding, NextMission }
     private volatile int missionUnloads;
@@ -127,7 +126,6 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         if(backend.Length==0 && Environment.GetEnvironmentVariable("SPAI_PLAYER_OBSERVER")!="yes")
         {
             companionRoot=Path.Combine(Paths.ConfigPath,"SeaPowerCompanion");
-            cinemaShortcut=Config.Bind("Spectator","Toggle cinematic mode",new KeyboardShortcut(UnityEngine.KeyCode.F11,UnityEngine.KeyCode.LeftControl),"Take or release the live director's camera.");
             mainMenuPanelOpen=Config.Bind("UI","Main menu panel open",true,"Remember whether the Commander panel is open on the main menu.");
             ownedPlatform=true;maximumSimulationRate=SurfaceCommandBroker.MaximumCompanionSimulationRate;engagementMode=NativeSurfaceEngagement.PlatformMode;radioEnabled=true;
             StartWorker();return;
@@ -274,7 +272,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (link.StopRequested) StopMain(link,"operator_stop");
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
-        if(link.Selected&&link.Cinema!=null&&cinemaShortcut!=null)link.Cinema.Tick(link.SelectedScene,cinemaShortcut.Value,link.PlayerMode);
+        if(link.Selected&&link.Cinema!=null)link.Cinema.Tick(link.SelectedScene,link.PlayerMode);
         if(link.Selected && link.TerrainMap is NativeTerrainMap map)
         {
             if(map.ReadStep() is { } mapped){link.TerrainMap=null;Interlocked.Exchange(ref link.ReferenceAnswer,mapped);}

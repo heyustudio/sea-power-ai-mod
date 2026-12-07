@@ -99,19 +99,28 @@ internal sealed class CinemaCamera
         try{input.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}
         try{native.Stop();}catch(Exception e) when(!(e is OutOfMemoryException)){}link.Close();
     }
-    public void Tick(long scene,BepInEx.Configuration.KeyboardShortcut shortcut,bool playerAi){
-        try{CinemaCameraInput.DirectorWrite=true;if(held)pan.Restore();Update(scene,shortcut);}catch(Exception e) when(!(e is OutOfMemoryException)){
+    private static readonly BepInEx.Configuration.KeyboardShortcut toggleShortcut=new BepInEx.Configuration.KeyboardShortcut(KeyCode.F6);
+    private static bool TogglePressed(){
+        if(!toggleShortcut.IsDown())return false;
+        if(InputHandler.InstanceExists(false)){
+            var ih=InputHandler.Instance;
+            if(ih.menuOpen||ih.consoleOpen||ih.typingActive||ih.RebindMode?.Value==true)return false;
+        }
+        return true;
+    }
+    public void Tick(long scene,bool playerAi){
+        try{CinemaCameraInput.DirectorWrite=true;if(held)pan.Restore();Update(scene);}catch(Exception e) when(!(e is OutOfMemoryException)){
             yielded=epoch;Release(false);link.Report("shot",epoch,"Camera unavailable: "+e.GetType().Name);return;
         }finally{CinemaCameraInput.DirectorWrite=false;}
         if(held&&playerAi&&!reportedLost&&move!="wreck"&&!outcome.Shooting&&subject!=null&&!subject.IsDestroyed&&!subject.IsDespawned&&
            Globals._mainGameViewModel is {} ui&&!ui.RollingReplayActive)
             input.FollowSelection(ui,subject,source,scene,target);
     }
-    private void Update(long scene,BepInEx.Configuration.KeyboardShortcut shortcut){var state=link.Latest;
+    private void Update(long scene){var state=link.Latest;
         if(scene!=sceneId){wrecks.Clear();listed.Clear();departures.Clear();outcome.Reset();ResetEye();firing.Clear();nextBacklight=0;sceneId=scene;}
         if(state==null){Release(true);epoch=-1;return;}
         if(state.Epoch!=epoch){Release(true);epoch=state.Epoch;consumed=-1;yielded=-1;}
-        if(shortcut.IsDown()){link.Report("toggle",epoch);if(state.On){Release(true);yielded=epoch;}return;}
+        if(TogglePressed()){link.Report("toggle",epoch);if(state.On){Release(true);yielded=epoch;}return;}
         if(!state.On||yielded==epoch){Release(false);return;}
         var ui=Globals._mainGameViewModel;if(ui==null||!CameraManager.InstanceExists(false)||!RenderPosition.InstanceExists(false)){Release(false);return;}
         if(ui.RollingReplayActive){pan.ClearTrackingView();ResetEye();return;}

@@ -164,7 +164,7 @@ internal sealed class WorkshopMenu
                 if(running)Text(panel,"Profile & start settings apply next mission.",13);
             }
             Divider(panel);
-            Text(panel,"Camera & recording",16,0);Toggle(panel,"Cinematic camera","cinematic");Toggle(panel,"Record tactical replay","snapshots");
+            Text(panel,"Camera & recording",16,0);Toggle(panel,"Cinematic Camera (F6 key)","cinematic");Toggle(panel,"Record tactical replay","snapshots");
             Button(panel,running?"Open live game":"Open replays",()=>host.OpenBrowser(running?"live":"replays"));
             if(failedPage is string page){Text(panel,"In-game setup could not open.",14,4);Button(panel,"Open in browser",()=>host.OpenBrowser(page));}
             if(host.Error!=null)Text(panel,host.Error,14,4);
