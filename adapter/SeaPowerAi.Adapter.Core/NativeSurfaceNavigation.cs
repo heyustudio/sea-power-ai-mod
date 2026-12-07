@@ -274,18 +274,34 @@ public sealed partial class NativeSurfaceNavigation
 
     private bool RouteController(object actor,bool platform,Type? state)
     {
-        // Stock waypoints set CommandPosition, which lets ships and submarines leave Loitering
-        // and steer directly through Sprint/Drift transit states; CAP/MPA followers leave their
-        // station state when MakeUnitActIndependently runs during route admission.
-        return state==defaultState || (platform && (state==vesselLoitering || state==submarineLoitering || state?.Name is "Default" or "MovingInFormation" ||
-            state?.FullName is "AircraftStates.Loitering" or "SubmarineStates.Sprint" or "SubmarineStates.Drift" or "SubmarineStates.ClearBafflesListening" ||
-            state?.FullName is "VesselStates.Sprint" or "VesselStates.Drift" or "VesselStates.FormationSprint" or "VesselStates.FormationDrift" or "VesselStates.ClearBafflesListening" or "VesselStates.FormationClearBafflesListening" ||
-            (state?.FullName is "AircraftStates.CAP" or "AircraftStates.MPA" &&
-                platformMovement!.Read(actor,formation.Read(actor)).Role==FormationControl.Follower) ||
-            platformMovement!.LandMobile(actor)));
+        // Stock waypoints live on _userRoot independently of non-emergency tactical/orbit states.
+        // Keep hard blocks on emergencies, missile/torpedo evasion, recovery, and human override.
+        if (state==defaultState) return true;
+        if (!platform) return false;
+        if (state==vesselLoitering || state==submarineLoitering || state?.Name is "Default" or "MovingInFormation" || platformMovement!.LandMobile(actor)) return true;
+        if (state?.FullName is "AircraftStates.CAP" or "AircraftStates.MPA")
+            return platformMovement!.Read(actor,formation.Read(actor)).Role==FormationControl.Follower;
+        return state?.FullName is
+            "VesselStates.Sprint" or "VesselStates.Drift" or "VesselStates.FormationSprint" or "VesselStates.FormationDrift" or
+            "VesselStates.ClearBafflesListening" or "VesselStates.FormationClearBafflesListening" or
+            "VesselStates.Aligning" or "VesselStates.VisualIdentify" or "VesselStates.ClassifySubmergedContact" or
+            "VesselStates.IdentifySubmergedContact" or "VesselStates.BuildContactSolution" or
+            "SubmarineStates.Sprint" or "SubmarineStates.Drift" or "SubmarineStates.ClearBafflesListening" or
+            "SubmarineStates.Aligning" or "SubmarineStates.VisualIdentify" or "SubmarineStates.ClassifyContact" or
+            "SubmarineStates.IdentifyContact" or "SubmarineStates.BuildContactSolution" or
+            "SubmarineStates.GoingToPeriscopeDepth" or "SubmarineStates.Snorkelling" or
+            "SubmarineStates.OpeningToFiringRange" or "SubmarineStates.ReacquireContact" or "SubmarineStates.ClearingDatum" or
+            "AircraftStates.Loitering" or "AircraftStates.CombatAirPatrol" or
+            "AircraftStates.MaritimePatrol" or "AircraftStates.AirborneEarlyWarningOrbit" or "AircraftStates.AirborneEarlyWarningLine" or
+            "AircraftStates.MoveToEngage" or "AircraftStates.MoveToEngagementPosition" or "AircraftStates.EngageAirContact" or
+            "AircraftStates.EngageSurfaceContact" or "AircraftStates.EngageSubSurfaceContact" or "AircraftStates.Intercept" or
+            "AircraftStates.IdentifyAirContact" or "AircraftStates.IdentifySurfaceContact" or "AircraftStates.IdentifySubSurfaceContact" or
+            "AircraftStates.Aligning" or
+            "HelicopterStates.MaritimePatrol" or "HelicopterStates.Aligning" or "HelicopterStates.VisualIdentify";
     }
 
-    private bool AircraftLoitering(object actor)=>MovementState(actor)?.FullName=="AircraftStates.Loitering";
+    private bool AircraftOrbiting(object actor)=>MovementState(actor)?.FullName is
+        "AircraftStates.Loitering" or "AircraftStates.AirborneEarlyWarningOrbit" or "AircraftStates.AirborneEarlyWarningLine";
 
     private string? RouteAdmissionBlock(object actor,bool platform)
     {

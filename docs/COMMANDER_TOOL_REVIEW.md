@@ -31,7 +31,7 @@ Large results from either report tool return `report_page`. Each JSON `entries` 
 
 Aircraft and helicopter reports show `fuel_remaining_pct` relative to current fitted capacity. `null` means a percentage is unavailable; `fuel_unlimited: true` identifies unlimited fuel. `read_fuel_range` returns `snapshot_sequence`, `observed_simulation_s`, and `results` in requested order. Each result includes `actor_id` and `status`. When `status` is `ok`, `estimate_nmi` is a number or `"unlimited"`. A numeric estimate includes the stock return allowance when a destination is assigned and may be negative. For fixed-wing aircraft, `command_mach` and `altitude_ft` are included when available. `range_unavailable` means the current snapshot has no estimate for that actor.
 
-`electronic_warfare.jammed` reports ECM coverage on own units and identified contacts covered by our emitters. It does not report a radar outage. `jam_bearings_true_deg` gives directions to sources: `own_sensors` comes from the stock own-unit arcs and carries their sample time; `estimated_from_own_emitter` uses the snapshot's live plotted fix and an own emitter's position. `electronic_warfare.jamming` marks a contact recently reported by our ESM as a source of incoming jamming. A bearing-only source stays bearing-only. Use the normal report or updates to check coverage after `jam_point`.
+`electronic_warfare.jammed` reports ECM coverage on own units and identified contacts covered by our emitters. It does not report a radar outage. `jam_bearings_true_deg` gives directions to sources: `own_sensors` comes from the stock own-unit arcs and carries their sample time; `estimated_from_own_emitter` uses the snapshot's live plotted fix and an own emitter's position. `electronic_warfare.jamming` marks a contact recently reported by our ESM as a source of incoming jamming. A bearing-only source stays bearing-only. Use the normal report or updates to check coverage after `jam`.
 
 The host uses the bundled land chart to select moving surface ships within about 20 nmi of shore for native `course_terrain` sampling. Offshore the field is omitted; absence does not mean clearance. If the chart is unavailable, moving surface ships use native sampling. The bridge checks 10 nmi ahead along actual motion. Only `land_ahead` wakes the owner, with the approximate distance, intersection and sample time. `unknown` is not a clear path; `clear` means only that the sampled points were water. Requested terrain maps and waypoint land checks work anywhere.
 
@@ -142,30 +142,30 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `op` | Additional fields |
 | --- | --- |
 | `attack_track` | `track_id`; Sea Power chooses the weapon. |
-| `engage_track` | `track_id`, fitted `weapon_id`, and `rounds` (1–32, or 1 for one native gun firing window). |
-| `engage_point` | `destination`, fitted point-compatible `weapon_id`, and `rounds` (same bounds). |
-| `deploy_store` | `weapon_id` for one supported untargeted expendable. |
-| `set_unit_speed` | `speed_knots`; `movement_scope: "formation"` on a leader. |
-| `set_vertical_preset` | `action`: `set_height` or `set_depth`; `preset_id`. |
+| `engage_track` | `track_id`, fitted `weapon_id`, and optional `rounds` (defaults to 1; 1–32, or 1 for one native gun firing window). Up to 7 concurrent engagements per unit. |
+| `engage_point` | `destination`, fitted point-compatible `weapon_id`, and optional `rounds` (defaults to 1; same bounds). |
+| `deploy_store` | `weapon_id` for one supported untargeted expendable (chaff requires a ready mount). |
+| `set_unit_speed` | `speed_knots`; optional `movement_scope` (defaults to the unit's `speed_scope`). |
+| `set_vertical_preset` | Optional `action` (`set_height` or `set_depth`, inferred from unit type); `preset_id`. Updates queued waypoint heights/depths too. |
 | `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
 | `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters; `off` only clears EMCON without re-enabling sensors. `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
-| `set_submarine_mast` | `action`: `raise` or `lower`. |
+| `set_submarine_mast` | `action`: `raise` or `lower` (enforces reported periscope depth and max speed limits). |
 | `set_sensor_power` | `setting_id`; `state`: `on` or `off`. |
 | `set_radar_role` | `role`: `radar-air-search` or `radar-surface-search`; `state`: `on` or `off`. |
 | `set_sonar_mode` | `setting_id`; `mode`: `on`/`off` for the active-sonar group, or `active`/`passive` for a device. |
 | `set_sonobuoy_mode` | `mode`: `above_layer`, `below_layer`, or `intermittent`, from the aircraft's `sonobuoy_mode_choices`. Confirm the aircraft-wide setting in `observed_sonobuoy_mode`; it remains in effect for later releases. |
 | `set_towed_array` | `system_id`; `state`: `deploy` or `retract`. |
-| `jam_point` | `destination`: a point reference. |
-| `radio_identify` | `track_ids`: one to eight distinct current tracks. |
-| `visual_identify` | `track_id`: a current positioned track. |
+| `jam` | Either `track_id` (positioned track, dynamically tracked) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
+| `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced player unit (ship, airborne aircraft, surfaced sub) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. |
+| `visual_identify` | `track_id`: a current positioned track (mobile units only). |
 | `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
-| `return_to_base` | Start stock recovery now. Recovery blocks new routes and can reset weapons posture. |
+| `return_to_base` | Start stock recovery now (optional `base_actor_id` to divert/rebase to an alternate friendly carrier or airfield; defaults to home base or a compatible alternate if home base is destroyed). Recovery blocks new routes and can reset weapons posture. |
 | `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; check `navigation_scope` before replanning. |
 | `return_to_station` | Address an eligible formation follower to replace its route with a native station approach. |
 | `refuel` | `tanker_id`: owned compatible airborne tanker (receiver must advertise `refuel` before `BingoFuel`). |
 | `release_route` | Optional `route_id`: exact owned navigation task ID from `active_tasks` to verify a match; omit to release the current owned route. |
-| `release_engagement` | `task_id`: exact owned engagement in `active_tasks`. |
+| `release_engagement` | Optional `task_id`: exact owned engagement in `active_tasks`; omit if the unit has only one active engagement. |
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
 

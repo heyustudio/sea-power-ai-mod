@@ -20,9 +20,12 @@ public sealed class NativePlatformControls
     private readonly NativeSensorModes sensorModes;
     private readonly NativeRadarRoles radarRoles;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
+    private readonly Type landUnit,aircraft,helicopter;
+    private readonly Member aircraftInFlight,helicopterInFlight;
     private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
     private readonly MethodInfo setOrderValue;
+    private readonly MethodInfo? setOrder;
     private readonly object identify;
     private readonly Member ecm,inoperable,ecmParams,ecmType;
     private readonly object noOrder;
@@ -53,6 +56,9 @@ public sealed class NativePlatformControls
         setEmcon=actor.GetMethod("setEMCON",new[]{typeof(bool),typeof(bool)})!;
         enable=sensor.GetMethod("Enable",new[]{typeof(bool),typeof(bool)})!;disable=sensor.GetMethod("Disable",new[]{typeof(bool)})!;
         if (knots==null || setSpeed==null || setTelegraph==null || setEmcon==null || enable==null || disable==null) throw new MissingMethodException("platform_controls");
+        landUnit=game.GetType("SeaPower.LandUnit",true)!;
+        aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
+        aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
         visualSensors=Bind(parameters.ValueType,"_visualSensors");ecmSystems=Bind(parameters.ValueType,"_ecmSystems");
         Type jammer=ecmSystems.ValueType.GetGenericArguments()[0];inoperable=Bind(system,"Inoperable");
         ecm=Bind(jammer,"_ecm");ecmParams=Bind(ecm.ValueType,"_ep");ecmType=Bind(ecmParams.ValueType,"_type");
@@ -67,6 +73,7 @@ public sealed class NativePlatformControls
         makePoint=geo.GetConstructor(new[]{typeof(double),typeof(double),typeof(double)}) ?? throw new MissingMethodException("platform_geo_point");
         jamAtPoint=game.GetType("SeaPower.JamTask",true)!.GetConstructor(new[]{actor,actor,geo,typeof(bool),typeof(bool)}) ?? throw new MissingMethodException("native_jam_point");
         setOrderValue=orderValue.ValueType.GetMethod("SetOrderValue",new[]{orderType.ValueType,actor,geo}) ?? throw new MissingMethodException("native_order_value");
+        setOrder=orderValue.ValueType.GetMethod("setOrder",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{orderType.ValueType,actor,geo,typeof(bool)},null);
         // This is the per-emitter method called by the stock unit-wide stop.
         ceaseJamming=ecm.ValueType.GetMethod("ceaseOffensiveJam",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null) ?? throw new MissingMethodException("native_cancel_jamming");
     }
@@ -184,10 +191,19 @@ public sealed class NativePlatformControls
         }
         return applied;
     }
+    private bool CanMoveForVisualId(object actor)=>!landUnit.IsInstanceOfType(actor) &&
+        (helicopter.IsInstanceOfType(actor) ? (bool)helicopterInFlight.Read(actor)! :
+         aircraft.IsInstanceOfType(actor) ? (bool)aircraftInFlight.Read(actor)! : true);
     private object? Order(object actor)=>currentOrder.Read(actor) is object order ? orderValue.Read(order) : null;
     private bool HasVisualOrder(object actor)=>Order(actor) is object order && Equals(orderType.Read(order),identify);
-    private bool CanIdentify(object actor,object? order)=>order!=null && orderType.Read(order) is object type && (Equals(type,noOrder)||Equals(type,identify)) &&
+    private bool CanIdentify(object actor,object? order)=>order!=null && CanMoveForVisualId(actor) &&
+        orderType.Read(order) is object type && (Equals(type,noOrder)||Equals(type,identify)) &&
         parameters.Read(actor) is object p && visualSensors.Read(p) is IList visual && visual.Count>0;
+    private void ApplyOrder(object order,object kind,object? target,object position)
+    {
+        if (setOrder!=null) setOrder.Invoke(order,new[]{kind,target,position,(object)false});
+        else setOrderValue.Invoke(order,new[]{kind,target,position});
+    }
     private IList? Emitters(object actor)=>parameters.Read(actor) is object p ? ecmSystems.Read(p) as IList : null;
     private object? OffensiveController(object emitter)=>ecm.Read(emitter) is object controller && ecmParams.Read(controller) is object config &&
         Convert.ToInt32(ecmType.Read(config),CultureInfo.InvariantCulture) is 1 or 2 ? controller : null;
@@ -215,6 +231,12 @@ public sealed class NativePlatformControls
     {
         if (!CanJam(actor)) return false;
         jamAtPoint.Invoke(new[]{actor,null,point,(object)false,true});
+        return true;
+    }
+    private bool StartTrackJam(object actor,object target,object point)
+    {
+        if (!CanJam(actor)) return false;
+        jamAtPoint.Invoke(new[]{actor,target,point,(object)false,true});
         return true;
     }
     private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
@@ -269,7 +291,7 @@ public sealed class NativePlatformControls
         if (command.SettingId=="cancel-action")
         {
             if (value=="visual_identify" && HasVisualOrder(actor))
-                setOrderValue.Invoke(Order(actor),new[]{noOrder,null,makePoint.Invoke(new object[]{0d,0d,0d})});
+                ApplyOrder(Order(actor)!,noOrder,null,makePoint.Invoke(new object[]{0d,0d,0d}));
             else if (value=="jam") {if (!CheckActiveJams(actor,stop:true)) {reason="no_matching_owned_action";return false;}}
             else {reason="no_matching_owned_action";return false;}
         }
@@ -287,11 +309,17 @@ public sealed class NativePlatformControls
             if (!CanIdentify(actor,order)) {reason="native_visual_identification_unavailable";return false;}
             if (!source.TryResolveReportedContact(command.SceneGeneration,command.TrackId!,out var plot,out var estimate,out _) || !(contactTarget.Read(plot) is object target))
             {reason="native_visual_contact_unavailable";return false;}
-            setOrderValue.Invoke(order,new[]{identify,target,Position(estimate!)});
+            ApplyOrder(order!,identify,target,Position(estimate!));
         }
         else if (command.SettingId=="jam-point")
         {
             if (!StartPointJam(actor,Position(command.Waypoints![0]))) {reason="native_jammer_unavailable";return false;}
+        }
+        else if (command.SettingId=="jam-track")
+        {
+            if (!source.TryResolveReportedContact(command.SceneGeneration,command.TrackId!,out var plot,out var estimate,out _) || !(contactTarget.Read(plot) is object target))
+            {reason="native_jam_contact_unavailable";return false;}
+            if (!StartTrackJam(actor,target,Position(estimate!))) {reason="native_jammer_unavailable";return false;}
         }
         else if (command.SettingId=="weapons")
         {
@@ -305,7 +333,7 @@ public sealed class NativePlatformControls
         }
         else if (command.SettingId=="snorkel")
         {
-            if (!sensorModes.TrySetSnorkel(actor,value)) {reason="native_snorkel_setting_unavailable";return false;}
+            if (!sensorModes.TrySetSnorkel(actor,value,out reason)) return false;
         }
         else if (radarRoles.Handles(command.SettingId))
         {

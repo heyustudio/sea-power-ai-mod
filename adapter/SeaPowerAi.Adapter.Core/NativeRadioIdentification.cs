@@ -16,8 +16,8 @@ public sealed class NativeRadioIdentification
 {
     public const string Mode="finite-radio-identification-v1";
     private readonly NativePlayerObservationSource source;
-    private readonly Type vessel,submarine,biologic;
-    private readonly Member controllable,hasControl,target,altitude,ai,compliance,transform,position,los;
+    private readonly Type vessel,submarine,biologic,aircraft,helicopter;
+    private readonly Member controllable,hasControl,destroyed,aircraftInFlight,helicopterInFlight,target,altitude,ai,compliance,transform,position,los;
     private readonly MethodInfo isUnit,submerged,lineOfSight,commPosition,horizon,terrainAltitude,distance,reveal;
     private int issued;
     private readonly HashSet<object> attempted=new HashSet<object>(NativePlayerObservationSource.IdentityComparer.Instance);
@@ -28,7 +28,10 @@ public sealed class NativeRadioIdentification
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,utils=game.GetType("SeaPower.Utils",true)!,radar=game.GetType("SeaPower.RadarCalculator",true)!;
         vessel=game.GetType("SeaPower.Vessel",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;biologic=game.GetType("SeaPower.Biologic",true)!;
-        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");target=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
+        aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
+        aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
+        target=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
         altitude=Bind(actor,"VisibleAltitude");ai=Bind(actor,"_ai");compliance=Bind(ai.ValueType,"CurrentCompliance");
         transform=Bind(actor,"transform");position=Bind(transform.ValueType,"position");
         isUnit=Method(actor,"isUnit",false);submerged=Method(actor,"isSubmerged",false);
@@ -42,19 +45,22 @@ public sealed class NativeRadioIdentification
     private static MethodInfo Method(Type type,string name,bool isStatic,params Type[] args)=>
         type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|(isStatic ? BindingFlags.Static : BindingFlags.Instance),null,args,null)
             ?? throw new MissingMethodException("radio_"+name);
+    private bool AirborneOrNotAir(object actor)=>helicopter.IsInstanceOfType(actor) ? (bool)helicopterInFlight.Read(actor)! :
+        aircraft.IsInstanceOfType(actor) ? (bool)aircraftInFlight.Read(actor)! : true;
     private object? Caller(long scene,string actorId)
     {
         if (!source.RadioIdentificationEnabled || !source.CommandsSurfaceActor(scene,actorId)) return null;
         object? actor=source.ResolveControlledActor(scene,actorId);
-        return actor!=null && vessel.IsInstanceOfType(actor) && !submarine.IsInstanceOfType(actor) &&
-            (bool)controllable.Read(actor)! && (bool)hasControl.Read(actor)! && (bool)isUnit.Invoke(actor,null)! ? actor : null;
+        if (actor==null || (bool)destroyed.Read(actor)! || !(bool)controllable.Read(actor)! || !(bool)hasControl.Read(actor)! || !(bool)isUnit.Invoke(actor,null)!) return null;
+        if (!BatchMode) return vessel.IsInstanceOfType(actor) && !submarine.IsInstanceOfType(actor) ? actor : null;
+        return AirborneOrNotAir(actor) && !(bool)submerged.Invoke(actor,null)! ? actor : null;
     }
     public bool CanRequest(long scene,string actorId)=>(BatchMode || issued==0) && Caller(scene,actorId)!=null;
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         if (!source.RadioIdentificationEnabled) return;
         foreach (var actor in observation.OwnUnits)
-            if (actor.Kind==UnitKind.Surface && source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))
+            if ((BatchMode ? actor.Kind!=UnitKind.Unknown : actor.Kind==UnitKind.Surface) && source.CommandsSurfaceActor(observation.SceneGeneration,actor.ActorId))
             {
                 bool eligible=CanRequest(observation.SceneGeneration,actor.ActorId);
                 actor.RadioIdentify=new ActionCapability {Availability=eligible ? Availability.Eligible : Availability.Unavailable,
@@ -86,9 +92,9 @@ public sealed class NativeRadioIdentification
         try
         {
             object? recipient=target.Read(vehicle);
-            if (BatchMode && recipient!=null && !attempted.Add(recipient))
+            if (BatchMode && recipient!=null && attempted.Contains(recipient))
             {outcome=RadioIdentificationOutcome.AlreadyAttempted;reason="radio_identification_completed";return true;}
-            if (!BatchMode || recipient!=null) issued++;
+            if (!BatchMode) issued++;
             if (recipient==null || ReferenceEquals(recipient,caller) || (bool)submerged.Invoke(caller,null)! || (bool)submerged.Invoke(recipient,null)!)
                 outcome=RadioIdentificationOutcome.Unavailable; // Do not expose a hidden recipient-state reason.
             else if (!(bool)los.Read(lineOfSight.Invoke(null,new[] {caller,recipient,altitude.Read(caller)}))!) outcome=RadioIdentificationOutcome.CommunicationFailed;
@@ -100,6 +106,8 @@ public sealed class NativeRadioIdentification
                     outcome=RadioIdentificationOutcome.CommunicationFailed;
                 else
                 {
+                    // Record the attempt only once the hail actually reaches the target (in LOS and horizon range).
+                    if (BatchMode) {attempted.Add(recipient);issued++;}
                     // Same native ordering: the caller may be disclosed before any reply.
                     if ((bool)isUnit.Invoke(recipient,null)!) reveal.Invoke(null,new[] {recipient,caller,"Comms",3});
                     object? controller=biologic.IsInstanceOfType(recipient) ? null : ai.Read(recipient);

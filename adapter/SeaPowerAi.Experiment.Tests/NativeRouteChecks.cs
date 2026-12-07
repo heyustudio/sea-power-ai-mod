@@ -719,5 +719,86 @@ internal static class NativeRouteChecks
         var detach=Change("detach-leader","detach-formation",2,2,new[]{ids[2],ids[3],ids[4],ids[5]},Array.Empty<string>());
         detach.TargetActorId=null;detach.TargetFormationRoster=null;
         Check(Apply(detach).Stage==FeedbackStage.Completed&&a.Formation==null&&g.LeaderStation?.UnitObject==b,"leader can detach, leaving a native successor");
+
+        // Route parity: AEW orbit / MoveToEngage admit routes; no-op false on unfitted waypoint sensors is ignored;
+        // return-to-base supports explicit alternate friendly deck and auto-fallback when home base is destroyed.
+        var aew=new SeaPower.Aircraft {ActiveSonarFitted=false};aew.StateMachine.CurrentState=new AircraftStates.AirborneEarlyWarningOrbit();
+        var harm=new SeaPower.Ammunition();harm._ap._type=SeaPower.Ammunition.Type.Missile;harm._ap._guidanceType=SeaPower.AmmunitionParameters.GuidanceType.AntiRadiationHoming;
+        aew.AmmunitionNameToAmmunitionDictionary.Add("agm88",harm);aew.AmmunitionAmountDictionary.Add("agm88",2);
+        var samTrack=(SeaPower.Vehicle)world.PlottingTable.Vehicles[0]!;var samTarget=new SeaPower.LandUnit {Owned=false};
+        samTrack.AllowExecutionTargetRead=true;samTrack.ExecutionTarget=samTarget;
+        var homeDeck=new SeaPower.Vessel();homeDeck._obp._flightDeck=new SeaPower.DeckQueueFixture();
+        var altDeck=new SeaPower.Vessel();altDeck._obp._flightDeck=new SeaPower.DeckQueueFixture();
+        aew.HomeBase=homeDeck;
+        world._taskforceUnits.Add(aew);world._taskforceUnits.Add(homeDeck);world._taskforceUnits.Add(altDeck);
+        var pControls=new NativePlatformControls(game,source);var companion=new NativeCompanionOrders(game,source);pControls.Companion=companion;
+        var eng2=new NativeSurfaceEngagement(game,source);
+        var pBroker=new SurfaceCommandBroker(nav,eng2,controls:pControls);
+        ObservationEnvelope Snap2()
+        {
+            var r=source.Capture(wall).Observation!;pControls.ProjectCapabilities(r);nav.ProjectCapabilities(r);eng2.ProjectCapabilities(r);companion.Project(r,nav);pBroker.Retain(r,wall);wall+=10;return r;
+        }
+        CommandFeedback Send2(CommandEnvelope cmd)
+        {
+            var q=pBroker.Submit(ContractJson.Encode(cmd),wall-9);if(q.Stage==FeedbackStage.Rejected)return q;
+            Check(pBroker.ApplyNext(wall-8),"apply parity route command");pBroker.TryTakeFeedback(out var fb);return fb!;
+        }
+        var r2=Snap2();
+        string aewId=r2.OwnUnits[^3].ActorId,altId=r2.OwnUnits[^1].ActorId;
+        string harmId=r2.OwnUnits[^3].SurfaceWeapons!.Entries[0].WeaponId;
+        Check(r2.OwnUnits[^3].Navigation.Availability==Availability.Eligible,"AEW orbit aircraft admits commander routes");
+        var aewRoute=SurfaceCommandBrokerChecks.Command(r2,"aew-plan");aewRoute.ActorId=aewId;aewRoute.Waypoints=null;
+        aewRoute.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.1,LongitudeDegrees=30.1},ActiveSonar=false}};
+        Check(Send2(aewRoute).Stage==FeedbackStage.TaskAdmitted&&aew.CommandPosition!=null,"no-op false on unfitted sensor accepted and AEW orbit publishes CommandPosition");
+        var badSensor=SurfaceCommandBrokerChecks.Command(Snap2(),"aew-bad-sensor");badSensor.ActorId=aewId;badSensor.Waypoints=null;
+        badSensor.TargetTaskId=nav.Inspect(aewId).TaskId;badSensor.ReplaceActiveLeg=true;
+        badSensor.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.2,LongitudeDegrees=30.2},ActiveSonar=true}};
+        Check(Send2(badSensor).ReasonCode=="native_route_setting_not_fitted","turning ON an unfitted waypoint sensor still rejects");
+        // SEAD AntiRadiationHoming attack waypoint succeeds via fallback even when SetAttackAtWaypointTask rejects due to current ESM distance.
+        aew.RefuseAttackTask=true;
+        var seadPlan=SurfaceCommandBrokerChecks.Command(Snap2(),"sead-plan");seadPlan.ActorId=aewId;seadPlan.Waypoints=null;
+        seadPlan.TargetTaskId=nav.Inspect(aewId).TaskId;seadPlan.ReplaceActiveLeg=true;
+        seadPlan.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.3,LongitudeDegrees=30.3},Attack=new NativeWaypointAttack {TrackId=r2.Contacts[0].TrackId,WeaponId=harmId,Rounds=2}}};
+        var seadFb=Send2(seadPlan);
+        Check(seadFb.Stage==FeedbackStage.TaskAdmitted&&aew._userRoot.outConnections.Count==1&&
+            ((NodeCanvas.BehaviourTrees.ActionNode)aew._userRoot.outConnections[0].targetNode).task is SeaPower.AttackAtWaypoint seadTask&&
+            ReferenceEquals(seadTask._targetObject,samTarget)&&seadTask._ammunitionName=="agm88"&&seadTask._salvo==2,
+            "SEAD AntiRadiationHoming attack waypoint succeeds via fallback: "+seadFb.ReasonCode);
+        // Genuinely incompatible weapon returns weapon_incompatible_with_target.
+        samTarget.RangeCompatible=false;
+        var badTarget=SurfaceCommandBrokerChecks.Command(Snap2(),"bad-target-plan");badTarget.ActorId=aewId;badTarget.Waypoints=null;
+        badTarget.TargetTaskId=nav.Inspect(aewId).TaskId;badTarget.ReplaceActiveLeg=true;
+        badTarget.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.4,LongitudeDegrees=30.4},Attack=new NativeWaypointAttack {TrackId=r2.Contacts[0].TrackId,WeaponId=harmId,Rounds=1}}};
+        var badTargetFb=Send2(badTarget);
+        Check(badTargetFb.Stage==FeedbackStage.Rejected&&badTargetFb.RouteAdmissionFailure?.Detail=="weapon_incompatible_with_target",
+            "genuinely incompatible weapon reports weapon_incompatible_with_target: "+badTargetFb.RouteAdmissionFailure?.Detail);
+        aew.RefuseAttackTask=false;samTarget.RangeCompatible=true;
+        // MoveToEngage also admits replacing the active route (previously failed with native_active_leg_not_editable).
+        aew.StateMachine.CurrentState=new AircraftStates.MoveToEngage();
+        var mtePlan=SurfaceCommandBrokerChecks.Command(Snap2(),"mte-plan");mtePlan.ActorId=aewId;mtePlan.Waypoints=null;
+        mtePlan.TargetTaskId=nav.Inspect(aewId).TaskId;mtePlan.ReplaceActiveLeg=true;
+        mtePlan.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.5,LongitudeDegrees=30.5}}};
+        Check(Send2(mtePlan).Stage==FeedbackStage.TaskAdmitted,"MoveToEngage aircraft admits replacing active route");
+        // Explicit RTB with current home base actor_id succeeds even though native CanAcceptAircraft rejects same-base rebase.
+        string homeId=r2.OwnUnits[^2].ActorId;
+        var rtbHome=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-home");rtbHome.ActorId=aewId;rtbHome.Kind=CommandKind.SetPlatformSetting;rtbHome.Waypoints=null;
+        rtbHome.NavigationPolicy=NavigationPolicy.Unspecified;rtbHome.SettingId="return-to-base";rtbHome.SettingValue="start";rtbHome.TargetActorId=homeId;
+        Check(Send2(rtbHome).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,homeDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,homeDeck),
+            "return-to-base with explicit current home base_actor_id succeeds");
+        aew.CurrentOrder.Value=new SeaPower.Order();
+        // Explicit alternate RTB diverts and rebases to altDeck.
+        var rtbAlt=SurfaceCommandBrokerChecks.Command(Snap2(),"rtb-alt");rtbAlt.ActorId=aewId;rtbAlt.Kind=CommandKind.SetPlatformSetting;rtbAlt.Waypoints=null;
+        rtbAlt.NavigationPolicy=NavigationPolicy.Unspecified;rtbAlt.SettingId="return-to-base";rtbAlt.SettingValue="start";rtbAlt.TargetActorId=altId;
+        Check(Send2(rtbAlt).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,altDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,altDeck),
+            "return-to-base with explicit base_actor_id rebases and diverts to alternate deck");
+        // When home base is destroyed, default RTB falls back to an undamaged compatible deck.
+        aew.CurrentOrder.Value=new SeaPower.Order();aew.HomeBase=homeDeck;homeDeck.IsDestroyed=true;
+        var r3=Snap2();
+        Check(Array.IndexOf(r3.OwnUnits[^3].TacticalState?.NativeActions??Array.Empty<string>(),"return_to_base")>=0,
+            "return_to_base remains advertised via alternate deck when home base is destroyed");
+        var rtbFallback=SurfaceCommandBrokerChecks.Command(r3,"rtb-fallback");rtbFallback.ActorId=aewId;rtbFallback.Kind=CommandKind.SetPlatformSetting;rtbFallback.Waypoints=null;
+        rtbFallback.NavigationPolicy=NavigationPolicy.Unspecified;rtbFallback.SettingId="return-to-base";rtbFallback.SettingValue="start";
+        Check(Send2(rtbFallback).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,altDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,altDeck),
+            "default return-to-base falls back to live alternate deck when home base is destroyed");
     }
 }

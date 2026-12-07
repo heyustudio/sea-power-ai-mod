@@ -10,7 +10,7 @@ const actions:Record<string,string>={
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
-  jam_point:'Jam area',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
+  jam:'Jam',jam_point:'Jam area',jam_track:'Jam contact',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
   launch:'Launch standby aircraft',authorize_launch:'Authorize prepared launch',cancel_launch:'Cancel pending launch',
   force_recover_launch:'Force Recover aircraft',
   inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',

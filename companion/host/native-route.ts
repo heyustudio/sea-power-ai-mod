@@ -7,14 +7,15 @@ import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
 const tankerId=reportedId('Actor id of a compatible owned airborne tanker with can_tanker.');
+const baseActorId=reportedId('Optional alternate operational friendly carrier or airfield actor_id. Defaults to home base.');
 const weaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 const subDepthBands=['surface','periscope','shallow','above_layer','below_layer','deep','very_deep'] as const;
-const salvo={weapon_id:weaponId,rounds:num({minimum:1,maximum:32,multipleOf:1}),
+const salvo={weapon_id:weaponId,rounds:opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1.'})),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({track_id:opt(trackId),point:opt(pointRef),...salvo},
   {description:'Provide one target: track_id or point. Formation attacks require a non-local control mode.'});
-const returnToBase=lit('return_to_base',{description:'Start recovery. New routes are blocked during recovery.'});
+const returnToBase=lit('return_to_base',{description:'Start recovery (defaults to home base, or pass base_actor_id for an alternate friendly deck/airfield). New routes are blocked during recovery.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
 const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
 const waypoint=obj({
@@ -24,6 +25,8 @@ const waypoint=obj({
   vertical:opt(oneOf(subDepthBands,{description:'Submarine depth band only; use altitude_ft for aircraft.'})),
   emcon:opt(bool({description:'On arrival: true silences sensors (and retracts towed/dipping sonar); false does nothing.'})),
   air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),
+  towed_sonar:opt(bool({description:'Deploy (true) or retract (false) fitted towed/dipping sonar on arrival.'})),
+  towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400,description:'Optional duration in seconds when towed_sonar is true.'})),
   posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
   attack:opt(attack),
   finish:opt(oneOf(['return_to_base','refuel'],{description:'Final-leg arrival order: return_to_base starts recovery (blocks new routes); refuel requires tanker_id before BingoFuel.'})),
@@ -33,12 +36,12 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponI
   {description:'Unit-scope aircraft with sonobuoy_line option; approach and each drop count toward the 8-leg limit.'})});
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,
-  movement_scope:opt(oneOf(movementScopes,{description:'Use formation on a leader; otherwise use navigation_scope. Roster changes invalidate plans submitted to the previous roster.'})),
+  movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s navigation_scope (formation for a leader, unit otherwise). Roster changes invalidate plans submitted to the previous roster.'})),
   keep_active_leg:opt(bool({description:'Revise only the unstarted legs of an existing commander route. Keep its active leg, or pass legs: [] to clear just its unstarted legs.'})),
   legs:arr(leg,{maxItems:8,description:'Replaces the unit’s user-order queue unless keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
   loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, or sonobuoy_line).'}))});
 export const movementActions=[
-  obj({op:returnToBase}),
+  obj({op:returnToBase,base_actor_id:opt(baseActorId)}),
   obj({op:returnToStation}),
   obj({op:lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. Set posture after cancel_rtb.'})}),
   obj({op:refuel,tanker_id:tankerId}),
@@ -66,6 +69,8 @@ export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan{
       throw Error(`Leg ${n}: attack requires exactly one target: track_id or point`);
     if(entry.vertical!==undefined&&entry.altitude_ft!==undefined)
       throw Error(`Leg ${n}: specify at most one of altitude_ft (aircraft) or vertical (submarine depth band)`);
+    if(entry.towed_duration_s!==undefined&&entry.towed_sonar!==true)
+      throw Error(`Leg ${n}: towed_duration_s requires towed_sonar: true`);
     if(entry.finish==='refuel'&&!entry.tanker_id)throw Error(`Leg ${n}: finish: refuel requires tanker_id`);
     if(entry.finish!=='refuel'&&entry.tanker_id!==undefined)throw Error(`Leg ${n}: tanker_id is only allowed when finish is refuel`);
     if(a.loop&&(entry.attack!==undefined||entry.finish!==undefined))
@@ -77,7 +82,7 @@ export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.inc
 
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;
-  const sensors=Array.isArray(unit.native_waypoint_sensors)?unit.native_waypoint_sensors.filter((s:string)=>s!=='towed_sonar'):null;
+  const sensors=Array.isArray(unit.native_waypoint_sensors)?unit.native_waypoint_sensors:null;
   const weapons=report.weapons?Object.values(report.weapons as Record<string,Row>):[];
   return {speed:true,vertical:sub?[...subDepthBands]:null,altitude_ft:air,
     sensors,posture:report.can_set_doctrine??false,
@@ -87,6 +92,7 @@ export function nativeWaypointOptions(unit:Row,report:Row){
 
 export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody{
   const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);if(!unit)throw Error('Unit not currently owned');
+  const effectiveScope=a.movement_scope??movementScope(unit)??undefined;
   const existing=unit.owned_tasks?.find((t:Row)=>t.kind===1)?.task_id as string|undefined;
   let routeId:string|undefined,replaceActive=false;
   if(a.keep_active_leg){
@@ -104,7 +110,7 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
   for(const entry of a.legs){
     if('sonobuoy_line' in entry){
       const {start,end,weapon_id,spacing_nmi}=entry.sonobuoy_line;
-      if(![3,4].includes(unit.kind)||a.movement_scope==='formation'||movementScope(unit)!=='unit'||fitted(weapon_id)?.weapon_type!=='Sonobuoy')
+      if(![3,4].includes(unit.kind)||effectiveScope==='formation'||movementScope(unit)!=='unit'||fitted(weapon_id)?.weapon_type!=='Sonobuoy')
         throw Error('A sonobuoy line requires a fitted buoy on an eligible unit-scope aircraft');
       const from=fix(start),drops=sonobuoyDropPoints(from,fix(end),spacing_nmi,8-expanded.length-1);
       expanded.push({point:from},...drops.map(point=>({point,attack:{point,weapon_id,rounds:1}})));
@@ -119,18 +125,18 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     if(rest.altitude_ft!==undefined&&![3,4].includes(unit.kind))throw Error('altitude_ft applies only to aircraft');
     if(rest.vertical!==undefined&&unit.kind!==2)throw Error('vertical applies only to submarines; use altitude_ft for aircraft');
     if(attack){
-      const item=fitted(attack.weapon_id);
+      const item=fitted(attack.weapon_id),rounds=attack.rounds??1;
       if(!item)throw Error('Waypoint weapon is not in this unit’s fitted inventory');
       if(item.weapon_type==='Sonobuoy'){
-        const count=(buoys.get(attack.weapon_id)??0)+attack.rounds;
+        const count=(buoys.get(attack.weapon_id)??0)+rounds;
         if(!(count<=item.available_rounds))throw Error('Queued sonobuoy drops exceed the fitted stock');
         buoys.set(attack.weapon_id,count);
       }
-      if(attack.track_id!==undefined){track(attack.track_id);payload=attack;}
-      else {if(!item.accepts_point)throw Error('Waypoint weapon requires a target');payload={...attack,point:fix(attack.point)};}
+      if(attack.track_id!==undefined){track(attack.track_id);payload={...attack,rounds};}
+      else {if(!item.accepts_point)throw Error('Waypoint weapon requires a target');payload={...attack,rounds,point:fix(attack.point)};}
     }
     return {...rest,point:fix(leg.point),...(payload?{attack:payload}:{})};
   });
-  return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...(replaceActive?{replace_active_leg:true as const}:{}),...wireMovementScope(a.movement_scope),
+  return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...(replaceActive?{replace_active_leg:true as const}:{}),...wireMovementScope(effectiveScope),
     ...(roster?{formation_roster:roster}:{}),...(routeId?{target_task_id:routeId}:{})};
 }

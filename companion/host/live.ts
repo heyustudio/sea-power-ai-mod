@@ -7,7 +7,7 @@ import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts'
 import {updateChat,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace,saveGeneratedOpening,savedGeneratedOpening} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
-import {canReturnToStation,requireMovementScope,wireMovementScope,type FlightPattern,type FlightSpacing,type FormationStationOffset,type MovementScope} from './formation.ts';
+import {canReturnToStation,movementScope,requireMovementScope,wireMovementScope,type FlightPattern,type FlightSpacing,type FormationStationOffset,type MovementScope} from './formation.ts';
 import {canCancelRtb,canReturnToBase} from './recovery.ts';
 import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
@@ -35,7 +35,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-35';
+export const bridgeRevision='companion-36';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -195,11 +195,16 @@ export class LiveSession extends EventEmitter{
     if(!fixed)throw Error('Jam point requires valid coordinates or a current published point');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-point',setting_value:'start',waypoints:[fixed]});
   }
+  jamTrack(session:string,actor:string,track:string,thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-track',track_id:track,setting_value:'start'});
+  }
   cancelAction(session:string,actor:string,action:'visual_identify'|'jam',thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-action',setting_value:action});
   }
   setUnitSpeed(session:string,actor:string,knots:number,thread:string,linkId:string,scope?:MovementScope){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots,...wireMovementScope(scope)});
+    const unit=this.snapshot?.own_units.find((u:Row)=>u.actor_id===actor);
+    const effective=scope??(unit?movementScope(unit)??undefined:undefined);
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:2,speed_knots:knots,...wireMovementScope(effective)});
   }
   setVerticalPreset(session:string,actor:string,action:VerticalAction,preset:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:verticalSetting[action],setting_value:preset});
@@ -234,8 +239,8 @@ export class LiveSession extends EventEmitter{
   returnToStation(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
   }
-  returnToBase(session:string,actor:string,thread:string,linkId:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start'});
+  returnToBase(session:string,actor:string,thread:string,linkId:string,baseActorId?:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-base',setting_value:'start',...(baseActorId?{target_actor_id:baseActorId}:{})});
   }
   cancelRtb(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-rtb',setting_value:'start'});
@@ -263,6 +268,7 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
     {kind:7;setting_id:'jam-point';setting_value:'start';waypoints:[Point]}|
+    {kind:7;setting_id:'jam-track';track_id:string;setting_value:'start'}|
     {kind:7;setting_id:'cancel-action';setting_value:'visual_identify'|'jam'}|
     {kind:7;setting_id:'emcon';setting_value:EmconState}|
     {kind:7;setting_id:'snorkel';setting_value:SnorkelAction}|
@@ -271,7 +277,8 @@ export class LiveSession extends EventEmitter{
      {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
     {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
     {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
-    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'return-to-base'|'cancel-rtb';setting_value:'start'}|
+    {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'cancel-rtb';setting_value:'start'}|
+    {kind:7;setting_id:'return-to-base';setting_value:'start';target_actor_id?:string}|
     {kind:7;setting_id:'formation-mode'|'detach-formation'|'disband-formation';setting_value:string;formation_roster:string[]}|
     {kind:7;setting_id:'formation-station';setting_value:'start';formation_roster:string[];formation_station:FormationStationOffset}|
     {kind:7;setting_id:'formation-reform';setting_value:'start';formation_roster:string[];formation_pattern?:FlightPattern;formation_spacing?:FlightSpacing}|
@@ -308,6 +315,9 @@ export class LiveSession extends EventEmitter{
         if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Visual identification requires a current position estimate for this track');
       }else if(body.setting_id==='jam-point'){
         if(!canJam(unit))throw Error('Point jamming unavailable for this unit');
+      }else if(body.setting_id==='jam-track'){
+        if(!canJam(unit))throw Error('Offensive jamming unavailable for this unit');
+        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Contact jamming requires a current position estimate for this track');
       }else if(body.setting_id==='cancel-action'){
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
@@ -341,6 +351,11 @@ export class LiveSession extends EventEmitter{
         if(!canReturnToStation(unit))throw Error('Return to station requires a current follower advertising return_to_station');
       }else if(body.setting_id==='return-to-base'){
         if(!canReturnToBase(unit))throw Error('Stock recovery destination unavailable for this aircraft');
+        if(body.target_actor_id){
+          const base=row.own_units.find((u:Row)=>u.actor_id===body.target_actor_id);
+          if(!base||!base.tactical_state?.flight_deck||base.tactical_state.damage_state==='destroyed')
+            throw Error('Alternate recovery base must be an operational friendly carrier or airfield');
+        }
       }else if(body.setting_id==='cancel-rtb'){
         if(!canCancelRtb(unit))throw Error('This aircraft cannot currently cancel RTB');
       }else if(body.setting_id==='launch-aircraft'){

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {compile,union,type Schema} from '@earendil-works/pi-schema';
-import {actToolArgs} from '../host/theater.ts';
+import {actToolArgs,playerReport,validateActInput} from '../host/theater.ts';
 import {flightDeckToolArgs,validateFlightDeckInput,checkStandbySelection,deckReport} from '../host/deck.ts';
-import {weaponActions} from '../host/native-orders.ts';
+import {storeCommand,weaponActions} from '../host/native-orders.ts';
+import {snorkelReport} from '../host/platform-switches.ts';
 import {movementActions,nativeWaypointOptions,routeCommand,validatePlanInput,waypointToolArgs} from '../host/native-route.ts';
 import {formationToolArgs,validateFormationInput} from '../host/formation.ts';
 import {referenceToolArgs,validateReferenceInput} from '../host/reference.ts';
@@ -48,6 +49,8 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,vertical:'above_layer'}]},
     {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'total'}}]},
+    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store'}}]},
+    {...unit,legs:[{point,towed_sonar:true,towed_duration_s:300}]},
     {...unit,legs:[{sonobuoy_line:{start:point,end:point,weapon_id:'buoy',spacing_nmi:4}}]},
   ],[
     [unit,/legs/],
@@ -69,11 +72,12 @@ test('plan validates routes and movementActions validates immediate movement ord
     [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'per_target'}}]},/expected one of/],
     [{...unit,legs:[{point,attack:{area:point,radius_nmi:5}}]},/attack\/area: unknown field/],
     [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack requires exactly one target: track_id or point/],
-    [{...unit,legs:[{point,towed_sonar:true}]},/towed_sonar: unknown field/],
+    [{...unit,legs:[{point,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
     [{...unit,legs:[{point,visual_track_id:'track-1'}]},/visual_track_id: unknown field/],
   ],validatePlanInput);
   check(union(movementActions),[
     {op:'return_to_base'},
+    {op:'return_to_base',base_actor_id:'carrier-2'},
     {op:'return_to_station'},
     {op:'cancel_rtb'},
     {op:'refuel',tanker_id:'B'},
@@ -87,9 +91,16 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,action:{op:'silent_running',state:'on'}},
     {...unit,action:{op:'cease_fire'}},
     {...unit,action:{op:'formation_cease_fire'}},
+    {...unit,action:{op:'jam',track_id:'track-1'}},
+    {...unit,action:{op:'jam',destination:point}},
+    {...unit,action:{op:'set_vertical_preset',preset_id:'height-1'}},
+    {...unit,action:{op:'release_engagement'}},
+    {...unit,action:{op:'engage_track',track_id:'track-1',weapon_id:'weapon-1'}},
   ],[
     [{...unit,action:{op:'set_silent_running',state:'on'}},/action\/op.*expected one of.*silent_running/],
-  ]);
+    [{...unit,action:{op:'jam'}},/either track_id or destination/],
+    [{...unit,action:{op:'jam',track_id:'track-1',destination:point}},/either track_id or destination/],
+  ],validateActInput);
 });
 
 test('per-loadout max_launch_count is reported and enforced before dispatch',()=>{
@@ -113,7 +124,7 @@ test('per-loadout max_launch_count is reported and enforced before dispatch',()=
 test('aircraft waypoints use altitude_ft while submarines keep vertical depth bands',()=>{
   const airOpts=nativeWaypointOptions({kind:3,native_waypoint_sensors:['air_radar','towed_sonar']},{});
   assert.equal(airOpts.vertical,null);assert.equal(airOpts.altitude_ft,true);
-  assert.deepEqual(airOpts.sensors,['air_radar']);
+  assert.deepEqual(airOpts.sensors,['air_radar','towed_sonar']);
   const subOpts=nativeWaypointOptions({kind:2},{});
   assert.deepEqual(subOpts.vertical,['surface','periscope','shallow','above_layer','below_layer','deep','very_deep']);
   assert.equal(subOpts.altitude_ft,false);
@@ -194,4 +205,35 @@ test('unavailable speed control on a formation leader fails directly without bla
     own_units:[{actor_id:'lead',kind:3,formation_control:2,speed:{availability:1}}]});
   live.playEnabled=true;
   await assert.rejects(()=>live.setUnitSpeed(live.state.session!,'lead',400,'CAP','link','unit'),/Speed control unavailable/);
+});
+
+test('ergonomic defaults and native limits: rounds default, chaff readiness, snorkel limits, alternate RTB base',()=>{
+  const snap={session_id:'link',simulation_s:10,simulation_rate:1,snapshot_sequence:1,
+    contacts:[{track_id:'track-1',location_kind:1,position_estimate:point}],
+    own_units:[{actor_id:'A',kind:1,engage_contact:{availability:2},
+      surface_weapons:{known:true,remaining_request_budget:10,entries:[
+        {weapon_id:'w-missile',weapon_type:'Missile',available_rounds:4,accepts_point:true},
+        {weapon_id:'w-chaff-busy',weapon_type:'Chaff',available_rounds:4,ready_to_launch:false},
+        {weapon_id:'w-chaff-ready',weapon_type:'Chaff',available_rounds:4,ready_to_launch:true},
+      ]}},
+    {actor_id:'sub',kind:2,platform_controls:{settings:[
+      {setting_id:'snorkel',label:'Snorkel mast',value:'lowered',choices:['raise','lower'],maximum_depth_ft:45,maximum_deploy_knots:12}]}},
+    {actor_id:'reloading-ship',kind:1,engage_contact:{availability:2},
+      surface_weapons:{known:true,remaining_request_budget:10,entries:[
+        {weapon_id:'w-chaff-busy',weapon_type:'Chaff',available_rounds:4,ready_to_launch:false},
+      ]}}]};
+  // Optional rounds defaults to 1 on engage_track and engage_point.
+  assert.deepEqual(storeCommand(snap,{op:'engage_track',actor_id:'A',link_id:'link',track_id:'track-1',weapon_id:'w-missile'}),
+    {kind:5,weapon_id:'w-missile',rounds:1,track_id:'track-1'});
+  assert.deepEqual(storeCommand(snap,{op:'engage_point',actor_id:'A',link_id:'link',destination:point,weapon_id:'w-missile'}),
+    {kind:5,weapon_id:'w-missile',rounds:1,waypoints:[point]});
+  // Reloading chaff mount is rejected before dispatch and omitted from available_actions.
+  assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
+  assert.deepEqual(storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-ready'}),
+    {kind:5,weapon_id:'w-chaff-ready',rounds:1});
+  const rep=playerReport(snap);
+  assert.equal(rep.own_units[0].available_actions.includes('deploy_store'),true);
+  assert.equal(rep.own_units[2].available_actions.includes('deploy_store'),false);
+  // Snorkel depth and speed limits appear in snorkelReport.
+  assert.deepEqual(snorkelReport(snap.own_units[1]),{snorkel_choices:['raise','lower'],observed_snorkel:'lowered',snorkel_max_depth_ft:45,snorkel_max_speed_knots:12});
 });

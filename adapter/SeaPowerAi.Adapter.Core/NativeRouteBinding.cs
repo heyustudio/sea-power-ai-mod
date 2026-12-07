@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Reflection;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -24,6 +25,14 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Member airRadar,surfaceRadar,sonar,tow;
         private readonly Parameter speed;
         private readonly FieldInfo towedDuration;
+        private readonly MethodInfo? getAmmo,compatible,createAttack,engageAtWaypointPos,terrainHeight;
+        private readonly Member? ammoParams,guidanceType,launchAltitudes,vecX,vecY,altOffset,launchAltOffset,
+            attackTarget,hasTarget,engageAtPos,triggerRange,salvoTypeField,areaRadiusField,formationAttackField,
+            onlyDetectedField,targetRolesField,targetFiltersField,waypointTolerance,actorFormation,
+            geoLat,geoLon,geoHeight;
+        private readonly ConstructorInfo? makeGeo3;
+        private readonly Parameter? attackPoint,minAltParam,maxAltParam,targetAltParam;
+        private readonly FieldInfo? attackAmmoField;
         private readonly Member[] exists;
         private readonly MethodInfo[] fitted;
         private static readonly string[] sensorNames={"air_radar","surface_radar","active_sonar","towed_sonar"};
@@ -36,6 +45,46 @@ public sealed partial class NativeSurfaceNavigation
             var salvo=game.GetType("SeaPower.EngageTask+SalvoType",true)!;
             attack=actor.GetMethod("SetAttackAtWaypointTask",new[]{typeof(string),actor,geo,geo,typeof(int),visual,salvo,
                 typeof(float),typeof(bool),typeof(bool),typeof(string),typeof(string)}) ?? throw new MissingMethodException("native_attack_waypoint");
+            getAmmo=actor.GetMethod("getAmmunitionByName",new[]{typeof(string)});
+            compatible=actor.GetMethod("DoesAmmoMatchTarget",new[]{typeof(string),actor,typeof(bool)});
+            if (getAmmo!=null)
+            {
+                ammoParams=TryBind(getAmmo.ReturnType,"_ap");
+                if (ammoParams!=null)
+                {
+                    guidanceType=TryBind(ammoParams.ValueType,"_guidanceType");
+                    launchAltitudes=TryBind(ammoParams.ValueType,"_launchAltitudesInUnity");
+                    if (launchAltitudes!=null) {vecX=TryBind(launchAltitudes.ValueType,"x");vecY=TryBind(launchAltitudes.ValueType,"y");}
+                    engageAtWaypointPos=actor.GetMethod("EngageAtWaypointPosition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor,ammoParams.ValueType},null);
+                }
+            }
+            actorFormation=TryBind(actor,"Formation");
+            waypointTolerance=TryBind(actor,"WaypointTolerance");
+            var globals=game.GetType("SeaPower.Globals",false);
+            if (globals!=null) launchAltOffset=TryBind(globals,"_weaponLaunchAltitudeOffset");
+            var terrain=game.GetType("SeaPower.TerrainUtils",false);
+            terrainHeight=terrain?.GetMethod("GetHeightAt",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{geo,typeof(bool),typeof(bool),typeof(bool)},null);
+            geoLat=TryBind(geo,"_latitude");geoLon=TryBind(geo,"_longitude");geoHeight=TryBind(geo,"_height");
+            makeGeo3=geo.GetConstructor(new[]{typeof(double),typeof(double),typeof(double)});
+            attackAmmoField=attackType.GetField("_ammo",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+            altOffset=TryBind(attackType,"_altOffset");
+            attackTarget=TryBind(attackType,"_targetObject");hasTarget=TryBind(attackType,"_hasTargetObject");
+            engageAtPos=TryBind(attackType,"_engageAtWaypointPosition");triggerRange=TryBind(attackType,"_triggerRange");
+            salvoTypeField=TryBind(attackType,"_salvoType");areaRadiusField=TryBind(attackType,"_areaRadius");
+            formationAttackField=TryBind(attackType,"_formationAttack");onlyDetectedField=TryBind(attackType,"_attackOnlyDetected");
+            targetRolesField=TryBind(attackType,"_attackTargetRoles");targetFiltersField=TryBind(attackType,"_attackTargetFilters");
+            try {attackPoint=new Parameter(waypoint,"_waypointGeoPos");} catch {}
+            try {minAltParam=new Parameter(attackType,"_minAltitude");} catch {}
+            try {maxAltParam=new Parameter(attackType,"_maxAltitude");} catch {}
+            try {targetAltParam=new Parameter(attackType,"_targetAltitude");} catch {}
+            var graphProp=root.GetProperty("graph",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);
+            Type? taskBase=waypoint;
+            while (taskBase!=null && taskBase.FullName!="NodeCanvas.Framework.Task") taskBase=taskBase.BaseType;
+            if (taskBase!=null && graphProp!=null)
+                foreach (var method in taskBase.GetMethods(BindingFlags.Public|BindingFlags.Static))
+                    if (method.Name=="Create" && method.IsGenericMethodDefinition && method.GetGenericArguments().Length==1 && method.GetParameters().Length==1 &&
+                        method.GetParameters()[0].ParameterType.IsAssignableFrom(graphProp.PropertyType))
+                    {createAttack=method.MakeGenericMethod(attackType);break;}
             append=root.GetMethod("AddTask",new[]{visual,visual}) ?? throw new MissingMethodException("native_waypoint_append");
             appendLast=root.GetMethod("AddTask",new[]{visual}) ?? throw new MissingMethodException("native_waypoint_append");
             var utils=game.GetType("SeaPower.Utils",true)!;
@@ -80,6 +129,11 @@ public sealed partial class NativeSurfaceNavigation
             speed=new Parameter(visual,"_speedState");
             fitted=new[]{Require(actor,"HasAirSearchRadar"),Require(actor,"HasSurfaceSearchRadar"),Require(actor,"HasActiveSonar"),Require(actor,"HasTowedSonar")};
             exists=new[]{airRadar,surfaceRadar,sonar,tow};
+        }
+        private static Member? TryBind(Type type,string name)
+        {
+            try {return Bind(type,name);}
+            catch {return null;}
         }
         private static MethodInfo Require(Type type,string name)=>type.GetMethod(name,Type.EmptyTypes) ?? throw new MissingMethodException(type.FullName,name);
         public bool IsAttack(object task)=>task.GetType()==attackType;
@@ -161,18 +215,68 @@ public sealed partial class NativeSurfaceNavigation
             // The two-argument native overload inserts after an exact task, without using selection.
             if (after==null) appendLast.Invoke(root,new[]{task});else append.Invoke(root,new[]{task,after});
         }
-        public object? Attack(object actor,object? after,object waypoint,object targetPoint,object? target,string ammo,NativeWaypointAttack order,bool formationAttack)
+        public object? Attack(object actor,object userRoot,object graphValue,object? after,object waypoint,object targetPoint,object? target,string ammo,NativeWaypointAttack order,bool formationAttack)
         {
             object salvo=Enum.ToObject(attack.GetParameters()[6].ParameterType,order.Salvo switch {"per_target"=>1,"total"=>2,_=>0});
             float radius=order.Radius is double nmi ? (float)nmi/(float)unityToNm.Invoke(null,new object[]{1f})! : 0f;
-            return attack.Invoke(actor,new object?[]{ammo,target,targetPoint,waypoint,order.Rounds??1,after,salvo,radius,formationAttack,true,null,order.Radius!=null ? "All" : null});
+            int rounds=order.Rounds??1;
+            string? filter=order.Radius!=null ? "All" : null;
+            object? task=attack.Invoke(actor,new object?[]{ammo,target,targetPoint,waypoint,rounds,after,salvo,radius,formationAttack,true,null,filter});
+            if (task!=null || target==null || ammo=="Auto" || getAmmo==null || compatible==null) return task;
+            // Check compatibility ignoring situational ESM signal strength (AntiRadiationHoming fails at plan time when still far from emitter).
+            if (!(bool)compatible.Invoke(actor,new[]{ammo,target,(object)true})!)
+                throw new InvalidOperationException("weapon_incompatible_with_target");
+            object? ammoObj=getAmmo.Invoke(actor,new[]{ammo});
+            object? ap=ammoObj!=null && ammoParams!=null ? ammoParams.Read(ammoObj) : null;
+            if (ap==null || guidanceType?.Read(ap)?.ToString()!="AntiRadiationHoming") return null;
+            if (actorFormation!=null && actorFormation.Read(actor) is object f && ReferenceEquals(f,actorFormation.Read(target))) return null;
+            return CreateSeadAttackTask(actor,userRoot,graphValue,after,waypoint,targetPoint,target,ammo,ammoObj!,ap,rounds,salvo,radius,formationAttack,filter);
+        }
+
+        private object? CreateSeadAttackTask(object actor,object userRoot,object graphValue,object? after,object waypoint,object targetPoint,object target,
+            string ammo,object ammoObj,object ap,int rounds,object salvo,float radius,bool formationAttack,string? filter)
+        {
+            if (createAttack==null || attackAmmoField==null || attackTarget==null || hasTarget==null || attackPoint==null ||
+                salvoTypeField==null || areaRadiusField==null || formationAttackField==null || onlyDetectedField==null) return null;
+            object task=createAttack.Invoke(null,new[]{graphValue})!;
+            attackAmmoField.SetValue(task,ammoObj);
+            if (launchAltitudes!=null && vecX!=null && vecY!=null && altOffset!=null && minAltParam!=null && maxAltParam!=null)
+            {
+                object range=launchAltitudes.Read(ap)!;
+                float offset=(float)altOffset.Read(task)!;
+                float minVal=(float)vecX.Read(range)!+offset,maxVal=(float)vecY.Read(range)!-offset;
+                float launchOff=launchAltOffset!=null ? (float)launchAltOffset.Read()! : 0f;
+                if (maxVal<minVal+launchOff) maxVal=minVal+launchOff+0.001f;
+                minAltParam.Set(task,minVal);maxAltParam.Set(task,maxVal);
+            }
+            attackTarget.Write(task,target);hasTarget.Write(task,true);
+            attackCount.Write(task,rounds);attackAmmo.Write(task,ammo);
+            bool engageAtWp=engageAtWaypointPos!=null && (bool)engageAtWaypointPos.Invoke(actor,new[]{target,ap})!;
+            engageAtPos?.Write(task,engageAtWp);
+            float tol=waypointTolerance!=null ? (float)waypointTolerance.Read(actor)! : 1f;
+            triggerRange?.Write(task,engageAtWp ? 68.89874f : 5f*tol);
+            object dest=engageAtWp ? targetPoint : waypoint;
+            if (geoLat!=null && geoLon!=null && geoHeight!=null && makeGeo3!=null)
+                dest=makeGeo3.Invoke(new object[]{(double)geoLat.Read(dest)!,(double)geoLon.Read(dest)!,(double)geoHeight.Read(waypoint)!});
+            attackPoint.Set(task,dest);
+            if (targetAltParam!=null && terrainHeight!=null)
+            {
+                float h=(float)terrainHeight.Invoke(null,new object[]{dest,false,false,false})!;
+                targetAltParam.Set(task,h<0f ? 0f : h);
+            }
+            salvoTypeField.Write(task,salvo);areaRadiusField.Write(task,radius);
+            formationAttackField.Write(task,formationAttack);onlyDetectedField.Write(task,true);
+            targetRolesField?.Write(task,"");targetFiltersField?.Write(task,filter ?? "");
+            Append(userRoot,task,after);
+            return task;
         }
         public bool Fits(object actor,NativeRouteLeg leg)
         {
-            if(leg.AirRadar!=null&&!(bool)fitted[0].Invoke(actor,null)!)return false;
-            if(leg.SurfaceRadar!=null&&!(bool)fitted[1].Invoke(actor,null)!)return false;
-            if(leg.ActiveSonar!=null&&!(bool)fitted[2].Invoke(actor,null)!)return false;
-            if(leg.TowedSonar!=null&&!(bool)fitted[3].Invoke(actor,null)!)return false;
+            // Reject turning ON an unfitted sensor; a no-op false on an unfitted sensor is skipped in Configure.
+            if(leg.AirRadar==true&&!(bool)fitted[0].Invoke(actor,null)!)return false;
+            if(leg.SurfaceRadar==true&&!(bool)fitted[1].Invoke(actor,null)!)return false;
+            if(leg.ActiveSonar==true&&!(bool)fitted[2].Invoke(actor,null)!)return false;
+            if(leg.TowedSonar==true&&!(bool)fitted[3].Invoke(actor,null)!)return false;
             return true;
         }
         public string[] Sensors(object actor)
@@ -181,15 +285,15 @@ public sealed partial class NativeSurfaceNavigation
             for(int i=0;i<fitted.Length;i++)if((bool)fitted[i].Invoke(actor,null)!)names.Add(sensorNames[i]);
             return names.ToArray();
         }
-        public void Configure(object task,NativeRouteLeg leg)
+        public void Configure(object task,object actor,NativeRouteLeg leg)
         {
             if (leg.Speed is string pace) speed.Set(task,Enum.ToObject(speed.ValueType,pace switch
                 {"reverse"=>-1,"stop"=>0,"slow"=>1,"half"=>2,"standard"=>3,"full"=>4,_=>5}));
             if (leg.Posture is string posture) weaponStatus.Write(task,Activator.CreateInstance(weaponStatus.ValueType,true,
                 Enum.Parse(weaponStatus.ValueType.GetGenericArguments()[1],posture,true)));
             bool?[] choices={leg.AirRadar,leg.SurfaceRadar,leg.ActiveSonar,leg.TowedSonar};
-            for (int i=0;i<choices.Length;i++) if (choices[i] is bool value) exists[i].Write(task,(true,value));
-            if (leg.TowedDuration is double duration) towedDuration.SetValue(task,(float)duration);
+            for (int i=0;i<choices.Length;i++) if (choices[i] is bool value && (bool)fitted[i].Invoke(actor,null)!) exists[i].Write(task,(true,value));
+            if (leg.TowedDuration is double duration && (bool)fitted[3].Invoke(actor,null)!) towedDuration.SetValue(task,(float)duration);
         }
     }
 }

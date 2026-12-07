@@ -295,8 +295,10 @@ public static class ContractValidation
              command.FormationPattern!=null || command.FormationSpacing!=null) return "invalid_formation_reform";
         bool refuel=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="refuel-aircraft";
         bool forceRecover=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="force-recover-launch";
+        bool returnToBase=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="return-to-base";
+        bool validTargetActor=Token(command.TargetActorId)&&command.TargetActorId!=command.ActorId&&context.ControlledActorIds.Contains(command.TargetActorId!);
         if(command.RouteLoop&&command.RouteLegs==null || command.ReplaceActiveLeg&&command.RouteLegs==null || command.TargetFormationRoster!=null&&!combineFormation ||
-            (combineFormation||refuel||forceRecover ? !Token(command.TargetActorId)||command.TargetActorId==command.ActorId||!context.ControlledActorIds.Contains(command.TargetActorId!) : command.TargetActorId!=null))return "unexpected_body";
+            (combineFormation||refuel||forceRecover ? !validTargetActor : command.TargetActorId!=null && (!returnToBase || !validTargetActor)))return "unexpected_body";
         if (command.RouteLegs==null && command.FormationRoster!=null && !formationOrder || command.RouteLegs!=null && command.Kind!=CommandKind.Navigate) return "unexpected_body";
         if ((command.AnchorLegId!=null || command.Placement!=null) && (command.RouteLegs==null || command.RouteLegs.Length==0 || command.RouteLoop || command.ReplaceActiveLeg ||
             !Token(command.AnchorLegId) || command.Placement is not ("before" or "after" or "replace"))) return "invalid_waypoint_edit";
@@ -428,6 +430,10 @@ public static class ContractValidation
                 else if (command.SettingId=="jam-point")
                 {
                     if (command.TrackId!=null || command.Waypoints==null || command.Waypoints.Length!=1 || !Point(command.Waypoints[0])) return "invalid_waypoints";
+                }
+                else if (command.SettingId=="jam-track")
+                {
+                    if (!Token(command.TrackId) || !context.EligibleEngagementTrackIds.Contains(command.TrackId!) || command.Waypoints!=null) return "contact_not_permitted";
                 }
                 else if (command.TrackId!=null || command.Waypoints!=null) return "unexpected_body";
                 break;
@@ -619,6 +625,7 @@ public static class ContractValidation
                     if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length>8 ||
                         Array.Exists(s.Choices,v=>!Token(v)) || (s.MinimumDeployKnots is double min && (!Finite(min) || min<0)) ||
                         (s.MaximumDeployKnots is double max && (!Finite(max) || max<0)) ||
+                        (s.MaximumDepthFeet is double depth && (!Finite(depth) || depth<0)) ||
                         (s.MinimumDeployKnots is double low && s.MaximumDeployKnots is double high && low>high)) return "invalid_platform_setting";
             }
             if(unit.NativeRoute is NativeRouteLeg[] route && (route.Length>MaximumWaypoints || Array.Exists(route,leg=>!RouteLeg(leg,unit.ActorId)))) return "invalid_native_route";

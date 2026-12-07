@@ -61,11 +61,11 @@ const exactEngagementId=reportedId('Exact owned engagement task_id from active_t
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
 export const actToolArgs=obj({...unitArgs,action:union([
-  obj({op:lit('radio_identify',{description:'Read radio_results for the hail outcome. Check the side plot for identification.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+  obj({op:lit('radio_identify',{description:'Hail from actor_id (surfaced ship, aircraft, or sub). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes; check the plot for identification.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
   obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
-  obj({op:lit('jam_point'),destination:pointRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
-  obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Use the reported speed_scope.'}))}),
-  obj({op:lit('set_vertical_preset'),action:oneOf(['set_height','set_depth']),preset_id:reportedId('Preset ID from this unit’s vertical_presets for the selected action.')}),
+  obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Pass track_id to track a contact, or destination for a fixed point.'}),track_id:opt(positionedTrackId),destination:opt(pointRef)}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
+  obj({op:lit('set_unit_speed'),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s speed_scope.'}))}),
+  obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),action:opt(oneOf(['set_height','set_depth'],{description:'Optional; inferred from unit type.'})),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
   obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
   obj({op:lit('set_emcon',{description:'on silences emitters; off only clears EMCON without re-enabling sensors.'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
   obj({op:lit('set_sensor_power'),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role'),role:oneOf(radarRoles),state:oneOf(powerStates)}),
@@ -74,10 +74,14 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('set_sonobuoy_mode',{description:'Aircraft-wide depth mode for future sonobuoy drops.'}),mode:oneOf(sonobuoyModes)}),
   ...weaponActions,
   ...movementActions,
-  obj({op:lit('release_engagement'),task_id:exactEngagementId}),
+  obj({op:lit('release_engagement',{description:'Cancel one owned engagement. Omit task_id if the unit has only one active engagement.'}),task_id:opt(exactEngagementId)}),
   obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
-  obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall. Independent members may continue.'})}),
+  obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall (preserves weapons posture; independent members may continue).'})}),
 ])});
+export function validateActInput(args:Row){
+  if(args.action?.op==='jam'&&(args.action.track_id!==undefined)===(args.action.destination!==undefined))
+    throw Error('Provide either track_id or destination for jam, not both');
+}
 function availableActions(u:Row,r:Row,lite:boolean){
   const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
@@ -90,9 +94,9 @@ function availableActions(u:Row,r:Row,lite:boolean){
     [r.can_set_silent_running,'silent_running'],[r.can_set_doctrine,'set_doctrine'],[r.emcon_choices?.length,'set_emcon'],[r.snorkel_choices?.length,'set_submarine_mast'],
     [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
     [r.sonobuoy_mode_choices?.length,'set_sonobuoy_mode'],
-    [r.can_radio_identify,'radio_identify'],[r.can_mark_contact,'mark_contact'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam_point'],
+    [r.can_radio_identify,'radio_identify'],[r.can_mark_contact,'mark_contact'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
     [canEngage,'attack_track'],[canEngage,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>w.accepts_point),'engage_point'],
-    [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&(['Chaff','Noisemaker'].includes(w.weapon_type)||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
+    [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&((w.weapon_type==='Chaff'&&w.ready_to_launch!==false)||w.weapon_type==='Noisemaker'||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
     [hasTask(5),'release_engagement'],[hasTask(1),'release_route'],
     ...(lite?[]:[[r.formation.id,'detach'],[r.formation.id&&leader,'set_control_mode'],[r.formation.id&&leader,'disband'],[r.formation.id&&leader,'merge'],[r.formation.role==='independent','join']]),
     [native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
@@ -570,6 +574,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     });
   }});
   const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
+    validateActInput(args);
     const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
@@ -586,11 +591,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
     if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,name=>live.cancelRtb(session,action.actor_id,name,action.link_id));
     if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,name=>
-      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id):live.returnToStation(session,action.actor_id,name,action.link_id));
+      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id,action.base_actor_id):live.returnToStation(session,action.actor_id,name,action.link_id));
     if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
-      if(!unit?.owned_tasks?.some((t:Row)=>t.kind===5&&t.task_id===action.task_id))throw Error('Use an exact owned engagement ID');
-      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:action.task_id});
+      const engagements=(unit?.owned_tasks??[]).filter((t:Row)=>t.kind===5);
+      const target=action.task_id?engagements.find((t:Row)=>t.task_id===action.task_id):engagements.length===1?engagements[0]:undefined;
+      if(!target)throw Error(action.task_id?'Use an exact owned engagement ID':engagements.length>1?'Unit has multiple active engagements; supply task_id':'Unit has no active commander engagement to release');
+      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:target.task_id});
     });
     const {op,actor_id,link_id,...fields}=action;
     return assignedOrder(api.conversationId,op,{actor_id,link_id,...fields},name=>{
@@ -598,10 +605,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         case 'radio_identify':return live.radioIdentify(session,actor_id,action.track_ids,name,link_id);
         case 'mark_contact':return live.markContact(session,actor_id,action.track_id,action.affiliation,name,link_id);
         case 'visual_identify':return live.visualIdentify(session,actor_id,action.track_id,name,link_id);
-        case 'jam_point':return live.jamPoint(session,actor_id,action.destination,name,link_id);
+        case 'jam':return action.track_id!==undefined?live.jamTrack(session,actor_id,action.track_id,name,link_id):live.jamPoint(session,actor_id,action.destination!,name,link_id);
         case 'cancel_action':return live.cancelAction(session,actor_id,action.action,name,link_id);
         case 'set_unit_speed':return live.setUnitSpeed(session,actor_id,action.speed_knots,name,link_id,action.movement_scope);
-        case 'set_vertical_preset':return live.setVerticalPreset(session,actor_id,action.action,action.preset_id,name,link_id);
+        case 'set_vertical_preset':{
+          const unit=fresh().own_units.find((u:Row)=>u.actor_id===actor_id);
+          const verticalAction=action.action??(unit?.kind===2?'set_depth':'set_height');
+          return live.setVerticalPreset(session,actor_id,verticalAction,action.preset_id,name,link_id);
+        }
         case 'silent_running':return live.setSilentRunning(session,actor_id,action.state,name,link_id);
         case 'set_doctrine':return live.setDoctrine(session,actor_id,action.value,name,link_id);
         case 'set_emcon':return live.setEmcon(session,actor_id,action.state,name,link_id);
