@@ -80,7 +80,7 @@ internal sealed class CinemaNativeCues
     }
     private static void HullDestroyed(ObjectBase __instance,bool __0){try{if(__0&&__instance is Vessel v&&!v.IsDestroyed)Here()?.camera.HullEvent(v,"hull-loss");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void HullSinking(ObjectBase ____baseObject,bool ____isSinking){try{if(!____isSinking&&____baseObject is Vessel v)Here()?.camera.HullEvent(v,"sinking");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
-    private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?source.CinemaActorId(o):null;
+    private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?camera.ResolveActorId(o):null;
 
     // onEnter actually sets velocity to zero. The fixed update starts the stroke/roll once.
     private static IEnumerable<CodeInstruction> RollStarted(IEnumerable<CodeInstruction> instructions){
@@ -98,7 +98,7 @@ internal sealed class CinemaNativeCues
     // Compare the same transformed wheel pivot and deck point as Approach.IsFinished, while still airborne.
     private static void FixedWingFinal(Approach __instance,int ____numberOfWaypoints,bool ____vtolLanding,FlightDeckTask ____flightDeckTask){try{
         if(____vtolLanding||____numberOfWaypoints>1||Here() is not {} p||p.filmedFinals.TryGetValue(__instance,out _)||
-            ____flightDeckTask.Vehicle is not Aircraft a||a==null||a._taskforce!=Globals._playerTaskforce||a._obp==null||____flightDeckTask._recoveryPoint is not {} point||____flightDeckTask._flightDeck?._baseObject is not {} host)return;
+            ____flightDeckTask.Vehicle is not Aircraft a||a==null||!p.camera.AdmittedTaskforce(a._taskforce)||a._obp==null||____flightDeckTask._recoveryPoint is not {} point||____flightDeckTask._flightDeck?._baseObject is not {} host)return;
         var gap=a.transform.TransformPoint(a._obp._onGroundPivot)-host.transform.TransformPoint(point._position);
         if(NearFinal(gap,a.getVelocityInKnots(),false))p.ReportFinal(__instance,____flightDeckTask);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
@@ -116,14 +116,14 @@ internal sealed class CinemaNativeCues
     }
     private static void EndFinal(object __instance)=>active?.filmedFinals.Remove(__instance);
     // Projectile.fire is called after the barrel creates the round; CtrateTraces appends an emitted CIWS tracer.
-    private string? Filmable(ObjectBase o)=>o==null?null:o._taskforce==Globals._playerTaskforce?Owned(o):source.CinemaTrackId(o.GetMapVehicle(Globals._playerTaskforce));
+    private string? Filmable(ObjectBase o)=>o==null?null:Owned(o)??source.CinemaTrackId(o.GetMapVehicle(Globals._playerTaskforce));
     private static void WeaponReleased(object __1){try{if(Here() is not {} p||__1 is not WeaponBase w||w==null||!launched(w)||w._launchPlatform is not ObjectBase platform||platform==null)return;
-        bool own=platform._taskforce==Globals._playerTaskforce;
-        if(!own&&w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
+        bool admitted=p.camera.AdmittedTaskforce(platform._taskforce);
+        if(w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce!=platform._taskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
         if(p.Filmable(platform) is not string id)return;
         if(Store(w) is string kind){var release=p.camera.RecordDeparture(w,platform,id,kind);
-            if(!own&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,id,Time.unscaledTime));}
-        else if(!own)p.camera.Detail("release",id);
+            if(!admitted&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,id,Time.unscaledTime));}
+        else if(!admitted)p.camera.Detail("release",id);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void GunDischarged(ObjectBase ____launchPlatform,ObjectBase ____targetObject,Vector3 __1){try{
         if(Here() is not {} p||____launchPlatform==null)return;float now=Time.unscaledTime;var burst=p.bursts.GetOrCreateValue(____launchPlatform);
@@ -137,18 +137,21 @@ internal sealed class CinemaNativeCues
         if(now<burst.CueAt)return;burst.CueAt=now+2.5f;
         if(p.Owned(____baseObject) is string actor)p.camera.Detail("gunfire",actor);
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
-    internal static bool Locked(WeaponBase w){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&w._taskforce==Globals._playerTaskforce&&
+    internal static bool Locked(WeaponBase w,bool broadcast=false){var seeker=w.getSeeker();return (w is Missile||w is Torpedo)&&launched(w)&&!w.IsDestroyed&&!w.IsDespawned&&w._taskforce!=null&&
+        (w._taskforce==Globals._playerTaskforce||broadcast&&w._taskforce==Globals._enemyTaskforce)&&
         seeker!=null&&seeker.isActive()&&lockTarget(seeker)!=null&&seeker.getLockedOnCountermeasure()==null;}
     // Both missile and torpedo fixed updates dispatch their seeker search through this method.
-    // Retain only the player weapon and launcher; never publish the object held by the seeker.
+    // Retain only admitted weapons and launchers; never publish the object held by the seeker.
     private static void SeekerUpdated(WeaponBase ____ammoObject){try{if(Here() is not {} p||____ammoObject is not WeaponBase w||w==null||(w is not Missile&&w is not Torpedo))return;
-        // Producer-only: an opposing seeker's actual acquisition can ready a camera on the
-        // recipient before its player alert. No hidden shooter/weapon handle leaves the bridge.
-        if(w._taskforce!=Globals._playerTaskforce){var seeker=w.getSeeker();var victim=seeker!=null&&launched(w)&&seeker.isActive()&&seeker.getLockedOnCountermeasure()==null?lockTarget(seeker):null;
-            var focus=p.incoming.GetOrCreateValue(w);if(ReferenceEquals(victim,focus.Target))return;focus.Target=victim;
-            if(victim!=null&&victim._taskforce==Globals._playerTaskforce&&p.Owned(victim) is string id)
-                p.camera.Detail("pressure",id,p.Filmable(w)??"");return;}
-        if(!Locked(w)){p.locksChanged|=p.locks.Remove(w);return;}
+        // Producer-only: an incoming seeker's actual acquisition can ready a camera on the
+        // recipient before its alert. In player-only mode no hidden shooter/weapon handle leaves the bridge.
+        if(w._taskforce!=Globals._playerTaskforce||p.camera.Broadcast){var seeker=w.getSeeker();var victim=seeker!=null&&launched(w)&&seeker.isActive()&&seeker.getLockedOnCountermeasure()==null?lockTarget(seeker):null;
+            var focus=p.incoming.GetOrCreateValue(w);if(!ReferenceEquals(victim,focus.Target)){focus.Target=victim;
+                if(victim!=null&&victim._taskforce!=w._taskforce&&p.Owned(victim) is string id){
+                    string threat=p.camera.Broadcast?"shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture):p.Filmable(w)??"";
+                    p.camera.Detail("pressure",id,threat);}}}
+        if(!p.camera.AdmittedTaskforce(w._taskforce))return;
+        if(!Locked(w,p.camera.Broadcast)){p.locksChanged|=p.locks.Remove(w);return;}
         if(!p.locks.ContainsKey(w)&&p.Owned(w._launchPlatform) is string owner&&w._taskforce._taskforceWeapons.Contains(w)){
             p.locks[w]=new CinemaLink.Lock{shot="shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture),launcher=owner,kind=w is Missile?"missile":"torpedo"};p.locksChanged=true;}
     }catch(Exception e) when(!(e is OutOfMemoryException)) {}}
@@ -159,7 +162,7 @@ internal sealed class CinemaNativeCues
                 if(w==null||w.IsDestroyed||w.IsDespawned||now-r.At>8){awaitingPlot.RemoveAt(i);continue;}
                 if(source.CinemaTrackId(w.GetMapVehicle(Globals._playerTaskforce)) is string track){camera.Detail("release-track",r.Id,track);camera.RememberApproach(w,track,r.Launcher);awaitingPlot.RemoveAt(i);}}
             foreach(var row in locks){var w=row.Key;
-            if(w==null||!Locked(w)||!w._taskforce._taskforceWeapons.Contains(w)||Owned(w._launchPlatform)!=row.Value.launcher)expired.Add(row.Key);}
+            if(w==null||!Locked(w,camera.Broadcast)||!w._taskforce._taskforceWeapons.Contains(w)||Owned(w._launchPlatform)!=row.Value.launcher)expired.Add(row.Key);}
             foreach(var w in expired)locksChanged|=locks.Remove(w);expired.Clear();}
         if(locksChanged){locksChanged=false;var rows=new CinemaLink.Lock[locks.Count];locks.Values.CopyTo(rows,0);link.Locks(epoch,rows);}
     }
@@ -181,7 +184,7 @@ internal sealed class CinemaNativeCues
         return code;
     }
     private static void Identification(bool written,ObjectBase observer,ObjectBase target){try{
-        if(!written||Here() is not {} p||p.Owned(observer) is not string actor||target==null)return;
+        if(!written||Here() is not {} p||p.camera.Broadcast||p.source.CinemaActorId(observer) is not string actor||target==null)return;
         var v=target.GetMapVehicle(Globals._playerTaskforce);if(p.source.CinemaTrackId(v) is not string track)return;
         // The native write can succeed repeatedly for the same observer and plot ID.
         var cues=p.identificationCues.GetOrCreateValue(target);

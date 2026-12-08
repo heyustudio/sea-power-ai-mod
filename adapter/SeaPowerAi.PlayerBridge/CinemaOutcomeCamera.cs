@@ -61,8 +61,8 @@ internal sealed class CinemaOutcomeCamera
     private static bool Near(Round r,float lead)=>CinemaOutcomeHold.GroundCrossingWithin(r.Gap,r.GroundClearance,r.GroundClosing,lead)||(r.Weapon is Torpedo or Bomb
         ? CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,lead)
         : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead));
-    internal bool CanReveal(Missile missile){
-        if(!CinemaNativeCues.Locked(missile))return false;
+    internal bool CanReveal(Missile missile,bool broadcast=false){
+        if(!CinemaNativeCues.Locked(missile,broadcast))return false;
         foreach(var r in slots)if(r!=null&&ReferenceEquals(r.Weapon,missile)&&r.Sampled&&clock-r.At<=.35f&&
             r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&ReferenceEquals(r.Partner,missile.CurrentIntendedTargetObject))
             return CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,8)&&!CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,4.5f);

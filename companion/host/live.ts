@@ -35,7 +35,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-38';
+export const bridgeRevision='companion-39';
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -128,7 +128,7 @@ export class LiveSession extends EventEmitter{
     if(this.opponentLaunch!==token)return;
     this.drop();this.clearOpponent();this.disconnected('scenario_launch_cancelled',{briefing:''});
   }
-  private canOffer(){return !this.opposing||(this.playEnabled||this.opponentStarted||this.observeOpponent)&&(!this.opponentLaunch||
+  private canOffer(){return !this.opposing||(this.playEnabled||this.opponentStarted||this.observeOpponent())&&(!this.opponentLaunch||
     this.state.scenarioToken===this.opponentLaunch&&this.state.scenarioStage!=='launch-failed');}
   acceptsOpponent(enabled:boolean,brief:string){
     const opening=brief.trim();return this.opposing&&opening.length<=4000&&!(enabled&&opening&&(this.opponentStarted||this.opponentLaunch)&&this.opponentBrief!==opening);
@@ -137,7 +137,7 @@ export class LiveSession extends EventEmitter{
     if(!this.acceptsOpponent(enabled,brief))return false;
     const opening=brief.trim();
     if(enabled){if(opening)this.opponentBrief=opening;this.setState({briefing:this.opponentBrief});}
-    else if(!this.opponentStarted&&!this.observeOpponent){this.drop();this.clearOpponent();this.setState({briefing:''});}
+    else if(!this.opponentStarted&&!this.observeOpponent()){this.drop();this.clearOpponent();this.setState({briefing:''});}
     this.playEnabled=enabled;return true;
   }
   private playRevision=0;
@@ -474,11 +474,11 @@ export class LiveSession extends EventEmitter{
     this.owners=owners;this.record({event:'commander_ownership',scene_generation:this.snapshot.scene_generation,simulation_s:this.snapshot.simulation_s,owners});
     this.emit('ownership',owners);
   }
-  private readonly observeOpponent:boolean;
+  private readonly observeOpponent:()=>boolean;
   allowCapture=()=>true;
   saveSnapshots=()=>true;
   recordDirectorEnabled=true;
-  constructor(game:string,data:string,playerDirectory?:()=>string,discoveryRoot=join(game,'BepInEx/config/SeaPowerCompanion'),observeOpponent=false){super();this.game=game;this.root=discoveryRoot;this.data=data;this.playerDirectory=playerDirectory;this.observeOpponent=observeOpponent;}
+  constructor(game:string,data:string,playerDirectory?:()=>string,discoveryRoot=join(game,'BepInEx/config/SeaPowerCompanion'),observeOpponent:boolean|(()=>boolean)=false){super();this.game=game;this.root=discoveryRoot;this.data=data;this.playerDirectory=playerDirectory;this.observeOpponent=typeof observeOpponent==='function'?observeOpponent:()=>observeOpponent;}
   start(){if(this.timer)return;void this.scan();this.timer=setInterval(()=>void this.scan(),900);this.timer.unref();}
   // Stopping capture closes the writer; the same match can reattach until mission unload or game exit.
   async stopCapture(){

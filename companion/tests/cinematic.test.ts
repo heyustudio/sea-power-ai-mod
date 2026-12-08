@@ -635,8 +635,8 @@ test('short finals rotate across acquired aircraft, keeping the deck camera on c
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-settings-'));const live=new EventEmitter() as LiveSession;const host=()=>new Cinematic(live,dir);
-  try{const f=join(dir,'cinematic.json');await writeFile(f,JSON.stringify({enabled:true,voices:true,captions:true}));const first=host();await first.start();assert.deepEqual(first.display(),{enabled:true,connected:false,subject:''});assert.equal(live.listenerCount('chat'),0);
-    const saved=first.set({enabled:false});await first.close();await saved;assert.deepEqual(JSON.parse(await readFile(f,'utf8')),{enabled:false});const second=host();await second.start();assert.equal(second.display().enabled,false);await second.close();}
+  try{const f=join(dir,'cinematic.json');await writeFile(f,JSON.stringify({enabled:true,voices:true,captions:true}));const first=host();await first.start();assert.deepEqual(first.display(),{enabled:true,scope:'player',connected:false,subject:''});assert.equal(live.listenerCount('chat'),0);
+    const saved=first.set({enabled:false});await first.close();await saved;assert.deepEqual(JSON.parse(await readFile(f,'utf8')),{enabled:false,scope:'player'});const second=host();await second.start();assert.equal(second.display().enabled,false);assert.equal(second.display().scope,'player');await second.close();}
   finally{await rm(dir,{force:true,recursive:true});}
 });
 test('the cinematic shortcut hands over the camera with Player commanders off',{timeout:5000},async t=>{
@@ -651,8 +651,8 @@ test('the cinematic shortcut hands over the camera with Player commanders off',{
     const [port,key]=(await readFile(join(dir,ticket),'utf8')).split('\n');
     socket=connect(+port,'127.0.0.1');socket.setTimeout(3000,()=>socket?.destroy());
     const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');
-    let state=JSON.parse((await lines.next()).value!);assert.equal(state.on,true);assert.equal(state.shot.subject,'ship');
-    assert.deepEqual(Object.keys(state).sort(),['epoch','on','shot']);
+    let state=JSON.parse((await lines.next()).value!);assert.equal(state.on,true);assert.equal(state.broadcast,false);assert.equal(state.shot.subject,'ship');
+    assert.deepEqual(Object.keys(state).sort(),['broadcast','epoch','on','shot']);
     for(const enabled of [false,true]){
       const epoch=state.epoch;
       socket.write(JSON.stringify({kind:'toggle',epoch})+'\n');
@@ -1006,4 +1006,112 @@ test('player unit selection locks cinematic focus for 30s, cycles suitable shots
   se.applied(aswShot.id,8);
   const sustainedFocus=se.focus('ship',10)!;
   assert.deepEqual([sustainedFocus.subject,sustainedFocus.reason,sustainedFocus.focus],['ship','focus',true],'focus cuts away from a sustained narrative');
+});
+test('broadcast mode films both sides without ID collisions, deduplicates hostile tracks, and bundles quiet shots per side',()=>{
+  const blue=():Row=>({
+    session_id:'1'.repeat(32),scene_generation:1,snapshot_sequence:1,simulation_s:10,simulation_rate:1,
+    own_units:[
+      {actor_id:'actor-1',kind:1,identity:{class_label:'Nimitz',display_name:'USS Nimitz'},speed_knots:20,position:{latitude_deg:1,longitude_deg:2},tactical_state:{is_leader:true,formation_id:'formation-1',heading_deg:0}},
+      {actor_id:'actor-2',kind:1,identity:{class_label:'Spruance',display_name:'USS Spruance'},speed_knots:20,position:{latitude_deg:1.01,longitude_deg:2.01},tactical_state:{is_leader:false,formation_id:'formation-1',heading_deg:0}},
+      {actor_id:'actor-3',kind:3,identity:{class_label:'F-14A',display_name:'Tomcat 1'},speed_knots:360,position:{latitude_deg:1.1,longitude_deg:2.1},tactical_state:{height_m:3000,heading_deg:90}},
+      {actor_id:'actor-4',kind:1,identity:{class_label:'Ticonderoga',display_name:'USS Yorktown'},speed_knots:20,position:{latitude_deg:1.02,longitude_deg:2.02},tactical_state:{is_leader:false,formation_id:'formation-1',heading_deg:0}},
+    ],
+    contacts:[{...contact(),track_id:'track-1',position_estimate:{latitude_deg:2,longitude_deg:3},classification:{label:'Kirov'}}],
+    own_weapons_in_flight:[],battlefield_events:[],
+  });
+  const red=():Row=>({
+    session_id:'2'.repeat(32),scene_generation:1,snapshot_sequence:1,simulation_s:10,simulation_rate:1,
+    own_units:[
+      {actor_id:'actor-1',kind:1,identity:{class_label:'Kirov',display_name:'Kirov'},speed_knots:22,position:{latitude_deg:2,longitude_deg:3},tactical_state:{is_leader:true,formation_id:'formation-1',heading_deg:180}},
+      {actor_id:'actor-2',kind:1,identity:{class_label:'Sovremennyy',display_name:'Sovremennyy'},speed_knots:22,position:{latitude_deg:2.01,longitude_deg:3.01},tactical_state:{is_leader:false,formation_id:'formation-1',heading_deg:180}},
+      {actor_id:'actor-3',kind:3,identity:{class_label:'Su-27',display_name:'Flanker 1'},speed_knots:380,position:{latitude_deg:2.1,longitude_deg:3.1},tactical_state:{height_m:3200,heading_deg:270}},
+      {actor_id:'actor-4',kind:1,identity:{class_label:'Udaloy',display_name:'Udaloy'},speed_knots:22,position:{latitude_deg:2.02,longitude_deg:3.02},tactical_state:{is_leader:false,formation_id:'formation-1',heading_deg:180}},
+    ],
+    contacts:[{...contact(),track_id:'track-1',position_estimate:{latitude_deg:1,longitude_deg:2},classification:{label:'Nimitz'}}],
+    own_weapons_in_flight:[],battlefield_events:[],
+  });
+  const e=new FilmEditor(),b=blue(),r=red();
+  const opening=e.observe(b,0,undefined,r)!;
+  assert.equal(opening.subject,'actor-1');
+  assert.equal(r.own_units[0].actor_id,'actor-1','must not mutate shared opponent snapshot');
+  assert.equal(r.own_units[0].tactical_state.formation_id,'formation-1','must not mutate opponent formation_id');
+  e.applied(opening.id,0);
+  // Quiet roster shots bundle ~3 shots on the current side before switching to the other side,
+  // and never pick duplicated player hostile track-1 while opponent snapshot is live.
+  const quietSubjects=[opening.subject];
+  for(let i=1;i<=5;i++){
+    const t=i*20;
+    const next=e.expire(t)!;
+    assert.ok(!next.subject.startsWith('track-'),`must not duplicate opposing unit via player track (${next.subject})`);
+    quietSubjects.push(next.subject);
+    e.applied(next.id,t);
+  }
+  const sideOf=(id:string)=>id.startsWith('opp:')?'opponent':'player';
+  assert.deepEqual(quietSubjects.slice(0,3).map(sideOf),['player','player','player'],'first 3 quiet shots stay bundled on player side');
+  assert.deepEqual(quietSubjects.slice(3,6).map(sideOf),['opponent','opponent','opponent'],'next 3 quiet shots transition coherently to opponent side');
+  // Opposing launch, lock, and terminal closure work with opp:actor-* IDs while player weapon terminal still reads player contacts.
+  const oppLaunch=e.detail('opp:actor-1','missile-release','shot-500',130)!;
+  assert.deepEqual([oppLaunch.subject,oppLaunch.reason,oppLaunch.other],['opp:actor-1','launch','shot-500']);
+  e.applied(oppLaunch.id,130);
+  // Player weapon closing on track-1 (even though track-1 is excluded from standalone tracks) still triggers weapon-terminal.
+  const b2=blue(),r2=red();
+  b2.snapshot_sequence=2;b2.simulation_s=12;
+  b2.own_weapons_in_flight=[{shot_id:'shot-700',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-1',position:{latitude_deg:1.98,longitude_deg:3},height_m:20}];
+  e.observe(b2,135,undefined,r2);
+  const b3=blue();
+  b3.snapshot_sequence=3;b3.simulation_s=13;
+  b3.own_weapons_in_flight=[{shot_id:'shot-700',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-1',position:{latitude_deg:1.995,longitude_deg:3},height_m:20}];
+  const term=e.observe(b3,136,undefined,r2)!;
+  assert.deepEqual([term.subject,term.reason,term.other],['shot-700','weapon-terminal','actor-1']);
+  // Independent battlefield_events sequence numbers on both sides do not collide.
+  const e2=new FilmEditor(),pb1=blue(),pr1=red();
+  e2.applied(e2.observe(pb1,0,undefined,pr1)!.id,0);
+  const pb2=blue(),pr2=red();
+  pb2.snapshot_sequence=2;pr2.snapshot_sequence=2;
+  pb2.battlefield_events=[{sequence:1,kind:'own_aircraft_took_off',actor_id:'actor-3',deck_actor_id:'actor-1'}];
+  pr2.battlefield_events=[{sequence:1,kind:'own_unit_hit',actor_id:'actor-1'}];
+  const cross=e2.observe(pb2,10,undefined,pr2)!;
+  assert.deepEqual([cross.subject,cross.reason],['opp:actor-1','impact'],'higher-importance opposing hit beats player takeoff even with identical sequence=1');
+});
+test('broadcast mode persists scope, preserves it on F6 toggle, and routes opposing cues over the camera link',{timeout:5000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'cinema-broadcast-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;
+  const oppSnapshot={...frame(),session_id:'2'.repeat(32),own_units:[{actor_id:'actor-1',kind:1,identity:{class_label:'Kirov'},position:{latitude_deg:2,longitude_deg:3},tactical_state:{is_leader:true}}]};
+  let scanned=0;
+  const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:false});
+  const opposing=Object.assign(new EventEmitter(),{state:{session:'opp-match'},snapshot:oppSnapshot,scan(){scanned++;return Promise.resolve(true);}});
+  const cinema=new Cinematic(live as unknown as LiveSession,dir,opposing as unknown as LiveSession);let socket:Socket|undefined;
+  try{
+    await cinema.start();
+    await cinema.set({enabled:true,scope:'both'});
+    assert.ok(scanned>=1,'enabling broadcast triggers opponent scan');
+    assert.deepEqual(cinema.display(),{enabled:true,scope:'both',connected:false,subject:''});
+    const files=watch(dir,{signal:t.signal});const first=files.next();live.emit('snapshot');
+    for(let event=await first;!event.done&&event.value.filename!==ticket;event=await files.next()){}
+    await files.return?.();
+    const [port,key]=(await readFile(join(dir,ticket),'utf8')).split('\n');
+    socket=connect(+port,'127.0.0.1');socket.setTimeout(3000,()=>socket?.destroy());
+    const lines=createInterface({input:socket})[Symbol.asyncIterator]();socket.write(key+'\n');
+    let state=JSON.parse((await lines.next()).value!);
+    assert.equal(state.on,true);assert.equal(state.broadcast,true);
+    // F6 toggle turns camera off and back on while preserving scope='both'.
+    for(const expected of [false,true]){
+      const ep=state.epoch;
+      socket.write(JSON.stringify({kind:'toggle',epoch:ep})+'\n');
+      do{state=JSON.parse((await lines.next()).value!);}while(state.epoch===ep);
+      assert.equal(state.on,expected);assert.equal(state.broadcast,true);
+    }
+    // Opposing detail cue cuts directly to opp:actor-1 launch.
+    socket.write(JSON.stringify({kind:'detail',epoch:state.epoch,subject:'opp:actor-1',reason:'missile-release',other:'shot-88'})+'\n');
+    do{state=JSON.parse((await lines.next()).value!);}while(state.shot?.subject!=='opp:actor-1'||state.shot?.reason!=='launch');
+    assert.deepEqual([state.shot.subject,state.shot.reason,state.shot.other],['opp:actor-1','launch','shot-88']);
+    // Switching back to player-only increments epoch, clears broadcast, and drops opp:* subjects.
+    const prevEpoch=state.epoch;
+    await cinema.set({scope:'player'});
+    do{state=JSON.parse((await lines.next()).value!);}while(state.epoch===prevEpoch);
+    assert.equal(state.broadcast,false);assert.ok(!state.shot?.subject.startsWith('opp:'));
+    // Persistence check across restart.
+    await cinema.set({scope:'both'});
+    const saved=JSON.parse(await readFile(join(dir,'cinematic.json'),'utf8'));
+    assert.deepEqual(saved,{enabled:true,scope:'both'});
+  }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
 });
