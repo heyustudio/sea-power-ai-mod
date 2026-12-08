@@ -74,8 +74,8 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
               <IconButton label="Cinematic camera options" popoverTarget={cinemaMenuId} disabled={props.cinemaMenuDisabled||pending()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></IconButton>
               <div id={cinemaMenuId} class="replay-menu" popover="auto">
                 <button type="button" aria-pressed={props.cinemaBothSides===true} disabled={props.cinemaBothSides===undefined||props.cinemaMenuDisabled||props.busy||pending()}
-                  title="Shows friendly and opposing units in 3D." onClick={()=>props.onToggleCinemaBothSides(!props.cinemaBothSides)}>
-                  <HugeiconsIcon icon={props.cinemaBothSides?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Follow both sides
+                  title='Turn off "Hide Unidentified In 3D" to follow both sides' onClick={()=>props.onToggleCinemaBothSides(!props.cinemaBothSides)}>
+                  <HugeiconsIcon icon={props.cinemaBothSides?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>See both sides
                 </button>
               </div>
             </span>

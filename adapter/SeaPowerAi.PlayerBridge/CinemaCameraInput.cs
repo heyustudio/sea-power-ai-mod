@@ -32,8 +32,7 @@ internal sealed class CinemaCameraInput
     private ISelectableObject? pendingSelected;
     internal CinemaCameraInput(Action beforeReplay,CinemaLens lens,Func<bool> skipFlybyPlacement){this.beforeReplay=beforeReplay;this.lens=lens;this.skipFlybyPlacement=skipFlybyPlacement;}
     [ThreadStatic] internal static bool DirectorWrite;
-    [ThreadStatic] private static bool inLodVisibilityPass;
-    internal bool BroadcastVisible;
+    internal bool BroadcastActive;
     private static bool AllowCameraWrite()=>owner==null||DirectorWrite;
 
     internal void Acquire(MainGameViewModel ui){
@@ -119,15 +118,12 @@ internal sealed class CinemaCameraInput
             // Native zoom also damps distance and applies FOV. Mask just its wheel input while it runs.
             foreach(var type in new[]{typeof(FollowCamera),typeof(FollowBehindCamera),typeof(FreeCamera),typeof(FlybyCamera)})
                 hooks.Patch(AccessTools.DeclaredMethod(type,"handleZoom"),prefix:Patch(nameof(BeforeZoom)),postfix:Patch(nameof(AfterZoom)));
-            // Reveal unspotted opposing 3D meshes strictly during the LOD/visibility pass while Broadcast camera is held.
-            hooks.Patch(AccessTools.DeclaredMethod(typeof(ObjectsManager),"updateAllLODsAndBuyoancyConditions"),prefix:Patch(nameof(BeforeLodVisibilityPass)),finalizer:Patch(nameof(AfterLodVisibilityPass)));
-            hooks.Patch(AccessTools.DeclaredPropertyGetter(typeof(OptionsManager),"HideUnidentifiedIn3D"),prefix:Patch(nameof(BeforeHideUnidentifiedIn3D)));
             installed=true;
         }catch{hooks.UnpatchSelf();throw;}}
     }
     internal void Release(){
         if(!ReferenceEquals(owner,this))return;
-        BroadcastVisible=false;inLodVisibilityPass=false;
+        BroadcastActive=false;
         owner=null;selectionIdle.Reset();
         pendingSelect=false;pendingFormation=false;pendingSelected=null;
         selectionSubscriptions?.Dispose();selectionSubscriptions=null;
@@ -135,9 +131,6 @@ internal sealed class CinemaCameraInput
     internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
-    private static void BeforeLodVisibilityPass()=>inLodVisibilityPass=owner?.BroadcastVisible==true;
-    private static void AfterLodVisibilityPass()=>inLodVisibilityPass=false;
-    private static bool BeforeHideUnidentifiedIn3D(ref bool __result){if(!inLodVisibilityPass)return true;__result=false;return false;}
     private static bool BeforeFlybyPlacement()=>DirectorWrite||owner==null||!owner.skipFlybyPlacement();
     private static void BeforeReplay(){try{owner?.beforeReplay();}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void AfterShake(ref Vector3 __1,ref Vector3 __2){var gain=owner?.lens.ShakeGain??1f;if(gain<1){__1*=gain;__2*=gain;}}
@@ -183,7 +176,7 @@ internal sealed class CinemaCameraInput
         if(!ReferenceEquals(actor._taskforce,Globals._playerTaskforce)){
             if(actor.GetMapVehicle(Globals._playerTaskforce) is Vehicle plot&&plot.Side.HasValue&&plot.Class.HasValue){
                 owner.RecordPlayerSelection(plot,false);selection.Value=plot;
-            }else if(owner.BroadcastVisible)owner.RecordPlayerSelection(actor,false);
+            }else if(owner.BroadcastActive)owner.RecordPlayerSelection(actor,false);
             return;
         }
         var mapped=MapSelection(actor);

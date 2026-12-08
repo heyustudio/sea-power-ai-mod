@@ -23,7 +23,8 @@ internal sealed class WorkshopMenu
     private ResourceDictionary? windowResources;
     private WorkshopSetupView? setup;
     private string? shape,failedPage;
-    private bool expanded,syncing,noOpponent;
+    private bool expanded,syncing,noOpponent,lastHide3d;
+    private static bool HideUnidentified3D=>OptionsManager.InstanceExists(false)&&OptionsManager.Instance.HideUnidentifiedIn3D;
     private JObject? state;
     private static WeakReference<LinearCampaignView>? campaignView;
     private double nextCheck;
@@ -58,10 +59,11 @@ internal sealed class WorkshopMenu
         if(setup!=null){setup.Tick();return;}
         if(grid==null){grid=FindGrid(window,0);if(grid==null)return;}
         noOpponent=InMission&&SceneCreator.InstanceExists(false)&&SceneCreator.Instance.IsLoadingDone&&Globals._enemyTaskforce==null;
+        bool hide3d=HideUnidentified3D;
         // Only rebuild when the set of controls or profile choices changes. Checked state, selection, and status text update in place.
         string layout=expanded?$"open:{state!=null}:{state?["providerConnected"]}:{ProfileSignature}:{InMission}:{noOpponent}:{failedPage}:{host.Error}":"closed";
-        if(layout!=shape){Draw();shape=layout;}
-        else if(!ReferenceEquals(state,old)){syncing=true;try{foreach(var bind in bindings)bind();}finally{syncing=false;}}
+        if(layout!=shape){Draw();shape=layout;lastHide3d=hide3d;}
+        else if(!ReferenceEquals(state,old)||hide3d!=lastHide3d){lastHide3d=hide3d;syncing=true;try{foreach(var bind in bindings)bind();}finally{syncing=false;}}
     }
     private static Grid? FindGrid(DependencyObject item,int depth){
         if(item is Grid g)return g;if(depth==5)return null;
@@ -164,14 +166,28 @@ internal sealed class WorkshopMenu
                 if(running)Text(panel,"Profile & start settings apply next mission.",13);
             }
             Divider(panel);
-            Text(panel,"Camera & recording",16,0);Toggle(panel,"Cinematic Camera (F6 key)","cinematic");
-            var broadcastLabel=new TextBlock{Text="Follow both sides",FontSize=13,TextWrapping=TextWrapping.Wrap};
-            var broadcastBox=new CheckBox{Content=broadcastLabel,Margin=new Thickness(16,1,0,2),VerticalContentAlignment=VerticalAlignment.Center};
-            broadcastBox.Click+=(_,__)=>{if(!syncing&&Enabled&&state!=null)host.Send(new{action="cinematicScope",scope=broadcastBox.IsChecked==true?"both":"player"});};
-            panel.Children.Add(broadcastBox);
-            Bind(()=>{broadcastBox.IsChecked=(string?)state?["cinematicScope"]=="both";broadcastBox.IsEnabled=Enabled&&state!=null;broadcastBox.Opacity=broadcastBox.IsEnabled?1f:.45f;});
-            var broadcastHint=Text(panel,"Shows friendly and opposing units in 3D.",12,0);
-            broadcastHint.Margin=new Thickness(36,0,0,4);broadcastHint.Opacity=.72f;
+            Text(panel,"Camera & recording",16,0);
+            var cinemaRow=new Grid{Margin=new Thickness(0,2,0,2)};
+            cinemaRow.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            cinemaRow.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+            panel.Children.Add(cinemaRow);
+            var cinemaBox=new CheckBox{Content=new TextBlock{Text="Cinematic Camera (F6)",FontSize=13},Margin=new Thickness(0,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
+            cinemaBox.Click+=(_,__)=>{if(!syncing&&Enabled&&state!=null)host.Send(new{action="cinematic",enabled=cinemaBox.IsChecked==true});};
+            cinemaRow.Children.Add(cinemaBox);
+            Bind(()=>{cinemaBox.IsChecked=(bool?)state?["cinematic"]==true;cinemaBox.IsEnabled=Enabled&&state!=null;cinemaBox.Opacity=cinemaBox.IsEnabled?1f:.45f;});
+            var bothBox=new CheckBox{Content=new TextBlock{Text="See both sides",FontSize=13},Margin=new Thickness(8,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
+            Grid.SetColumn(bothBox,1);
+            bothBox.Click+=(_,__)=>{if(!syncing&&Enabled&&state!=null&&!HideUnidentified3D)host.Send(new{action="cinematicScope",scope=bothBox.IsChecked==true?"both":"player"});};
+            cinemaRow.Children.Add(bothBox);
+            var bothHint=Text(panel,"Turn off \"Hide Unidentified In 3D\" to follow both sides",12,0);
+            bothHint.Margin=new Thickness(0,0,0,4);bothHint.Opacity=.72f;
+            Bind(()=>{
+                bool hidden=HideUnidentified3D;
+                bothBox.IsChecked=!hidden&&(string?)state?["cinematicScope"]=="both";
+                bothBox.IsEnabled=Enabled&&state!=null&&!hidden;
+                bothBox.Opacity=bothBox.IsEnabled?1f:.45f;
+                bothHint.Visibility=hidden?Visibility.Visible:Visibility.Collapsed;
+            });
             Toggle(panel,"Record tactical replay","snapshots");
             Button(panel,running?"Open live game":"Open replays",()=>host.OpenBrowser(running?"live":"replays"));
             if(failedPage is string page){Text(panel,"In-game setup could not open.",14,4);Button(panel,"Open in browser",()=>host.OpenBrowser(page));}

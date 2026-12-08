@@ -14,7 +14,7 @@ internal sealed class CinemaCamera
     private readonly CinemaLink link;private readonly NativePlayerObservationSource source;private readonly NativeBattlefieldTelemetry telemetry;private readonly CinemaCameraInput input;
     private readonly Func<(NativePlayerObservationSource Source,NativeBattlefieldTelemetry Telemetry,long Scene)?>? opponentProvider;
     private readonly CinemaNativeCues native;
-    private int epoch=-1,consumed=-1,yielded=-1;private bool held,broadcast;private ObjectBase? saved,subject;private Mode savedMode;private bool savedAttached;
+    private int epoch=-1,consumed=-1,yielded=-1;private bool held,broadcast;private bool? reportedHide3d;private ObjectBase? saved,subject;private Mode savedMode;private bool savedAttached;
     private int acquired;private bool reportedLost;
     private GeoPosition savedPosition;private float savedDistance,savedPitch,savedYaw,cut,baseDistance,nextCheck;private int direction;private string move="",target="";
     private bool lockShot,wingPair,lostAirView;private float wingBearing,aftermathFov;private string airEyeSubject="";private Vector3 airMark;private Quaternion freeView;
@@ -152,13 +152,15 @@ internal sealed class CinemaCamera
     }
     private void Update(long scene){var state=link.Latest;
         if(scene!=sceneId){wrecks.Clear();listed.Clear();departures.Clear();outcome.Reset();ResetEye();firing.Clear();nextBacklight=0;sceneId=scene;}
-        if(state==null){Release(true);epoch=-1;return;}
-        if(state.Epoch!=epoch){Release(true);epoch=state.Epoch;consumed=-1;yielded=-1;}
+        if(state==null){Release(true);epoch=-1;reportedHide3d=null;return;}
+        if(state.Epoch!=epoch){Release(true);epoch=state.Epoch;consumed=-1;yielded=-1;reportedHide3d=null;}
+        bool hide3d=OptionsManager.InstanceExists(false)&&OptionsManager.Instance.HideUnidentifiedIn3D;
+        if(reportedHide3d!=hide3d){reportedHide3d=hide3d;link.Report("visibility",epoch,reason:hide3d?"hidden":"visible");}
         if(TogglePressed()){link.Report("toggle",epoch);if(state.On){Release(true);yielded=epoch;}return;}
         if(!state.On||yielded==epoch){Release(false);return;}
-        broadcast=state.Broadcast;
+        broadcast=state.Broadcast&&!hide3d;
         var ui=Globals._mainGameViewModel;if(ui==null||!CameraManager.InstanceExists(false)||!RenderPosition.InstanceExists(false)){Release(false);return;}
-        if(ui.RollingReplayActive){input.BroadcastVisible=false;pan.ClearTrackingView();ResetEye();return;}
+        if(ui.RollingReplayActive){input.BroadcastActive=false;pan.ClearTrackingView();ResetEye();return;}
         var cam=CameraManager.Instance;var rp=RenderPosition.Instance;
         if(!held){
             if(cam.IsOpticalViewActive)cam.UpdateOpticalViewRequest(false);
@@ -167,7 +169,7 @@ internal sealed class CinemaCamera
             // The director supplies the pivot angles. Stock smoothing and rotation lock can overwrite them.
             if(savedLock)cam.ToggleFollowCamRotationLock();
             if(savedSmooth)cam.SetFollowCamSmoothRotation(false);}
-        input.BroadcastVisible=held&&broadcast;
+        input.BroadcastActive=held&&broadcast;
         if(input.TryConsumeSelection(Time.unscaledTime,out var picked,out bool formation))ReportPlayerSelection(scene,picked,formation);
         if(cam.IsRenderingPaused||GameTime.IsPaused()){cue=null;return;}
         if(pausedSelectionSent){pausedSelectionSent=false;input.ExtendSelectionIdle();}
@@ -502,7 +504,6 @@ internal sealed class CinemaCamera
         if(actor==null||actor.IsDestroyed||actor.IsDespawned)return false;
         if(terminal&&(recipe=="torpedo-chase"?actor is not Torpedo:recipe is not ("weapon-chase" or "weapon-chase-reveal")||actor is not Missile))return false;
         if(terminal&&recipe=="weapon-chase-reveal"&&actor is Missile missile&&!outcome.CanReveal(missile,broadcast))recipe="weapon-chase";
-        if(broadcast)actor.SetVisible(true);
         CinemaEyeMotion.SelectDirectorSubject(cam,rp,actor);
         var actual=rp.getSelectedObject();if(actual!=actor)return false;
         // switchToObject changes SelectedObject immediately but normally leaves the pivot's
@@ -746,7 +747,6 @@ internal sealed class CinemaCamera
             hull=liveHull;
         }
         if(!VisibleHull(hull))return false;
-        if(broadcast)hull.SetVisible(true);
         var cam=CameraManager.Instance;var rp=RenderPosition.Instance;var at=hull.getGeoPosition();float len=Mathf.Clamp(hull._obp?._length??90,12,550);
         keys=shot.Motion??new CinemaLink.Keys();var side=shot.Direction<0?-1:1;
         var eye=at.GeoOffsetByDistanceOnHeading(len*(1.55f+.15f*keys.Path)*keys.Range/1852,Utils.UnityYawToTrueHeading(hull.getHeading()+side*(62+7*keys.Path),at));
