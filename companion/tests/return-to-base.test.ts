@@ -41,7 +41,7 @@ test('delegated aircraft requests stock recovery once and observes its own landi
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let parents=0,child=0;const refused:string[]=[];
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const recover=(id:string)=>call('act',{actor_id:id,link_id:link,action:{op:'return_to_base'}});const read=()=>call('read_report',{});
+    const recover=(id:string)=>call('act',{actor_id:id,action:{op:'return_to_base'}});const read=()=>call('read_report',{});
     const landed=(id:string,seq:number)=>({kind:'own_aircraft_landed',actor_id:id,simulation_s:seq,sequence:seq});
     fake.setResponses(Array.from({length:18},()=>async(request,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[plane],order:'Recover the survey aircraft.'}):fauxAssistantMessage('Delegated');
@@ -81,7 +81,7 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   await bridge.observation(frame(1,'BingoFuel'));live.playEnabled=true;
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-  const cancel=()=>call('act',{actor_id,link_id,action:{op:'cancel_rtb'}}),route=()=>call('plan',{actor_id,link_id,legs:[{point}]});
+  const cancel=()=>call('act',{actor_id,action:{op:'cancel_rtb'}}),route=()=>call('plan',{actor_id,legs:[{point}]});
   const errors:unknown[]=[];
   const refused=(result:Message|undefined)=>{
     if(result?.role==='toolResult'&&result.isError)errors.push(result.content);

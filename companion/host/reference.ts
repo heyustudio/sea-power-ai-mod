@@ -10,11 +10,10 @@ const referenceQuery=obj({
   section,
 });
 export type ReferenceQuery=Static<typeof referenceQuery>;
-export const referenceToolArgs=obj({query:referenceQuery});
-export function validateReferenceInput(a:Static<typeof referenceToolArgs>){
-  const q=a.query;
+export const referenceToolArgs=referenceQuery;
+export function validateReferenceInput(q:Static<typeof referenceToolArgs>){
   if((q.reference_id!==undefined)===(q.name!==undefined))
-    throw Error('Provide either reference_id or name in query, not both');
+    throw Error('Provide either reference_id or name, not both');
   if(q.reference_id!==undefined&&q.kind!==undefined)
     throw Error('kind is only used with name, not reference_id');
 }

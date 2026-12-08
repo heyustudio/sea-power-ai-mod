@@ -19,9 +19,9 @@ test('assigned jam supports point and contact targets, rechecks can_jam and canc
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const request=(destination:Row,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'jam',destination}});
-    const jamTrack=(track_id:string,actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'jam',track_id}});
-    const cancel=(actor_id=actor)=>call('act',{actor_id,link_id:link,action:{op:'cancel_action',action:'jam'}});
+    const request=(destination:Row,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',destination}});
+    const jamTrack=(track_id:string,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',track_id}});
+    const cancel=(actor_id=actor)=>call('act',{actor_id,action:{op:'cancel_action',action:'jam'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
       if(model.id===defaults.theater.model)return parents++===0?call('assign_task_group',{name:'Survey',actors:[actor],order:'Check the point order.'}):fauxAssistantMessage('Delegated');
@@ -60,9 +60,9 @@ test('assigned jam supports point and contact targets, rechecks can_jam and canc
     assert.match(refused[3],/current position estimate/);assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
     const [opening,withdrawn,result,trackResult,cancellable,cancelResult]=received;assert.equal(opening.own_units[0].can_jam,true);assert.equal(opening.own_units[0].active_jamming,null);assert.equal(withdrawn.own_units[0].can_jam,false);assert.equal(withdrawn.own_units[0].active_jamming,undefined);
     const stamp={status:'acknowledged',command_id:receipt.command_id,simulation_s:receipt.simulation_s};
-    assert.deepEqual(result,{requested:{actor_id:actor,link_id:link,destination:area},native_receipt:{...stamp,event:'Setting sent'}});
-    assert.deepEqual(trackResult,{requested:{actor_id:actor,link_id:link,track_id:'track-2'},native_receipt:{...stamp,command_id:trackReceipt.command_id,event:'Setting sent'}});
-    assert.equal(cancellable.own_units[0].can_cancel_action,true);assert.deepEqual(cancellable.own_units[0].active_jamming,{active:true,track_ids:['track-2']});assert.deepEqual(cancelResult,{requested:{actor_id:actor,link_id:link,action:'jam'},native_receipt:{...stamp,command_id:stopped.command_id,simulation_s:stopped.simulation_s,event:'Setting sent'}});
+    assert.deepEqual(result,{requested:{actor_id:actor,destination:area},native_receipt:{...stamp,event:'Setting sent'}});
+    assert.deepEqual(trackResult,{requested:{actor_id:actor,track_id:'track-2'},native_receipt:{...stamp,command_id:trackReceipt.command_id,event:'Setting sent'}});
+    assert.equal(cancellable.own_units[0].can_cancel_action,true);assert.deepEqual(cancellable.own_units[0].active_jamming,{active:true,track_ids:['track-2']});assert.deepEqual(cancelResult,{requested:{actor_id:actor,action:'jam'},native_receipt:{...stamp,command_id:stopped.command_id,simulation_s:stopped.simulation_s,event:'Setting sent'}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn can_jam: 0 commands. Restored at snapshot 3: 1 jam-point + 1 jam-track; exact native receipts delivered to Survey.');
     t.diagnostic('Survey: 1 cancel-action=jam for the assigned unit; 0 cancels for its peer or after the cancellation flag cleared.');

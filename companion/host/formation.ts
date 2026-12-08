@@ -1,6 +1,6 @@
 import {lit,num,obj,oneOf,opt,union,type Static} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
-import {actorId,reportedId,unitArgs} from './tool-inputs.ts';
+import {actorId,reportedId} from './tool-inputs.ts';
 
 export const movementScopes=['unit','formation'] as const;
 export type MovementScope=typeof movementScopes[number];
@@ -12,14 +12,13 @@ const stationOffset=obj({bearing_deg:num({minimum:0,exclusiveMaximum:360}),dista
 export type FormationStationOffset=Static<typeof stationOffset>;
 export type FlightPattern=typeof flightPatterns[number];
 export type FlightSpacing=typeof flightSpacings[number];
-const {link_id}=unitArgs;
 export const formationToolArgs=obj({actor_id:actorId,action:union([
   obj({op:lit('inspect')}),
-  obj({op:lit('change_station'),link_id,station:stationOffset}),
-  obj({op:lit('reform',{description:'Address the flight leader. Supply pattern, spacing, or both from inspect; omitted field stays unchanged. Replaces follower routes.'}),link_id,pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
-  obj({op:lit('set_control_mode',{description:'Address the leader. local keeps orders unit-local and blocks formation weapon waypoints; follow_leader/synchronized enable formation participation.'}),link_id,mode:oneOf(['local','follow_leader','synchronized'])}),
-  obj({op:oneOf(['detach','disband'],{description:'detach addresses the member leaving its formation; disband addresses the leader to dissolve it.'}),link_id}),
-  obj({op:oneOf(['join','merge'],{description:'join addresses an independent unit; merge addresses the source leader to merge its whole formation into leader_id.'}),link_id,leader_id:reportedId('Actor id of the destination formation leader.')}),
+  obj({op:lit('change_station'),station:stationOffset}),
+  obj({op:lit('reform',{description:'Address the flight leader. Supply pattern, spacing, or both from inspect; omitted field stays unchanged. Replaces follower routes.'}),pattern:opt(oneOf(flightPatterns)),spacing:opt(oneOf(flightSpacings))}),
+  obj({op:lit('set_control_mode',{description:'Address the leader. local keeps orders unit-local and blocks formation weapon waypoints; follow_leader/synchronized enable formation participation.'}),mode:oneOf(['local','follow_leader','synchronized'])}),
+  obj({op:oneOf(['detach','disband'],{description:'detach addresses the member leaving its formation; disband addresses the leader to dissolve it.'})}),
+  obj({op:oneOf(['join','merge'],{description:'join addresses an independent unit; merge addresses the source leader to merge its whole formation into leader_id.'}),leader_id:reportedId('Actor id of the destination formation leader.')}),
 ])});
 export function validateFormationInput(a:Static<typeof formationToolArgs>){
   if(a.action.op==='reform'&&a.action.pattern===undefined&&a.action.spacing===undefined)

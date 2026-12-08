@@ -13,7 +13,7 @@ export const weaponActions=[
   obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists.'}),destination:pointRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted Chaff, Noisemaker, or airborne Sonobuoy.'}),weapon_id:weapon}),
 ] as const;
-export type NativeOrder=Static<typeof weaponActions[number]>&{actor_id:string;link_id:string};
+export type NativeOrder=Static<typeof weaponActions[number]>&{actor_id:string};
 export type StoreBody={kind:5;rounds:number;weapon_id?:string;track_id?:string;waypoints?:[Point]};
 
 export function storeReport(unit:Row){

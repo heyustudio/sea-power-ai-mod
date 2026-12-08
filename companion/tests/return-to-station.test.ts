@@ -23,8 +23,8 @@ test('delegated station return addresses only an eligible follower and observes 
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     let markAdmitted!:()=>void;const admitted=new Promise<void>(resolve=>{markAdmitted=resolve;});const rejected:string[]=[];let root=0,child=0;
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const station=(id:string)=>call('act',{actor_id:id,link_id:link,action:{op:'return_to_station'}});
-    const plan={actor_id:wing,link_id:link,legs:[{point:pt(6)}]};
+    const station=(id:string)=>call('act',{actor_id:id,action:{op:'return_to_station'}});
+    const plan={actor_id:wing,legs:[{point:pt(6)}]};
     fake.setResponses(Array.from({length:16},()=>async(request,_,__,model)=>{
       if(model.id===defaults.theater.model)return root++===0?call('assign_task_group',{name:'Survey',actors:[leader,wing],order:'Return the eligible follower to station.'}):fauxAssistantMessage('Delegated');
       const last=request.messages.filter(m=>m.role==='toolResult').at(-1);

@@ -51,7 +51,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
   const writes:string[]=[];live.setUnitSpeed=async(_,actor)=>{writes.push(actor);return {stage:8};};live.issueMovement=async()=>{writes.push('route-order');return {stage:8};};
   const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
   const calls=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-  const unit={actor_id:'A',link_id:'wire-current'};
+  const unit={actor_id:'A'};
   const speed=(speed_knots:number,address=unit)=>calls('act',{...address,action:{op:'set_unit_speed',speed_knots}});
   const roleInputs=new Map<string,string>();
   const taskActResults:string[]=[];
@@ -71,10 +71,10 @@ test('a delegated Pi group inherits a native route and sees all units without ga
       case 0:return calls('read_report',{});
        case 1:return calls('read_fuel_range',{actor_ids:['missing','B','C','A']});
        case 2:return calls('read_report',{actor_ids:['B','C'],section:'summary'});
-       case 3:return speed(7,{...unit,actor_id:'B'});
-       case 4:return speed(9,{...unit,link_id:'wire-old'});
+       case 3:return speed(7,{actor_id:'B'});
+       case 4:return calls('act',{...unit,link_id:'wire-old',action:{op:'set_unit_speed',speed_knots:9}});
        case 5:return calls('act',{...unit,action:{op:'set_unit_speed',actor_id:'B',speed_knots:7}});
-       case 6:return calls('act',{actor_id:'A',action:{op:'set_unit_speed',link_id:unit.link_id,speed_knots:7}});
+       case 6:return calls('act',{actor_id:'A',action:{op:'set_unit_speed',link_id:'wire-current',speed_knots:7}});
        case 7:return speed(9);
        // Only the top-level address is valid.
        case 8:return calls('act',{action:{...unit,op:'set_unit_speed',speed_knots:10}});
@@ -116,7 +116,7 @@ test('a delegated Pi group inherits a native route and sees all units without ga
     assert.deepEqual(live.chat.filter(l=>l.text==='assign_task_group').map(l=>l.data?.changed),[true,false]);
     assert.equal(live.chat.filter(l=>l.thread==='Survey'&&l.event==='agent_prompt').length,1);
     const invalidShape=/Validation failed for tool "act"/;
-    const expectedResults=[/different commander/,/Stale connection/,invalidShape,invalidShape,/^accepted$/,invalidShape];
+    const expectedResults=[/different commander/,invalidShape,invalidShape,invalidShape,/^accepted$/,invalidShape];
     assert.equal(taskActResults.length,expectedResults.length);
     expectedResults.forEach((expected,i)=>assert.match(taskActResults[i],expected));
     assert.deepEqual(writes,['A']);
@@ -168,7 +168,7 @@ test('roster handoffs and order revisions update independently; messages go thro
       if(last?.role==='user')return fauxAssistantMessage(fauxToolCall('send_message',{to:'Screen',text:'Send cover.'}),{stopReason:'toolUse'});
       if(last?.role==='toolResult'&&last.isError){
         peerError=last.content.find(bit=>bit.type==='text')?.text??'';
-        return fauxAssistantMessage(fauxToolCall('send_message',{to:'Theater',text:'Request cover.'}),{stopReason:'toolUse'});
+        return fauxAssistantMessage(fauxToolCall('send_message',{text:'Request cover.'}),{stopReason:'toolUse'});
       }
     }
     return fauxAssistantMessage('Done.');
@@ -194,7 +194,7 @@ test('roster handoffs and order revisions update independently; messages go thro
       Survey:{role:'fleet',actors:['A'],order:'Survey the northern passage.'},Screen:{role:'fleet',actors:['C','B'],order:'Escort the convoy to port.'},
     });
     await run('Check messaging','Survey');
-    assert.match(peerError,/Task commanders can message Theater only/);
+    assert.match(peerError,/to: unknown field/);
     assert.deepEqual(live.chat.filter(l=>l.text==='send_message').map(l=>[l.thread,l.data?.to]),[['Theater','Survey'],['Survey','Theater']]);
     assert.ok(live.chat.some(l=>l.event==='agent_prompt'&&l.thread==='Theater'&&l.text==='From Survey: Request cover.'));
     assert.ok(!live.chat.some(l=>l.event==='agent_prompt'&&l.thread==='Screen'&&l.data?.sender==='Survey'));
@@ -455,7 +455,7 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
   const contexts:string[]=[];
   fake.setResponses(Array.from({length:5},()=>context=>{
     contexts.push(JSON.stringify(context.messages));
-    return contexts.length===1 ? fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',link_id:'link',action:{op:'set_unit_speed',speed_knots:8}}),{stopReason:'toolUse'}) : fauxAssistantMessage('Reviewed.');
+    return contexts.length===1 ? fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',action:{op:'set_unit_speed',speed_knots:8}}),{stopReason:'toolUse'}) : fauxAssistantMessage('Reviewed.');
   }));
   const until=async(match:(line:ChatLine)=>boolean)=>{
     for(let line=live.chat.find(match);!line;line=live.chat.find(match))await once(live,'chat');

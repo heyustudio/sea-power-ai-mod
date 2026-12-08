@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {compile,union,type Schema} from '@earendil-works/pi-schema';
-import {actToolArgs,playerReport,validateActInput} from '../host/theater.ts';
+import {actToolArgs,markContactToolArgs,playerReport,validateActInput} from '../host/theater.ts';
 import {flightDeckToolArgs,validateFlightDeckInput,checkStandbySelection,deckReport} from '../host/deck.ts';
 import {storeCommand,weaponActions} from '../host/native-orders.ts';
 import {snorkelReport} from '../host/platform-switches.ts';
@@ -16,7 +16,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fixtureBridge} from './fixture-bridge.ts';
 
-const unit={actor_id:'A',link_id:'link'},point={latitude_deg:3,longitude_deg:5};
+const unit={actor_id:'A'},point={latitude_deg:3,longitude_deg:5};
 
 function check<T>(schema:Schema<T>,accepted:unknown[],rejected:(unknown|[unknown,RegExp])[],validate?:(value:T)=>void){
   const validator=compile(schema,{coerce:true}); // Same coercion used at the live tool boundary.
@@ -74,6 +74,8 @@ test('plan validates routes and movementActions validates immediate movement ord
     [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack requires exactly one target: track_id or point/],
     [{...unit,legs:[{point,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
     [{...unit,legs:[{point,visual_track_id:'track-1'}]},/visual_track_id: unknown field/],
+    [{...unit,link_id:'link',legs:[{point}]},/link_id: unknown field/],
+    [{...unit,movement_scope:'formation',legs:[{point}]},/movement_scope: unknown field/],
   ],validatePlanInput);
   check(union(movementActions),[
     {op:'return_to_base'},
@@ -82,9 +84,9 @@ test('plan validates routes and movementActions validates immediate movement ord
     {op:'cancel_rtb'},
     {op:'refuel',tanker_id:'B'},
     {op:'release_route'},
-    {op:'release_route',route_id:'route-1'},
   ],[
     [{op:'refuel'},/tanker_id/],
+    [{op:'release_route',route_id:'route-1'},/route_id: unknown field/],
     [{op:'return_to_base',movement_scope:'formation'},/unknown field/],
   ]);
   check(actToolArgs,[
@@ -94,13 +96,22 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,action:{op:'jam',track_id:'track-1'}},
     {...unit,action:{op:'jam',destination:point}},
     {...unit,action:{op:'set_vertical_preset',preset_id:'height-1'}},
+    {...unit,action:{op:'set_unit_speed',speed_knots:12}},
     {...unit,action:{op:'release_engagement'}},
     {...unit,action:{op:'engage_track',track_id:'track-1',weapon_id:'weapon-1'}},
   ],[
+    [{...unit,link_id:'link',action:{op:'cease_fire'}},/link_id: unknown field/],
+    [{...unit,action:{op:'set_unit_speed',speed_knots:12,movement_scope:'formation'}},/movement_scope: unknown field/],
+    [{...unit,action:{op:'set_vertical_preset',action:'set_height',preset_id:'height-1'}},/action: unknown field/],
+    [{...unit,action:{op:'mark_contact',track_id:'track-1',affiliation:'hostile'}},/action\/op.*expected one of/],
     [{...unit,action:{op:'set_silent_running',state:'on'}},/action\/op.*expected one of.*silent_running/],
     [{...unit,action:{op:'jam'}},/either track_id or destination/],
     [{...unit,action:{op:'jam',track_id:'track-1',destination:point}},/either track_id or destination/],
   ],validateActInput);
+  check(markContactToolArgs,[{track_id:'track-1',affiliation:'hostile'}],[
+    [{track_id:'track-1',affiliation:'hostile',actor_id:'A'},/actor_id: unknown field/],
+    [{track_id:'track-1',affiliation:'unknown'},/expected one of/],
+  ]);
 });
 
 test('per-loadout max_launch_count is reported and enforced before dispatch',()=>{
@@ -153,17 +164,18 @@ test('deck and immediate engagement schemas require whole counts before dispatch
 test('formation and reference use object roots and keep their input variants distinct',()=>{
   assert.equal(formationToolArgs.type,'object');
   assert.equal(referenceToolArgs.type,'object');
-  check(formationToolArgs,[{actor_id:'A',action:{op:'inspect'}},{actor_id:'A',action:{link_id:'link',op:'reform',spacing:'spread'}}],[
+  check(formationToolArgs,[{actor_id:'A',action:{op:'inspect'}},{actor_id:'A',action:{op:'reform',spacing:'spread'}}],[
     {action:{op:'inspect',actor_id:'A'}},
     {actor_id:'A',action:{op:'inspect',link_id:'link'}},
-    {...unit,action:{op:'reform',spacing:'spread'}},
-    [{actor_id:'A',action:{op:'reform',link_id:'link'}},/pattern or spacing/],
+    {actor_id:'A',action:{op:'reform',link_id:'link',spacing:'spread'}},
+    [{actor_id:'A',action:{op:'reform'}},/pattern or spacing/],
   ],validateFormationInput);
-  check(referenceToolArgs,[{query:{name:'F-14A'}},{query:{reference_id:'vessels:fixture',section:'overview'}}],[
-    {query:{name:'  '}},
-    [{query:{}},/either reference_id or name/],
-    [{query:{name:'F-14A',reference_id:'vessels:fixture'}},/either reference_id or name/],
-    [{query:{reference_id:'vessels:fixture',kind:'platform'}},/kind is only used with name/],
+  check(referenceToolArgs,[{name:'F-14A'},{reference_id:'vessels:fixture',section:'overview'}],[
+    {query:{name:'F-14A'}},
+    {name:'  '},
+    [{},/either reference_id or name/],
+    [{name:'F-14A',reference_id:'vessels:fixture'},/either reference_id or name/],
+    [{reference_id:'vessels:fixture',kind:'platform'},/kind is only used with name/],
   ],validateReferenceInput);
 });
 
@@ -223,16 +235,16 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
         {weapon_id:'w-chaff-busy',weapon_type:'Chaff',available_rounds:4,ready_to_launch:false},
       ]}}]};
   // Optional rounds defaults to 1 on engage_track and engage_point.
-  assert.deepEqual(storeCommand(snap,{op:'engage_track',actor_id:'A',link_id:'link',track_id:'track-1',weapon_id:'w-missile'}),
+  assert.deepEqual(storeCommand(snap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-missile'}),
     {kind:5,weapon_id:'w-missile',rounds:1,track_id:'track-1'});
-  assert.deepEqual(storeCommand(snap,{op:'engage_point',actor_id:'A',link_id:'link',destination:point,weapon_id:'w-missile'}),
+  assert.deepEqual(storeCommand(snap,{op:'engage_point',actor_id:'A',destination:point,weapon_id:'w-missile'}),
     {kind:5,weapon_id:'w-missile',rounds:1,waypoints:[point]});
   // Reloading chaff mount is rejected before dispatch and omitted from available_actions.
-  assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
+  assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
   // Inoperable non-chaff weapon mount (ready_to_launch: false) is also rejected before dispatch and excluded from available_actions.
   const brokenSnap={...snap,own_units:[{...snap.own_units[0],surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-gun',weapon_type:'Projectile',available_rounds:289,gun_window_sim_s:30,accepts_point:true,ready_to_launch:false}]}}]};
-  assert.throws(()=>storeCommand(brokenSnap,{op:'engage_track',actor_id:'A',link_id:'link',track_id:'track-1',weapon_id:'w-gun'}),/inoperable or offline/);
+  assert.throws(()=>storeCommand(brokenSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-gun'}),/inoperable or offline/);
   const brokenActions=playerReport(brokenSnap).own_units[0].available_actions;
   assert.equal(brokenActions.includes('engage_track'),false);
   assert.equal(brokenActions.includes('attack_track'),false);
@@ -252,7 +264,7 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
   ],[
     {...unit,action:{op:'return_to_base',speed:'flank'}},
   ],validateActInput);
-  assert.deepEqual(storeCommand(snap,{op:'deploy_store',actor_id:'A',link_id:'link',weapon_id:'w-chaff-ready'}),
+  assert.deepEqual(storeCommand(snap,{op:'deploy_store',actor_id:'A',weapon_id:'w-chaff-ready'}),
     {kind:5,weapon_id:'w-chaff-ready',rounds:1});
   const rep=playerReport(snap);
   assert.equal(rep.own_units[0].available_actions.includes('deploy_store'),true);

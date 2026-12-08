@@ -1,15 +1,14 @@
 import {arr,bool,lit,num,obj,oneOf,opt,union,type Static,type StaticObject} from '@earendil-works/pi-schema';
 import {pointRef,resolvePoint,type Point} from './point-ref.ts';
 import {reportedContactPoint} from './contacts.ts';
-import {movementScope,movementScopes,wireMovementScope} from './formation.ts';
+import {movementScope,wireMovementScope} from './formation.ts';
 import {sonobuoyDropPoints} from './sonobuoy.ts';
-import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
+import {reportedId,trackId,unitArgs} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
 const tankerId=reportedId('Actor id of a compatible owned airborne tanker with can_tanker.');
 const baseActorId=reportedId('Optional alternate operational friendly carrier or airfield actor_id. Defaults to home base.');
 const weaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
-const routeId=reportedId('Exact owned navigation task ID from active_tasks.');
 const subDepthBands=['surface','periscope','shallow','above_layer','below_layer','deep','very_deep'] as const;
 const salvo={weapon_id:weaponId,rounds:opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1.'})),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
@@ -39,7 +38,6 @@ const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponI
   {description:'Unit-scope aircraft with sonobuoy_line option; approach and each drop count toward the 8-leg limit.'})});
 const leg=union([waypoint,line]);
 export const waypointToolArgs=obj({...unitArgs,
-  movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s navigation_scope (formation for a leader, unit otherwise). Roster changes invalidate plans submitted to the previous roster.'})),
   keep_active_leg:opt(bool({description:'Revise only the unstarted legs of an existing commander route. Keep its active leg, or pass legs: [] to clear just its unstarted legs.'})),
   legs:arr(leg,{maxItems:8,description:'Replaces the unit’s user-order queue unless keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
   loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, or sonobuoy_line).'}))});
@@ -48,7 +46,7 @@ export const movementActions=[
   obj({op:returnToStation}),
   obj({op:lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. The home-bound waypoint and RTB weapons posture remain active until replaced with plan and set_doctrine.'})}),
   obj({op:refuel,tanker_id:tankerId}),
-  obj({op:lit('release_route',{description:'Cancel the unit’s current owned commander route. Optional route_id checks an exact match.'}),route_id:opt(routeId)}),
+  obj({op:lit('release_route',{description:'Cancel the unit’s current owned commander route.'})}),
 ];
 type WaypointToolInput=Static<typeof waypointToolArgs>;
 type Target<T>={track_id:string;point?:never}|{point:T;track_id?:never};
@@ -95,7 +93,7 @@ export function nativeWaypointOptions(unit:Row,report:Row){
 
 export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody{
   const unit=s.own_units.find((u:Row)=>u.actor_id===a.actor_id);if(!unit)throw Error('Unit not currently owned');
-  const effectiveScope=a.movement_scope??movementScope(unit)??undefined;
+  const effectiveScope=movementScope(unit)??undefined;
   const existing=unit.owned_tasks?.find((t:Row)=>t.kind===1)?.task_id as string|undefined;
   let routeId:string|undefined,replaceActive=false;
   if(a.keep_active_leg){
