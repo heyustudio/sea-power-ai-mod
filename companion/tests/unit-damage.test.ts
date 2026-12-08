@@ -88,10 +88,17 @@ test('flight_deck_inoperable wakes Theater even on a non-leader, alerts on repai
   assert.equal(restored.length,1);
   assert.deepEqual(restored[0].critical_effects,[]);
   assert.deepEqual(restored[0].new_critical_effects,[]);
+  assert.deepEqual(restored[0].cleared_critical_effects,['flight_deck_inoperable']);
   assert.equal(deckReport(carrier(3,false,'moderate').own_units[0],false,false).flight_deck?.inoperable,undefined);
 
+  // Destroying an inoperable carrier must not fire a false deckRestored wake to Theater.
+  events.observe(carrier(4,true,'severe'),true);
+  const c3=events.cursor;
+  events.observe(carrier(5,false,'destroyed'),true);
+  assert.deepEqual(events.since(c3,elsewhere,true),[],'carrier destruction does not trigger a false flight-deck repair wake');
+
   // Prompts carry BDA discipline and inoperable flight deck guidance.
-  assert.match(theaterPolicy(),/contact_destroyed.*recent_contact_events.*weapon_hit/);
-  assert.match(taskPolicy('Strike','strike'),/contact_destroyed.*recent_contact_events.*weapon_hit/);
+  assert.match(theaterPolicy(),/contact_destroyed.*weapon_hit/);
+  assert.match(taskPolicy('Strike','strike'),/contact_destroyed.*weapon_hit/);
   assert.match(theaterPolicy(),/flight_deck\.inoperable/);
 });

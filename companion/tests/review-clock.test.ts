@@ -277,5 +277,11 @@ test('ReviewClock backs off sub commanders after consecutive no-op reviews and r
     const evReply=nextReply('Omaha');wall=750;advance(750,[{sequence:1,kind:'own_unit_hit',actor_id:'sub-1',simulation_s:750}]);await evReply;
     const r4=nextReply('Omaha');wall=870;advance(870);await r4;
     assert.equal(omahaRoutineCount(),4,'event notice resets backoff back to base 120s interval');
+
+    // A scheduled review coinciding with a triggering event resets backoff instead of incrementing the no-op streak.
+    const r5=nextReply('Omaha');wall=990;advance(990,[{sequence:2,kind:'own_unit_hit',actor_id:'sub-1',simulation_s:990}]);await r5;
+    // Still at base 120s (not backed off to 240s), so wall=1110 fires cleanly!
+    const r6=nextReply('Omaha');wall=1110;advance(1110);await r6;
+    assert.equal(omahaRoutineCount(),5,'scheduled review coinciding with an event does not back off');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

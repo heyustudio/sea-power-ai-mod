@@ -11,10 +11,10 @@ function missionOrders(opposing:boolean){
 
 const reviewCadence=`On automatic turns, scheduled_review_due: true means do a routine review even with triggering events. If false, assess the triggers without a routine review. Deferred events are background facts.`;
 const waypointNotice=`Waypoint actions report orders triggered.`;
-const reportUpdates=`Use the supplied picture. battlefield_baseline replaces any prior view. Apply battlefield_delta to base_snapshot_sequence (set replaces, patch nests, remove deletes); never roll back. If the base is missing, call read_changes without since. event_context gives current dynamic state (plus any changed capabilities, or full state for newly appearing units) for listed units and tracks without moving your cursor; use its link_id to act directly. Do not follow a supplied report with read_changes or an unscoped read_report, and do not poll—orders take minutes of sim time, so finish your turn.`;
+const reportUpdates=`Use the supplied picture. battlefield_baseline replaces any prior view. Apply battlefield_delta to base_snapshot_sequence (set replaces, patch nests, remove deletes); never roll back. If the base is missing, call read_changes without since. event_context gives current dynamic state (plus any changed capabilities, or full state for newly appearing units; unchanged sensor entries compact to current state) for listed units and tracks without moving your cursor; use its link_id to act directly. Do not follow a supplied report with read_changes or an unscoped read_report, and do not poll—orders take minutes of sim time, so finish your turn.`;
 const activityReason=`Read observed_activity_reason alongside the unit’s activity and target.`;
 const contactIdentification=`For contacts, distinguish the current game report from history. Use contact_info when identification matters.`;
-const bdaDiscipline=`For battle damage assessment, treat a target as destroyed only on a contact_destroyed event in recent_contact_events, and treat unattributed weapon_hit events in a multi-ship group as unconfirmed for any specific ship—check each track’s observed speed, course, and emissions before assuming it is crippled.`;
+const bdaDiscipline=`For battle damage assessment, treat a target as destroyed only on a contact_destroyed event (in recent_contact_events or alerts) or contact_info status: destroyed, and treat unattributed weapon_hit events in recent_store_events for a multi-ship group as unconfirmed for any specific ship—check each track’s observed speed, course, and emissions before assuming it is crippled.`;
 const markingRules=`Marking rules of thumb: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`;
 const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Use a game name from your reports or a reference_id. Batch independent read and lookup calls in parallel in one step.`;
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
@@ -132,11 +132,11 @@ export const openingMarker='\nOpening scenario: ';
 // Compact subjects for notices that don't need the whole report.
 function subject(e:MissionEvent){
   const {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain,
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
   return {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
-    damage_state,previous_damage_state,critical_effects,new_critical_effects,waypoint,waypoint_actions,course_terrain,
+    damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander};
 }
 export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'='player'){

@@ -209,7 +209,46 @@ public static class LoopbackTransportChecks
         Check(r3.OwnUnits[0].TacticalState!.Aircraft is [{Count:2}] && !r3.OwnUnits[0].TacticalState!.AircraftUnchanged &&
             r3.OwnUnits[1].TacticalState!.VerticalPresets==null && r3.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
             r3.BattlefieldEvents is {Length:0},"frame 3 re-emits changed aircraft stock and emits zero duplicate events");
+
+        // Verify latest-slot overwrite before authentication never loses delta events or initial aircraft/presets.
         publisher.Complete();
+
+        using var listener2=new TcpListener(IPAddress.Loopback,0);listener2.Start();
+        var key2=RandomNumberGenerator.GetBytes(32);
+        using var pub2=new SurfaceBridgePublisher(((IPEndPoint)listener2.LocalEndpoint).Port,key2,broker,()=>400,compressObservations:true);
+        // Publish two observations BEFORE the peer accepts/authenticates, forcing the second to overwrite the first in LoopbackClient's latest slot.
+        var ev3=new BattlefieldEvent {Sequence=3,Kind="own_unit_destroyed",SimulationSeconds=34,ActorId="actor-2"};
+        pub2.Publish(Capture(400,34,new[]{ev1,ev2}));
+        pub2.Publish(Capture(500,35,new[]{ev1,ev2,ev3}));
+        using var peer2=listener2.AcceptTcpClientAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
+        peer2.ReceiveTimeout=5000;peer2.SendTimeout=5000;
+        using var stream2=peer2.GetStream();
+        byte[] Read2(int count){var bytes=new byte[count];stream2.ReadExactly(bytes);return bytes;}
+        var server2=RandomNumberGenerator.GetBytes(32);
+        stream2.Write(magic);stream2.Write(server2);
+        var proof2=Read2(64);
+        byte[] Mac2(string role)
+        {
+            using var mac=IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256,key2);
+            mac.AppendData(magic);mac.AppendData(Encoding.ASCII.GetBytes(role));mac.AppendData(server2);mac.AppendData(proof2.AsSpan(0,32));
+            return mac.GetHashAndReset();
+        }
+        Check(proof2.AsSpan(32).SequenceEqual(Mac2("adapter")),"overwrite-test publisher authenticates");
+        stream2.Write(Mac2("service"));
+        ObservationEnvelope? coalesced=null;
+        while (coalesced==null)
+        {
+            var head=Read2(5);var body=Read2(BinaryPrimitives.ReadInt32BigEndian(head)-1);
+            if (head[4]==(byte)WireKind.Profile) continue;
+            using var gzip=new GZipStream(new MemoryStream(body),CompressionMode.Decompress);
+            using var expanded=new MemoryStream();gzip.CopyTo(expanded);
+            coalesced=ContractJson.Decode<ObservationEnvelope>(expanded.ToArray());
+        }
+        Check(coalesced.OwnUnits[0].TacticalState!.Aircraft is [{Count:2}] && !coalesced.OwnUnits[0].TacticalState!.AircraftUnchanged &&
+            coalesced.OwnUnits[1].TacticalState!.VerticalPresets is {Length:>0} && !coalesced.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
+            coalesced.BattlefieldEvents is [{Sequence:1},{Sequence:2},{Sequence:3}],
+            "overwriting an unsent latest observation preserves full aircraft/presets and all prior battlefield events");
+        pub2.Complete();
     }
 
     public static int Probe()

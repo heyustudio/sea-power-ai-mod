@@ -242,6 +242,29 @@ namespace SeaPowerAi.Experiment.Tests
                 (missionDisabledCarrier.NativeActions==null || Array.IndexOf(missionDisabledCarrier.NativeActions,"launch_aircraft")<0),
                 "mission-disabled carrier deck sets disabled_by_mission and withdraws launch_aircraft");
             otherNativeDeck.DisabledByMission=false;
+
+            // Verify Standby() cache hits and invalidation across ammo, stock, disabled, and Inoperable flags.
+            var cachedDeck=new SeaPower.CachedDeckQueueFixture();
+            var cachedJet=new SeaPower.VehicleTypeOnBoard("f14","F-14A",4);
+            cachedDeck._vehiclesOnBoard.Add(cachedJet);
+            var cachedQueue=new NativeFlightDeckQueue(game,typeof(SeaPower.CachedDeckQueueFixture),typeof(SeaPower.VehicleTypeOnBoard),
+                typeof(SeaPower.Loadout),typeof(SeaPower.Squadron),typeof(SeaPower.LaunchTaskParameters));
+            var s1=cachedQueue.Standby(cachedDeck);
+            var s2=cachedQueue.Standby(cachedDeck);
+            Check(ReferenceEquals(s1,s2),"unchanged standby stock returns cached reference with zero rebuild");
+            cachedDeck.Inoperable.Value=true;
+            var s3=cachedQueue.Standby(cachedDeck);
+            Check(!ReferenceEquals(s2,s3),"Inoperable toggle invalidates standby cache");
+            cachedDeck.Inoperable.Value=false;
+            cachedDeck._currentAmmo=50f;
+            var s4=cachedQueue.Standby(cachedDeck);
+            Check(!ReferenceEquals(s3,s4),"_currentAmmo change invalidates standby cache");
+            cachedDeck._accountableAmmunition["aim54"]=12;
+            var s5=cachedQueue.Standby(cachedDeck);
+            Check(!ReferenceEquals(s4,s5),"_accountableAmmunition change invalidates standby cache");
+            cachedJet.Numbers=2;cachedJet.Squadrons[0].Numbers=2;
+            var s6=cachedQueue.Standby(cachedDeck);
+            Check(!ReferenceEquals(s5,s6) && s6[0].Count==2,"stock count change invalidates standby cache");
         }
     }
 }
@@ -285,7 +308,12 @@ namespace SeaPower
         {_fileName=id;DisplayName=name;foreach (int count in counts) {Numbers+=count;Squadrons.Add(new Squadron {Numbers=count});}}
     }
     public sealed class DeckBoolProperty { public bool Value {get;set;} }
-    public sealed class DeckQueueFixture
+    public sealed class CachedDeckQueueFixture : DeckQueueFixture
+    {
+        public float _currentAmmo=100f;
+        public Dictionary<string,int> _accountableAmmunition=new();
+    }
+    public class DeckQueueFixture
     {
         public List<object> FlightDeckTasks {get;}=new List<object>();
         public List<VehicleTypeOnBoard> _vehiclesOnBoard=new List<VehicleTypeOnBoard>();

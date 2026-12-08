@@ -52,13 +52,20 @@ const theaterContactSettleSimS=15;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
 const readOnlyTools=new Set(['read_report','read_changes','contact_info','lookup_reference','read_fuel_range','preview_engagement_range','sample_terrain']);
+function isReadOnlyToolCall(block:{type:string;name?:string;arguments?:unknown}){
+  if(block.type!=='toolCall'||typeof block.name!=='string')return true;
+  if(readOnlyTools.has(block.name))return true;
+  if(block.name==='formation'&&typeof block.arguments==='object'&&block.arguments!==null&&
+    (block.arguments as {action?:{op?:unknown}}).action?.op==='inspect')return true;
+  return false;
+}
 const staticEventUnitKeys=new Set([
   'vertical_presets','available_actions','doctrine_choices','emcon_choices','snorkel_choices','sonobuoy_mode_choices',
   'can_set_silent_running','can_set_doctrine','can_set_emcon','can_radio_identify','can_mark_contact','can_visual_identify',
   'can_cancel_action','can_jam','can_tanker','can_receive_fuel','maximum_speed_knots','navigation_scope','speed_scope',
   'engage_contact','resolved_auto_engagement','native_waypoint_options',
 ]);
-const sensorMapKeys=['sensor_power','radar_roles','sonar_modes','towed_arrays'] as const;
+const sensorPowerMapKeys=['sensor_power','radar_roles','sonar_modes'] as const;
 const weaponMetaKeys=['weapon_type','target_roles','accepts_point','reference_range_nmi','reference_aa_range_nmi','also_air_defense','gun_window_sim_s'] as const;
 function compactEventUnit(full:Row,baseline?:Row):Row{
   if(!baseline)return full;
@@ -74,26 +81,44 @@ function compactEventUnit(full:Row,baseline?:Row):Row{
       for(const [wid,w] of Object.entries(value as Record<string,Row>)){
         const bw=baseWeapons[wid];
         if(bw&&weaponMetaKeys.every(m=>JSON.stringify(w[m])===JSON.stringify(bw[m]))){
-          compact[wid]={label:w.label,available_rounds:w.available_rounds,...(w.ready_to_launch===false?{ready_to_launch:false}:{})};
+          compact[wid]={label:w.label,available_rounds:w.available_rounds,
+            ...(w.ready_to_launch===false?{ready_to_launch:false}:bw.ready_to_launch===false&&w.ready_to_launch!==false?{ready_to_launch:true}:{})};
         }else compact[wid]=w;
       }
-      if(Object.keys(compact).length)out.weapons=compact;
+      if(Object.keys(compact).length||Object.keys(baseWeapons).length)out.weapons=compact;
       continue;
     }
-    if((sensorMapKeys as readonly string[]).includes(key)&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
+    if(key==='towed_arrays'&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline.towed_arrays&&typeof baseline.towed_arrays==='object'){
+      const baseMap=baseline.towed_arrays as Record<string,Row>;
+      const compact:Record<string,Row>={};
+      for(const [sid,entry] of Object.entries(value as Record<string,Row>)){
+        const prev=baseMap[sid];
+        if(prev&&entry.label===prev.label&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)&&
+          entry.minimum_deploy_knots===prev.minimum_deploy_knots&&entry.maximum_deploy_knots===prev.maximum_deploy_knots){
+          compact[sid]={observed_deployment:entry.observed_deployment,...(entry.powered!=null?{powered:entry.powered}:{})};
+        }else compact[sid]=entry;
+      }
+      if(Object.keys(compact).length||Object.keys(baseMap).length)out.towed_arrays=compact;
+      continue;
+    }
+    if((sensorPowerMapKeys as readonly string[]).includes(key)&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
       const baseMap=baseline[key] as Record<string,Row>;
       const compact:Record<string,unknown>={};
       for(const [sid,entry] of Object.entries(value as Record<string,Row>)){
         const prev=baseMap[sid];
-        if(prev&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)&&
-          entry.minimum_deploy_knots===prev.minimum_deploy_knots&&entry.maximum_deploy_knots===prev.maximum_deploy_knots&&entry.maximum_depth_ft===prev.maximum_depth_ft){
-          compact[sid]=entry.observed_power??entry.observed_mode??entry.state??null;
+        if(prev&&entry.label===prev.label&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)){
+          compact[sid]=key==='sonar_modes'?(entry.observed_mode??null):(entry.observed_power??null);
         }else compact[sid]=entry;
       }
-      if(Object.keys(compact).length)out[key]=compact;
+      if(Object.keys(compact).length||Object.keys(baseMap).length)out[key]=compact;
       continue;
     }
     out[key]=value;
+  }
+  for(const key of staticEventUnitKeys){
+    if(Object.hasOwn(baseline,key)&&baseline[key]!==undefined&&baseline[key]!==null&&!Object.hasOwn(full,key)){
+      out[key]=null;
+    }
   }
   return out;
 }
@@ -255,7 +280,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const lastAnswer=new Map<ConversationId,EntryId>();
   const queuedWarnings=new Map<ConversationId,symbol>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
-  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,scheduled=false){
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,backoff?:{scheduled:boolean;hadTriggers:boolean;getClockGen:()=>number|undefined;getResetGen:()=>number|undefined}){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
     function finishPlacement(next:'placed'|'not placed'){
@@ -286,14 +311,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
-      if(c.id!==root.id&&playing(epoch)){
-        const acted=(answer?.model??[]).some(m=>m.role==='assistant'&&m.content.some(b=>b.type==='toolCall'&&!readOnlyTools.has(b.name)));
-        const base=reviewInterval(roleFor(c.id));
-        if(acted)clock.resetNoop(c.id,wallSeconds(),base);
-        else if(scheduled)clock.recordNoop(c.id,base);
-      }
       const report=answer?.model?.at(-1);
-      if(playing(epoch)&&report?.role==='assistant'&&report.stopReason==='stop'){
+      const completedCleanly=report?.role==='assistant'&&report.stopReason==='stop';
+      if(c.id!==root.id&&playing(epoch)&&backoff){
+        const placedClockGen=backoff.getClockGen(),placedResetGen=backoff.getResetGen();
+        if(placedClockGen!==undefined&&clock.generation===placedClockGen){
+          const acted=(answer?.model??[]).some(m=>m.role==='assistant'&&m.content.some(b=>!isReadOnlyToolCall(b)));
+          const base=reviewInterval(roleFor(c.id));
+          if(acted)clock.resetNoop(c.id,wallSeconds(),base);
+          else if(backoff.scheduled&&!backoff.hadTriggers&&completedCleanly&&placedResetGen!==undefined&&clock.resetGeneration(c.id)===placedResetGen){
+            clock.recordNoop(c.id,base);
+          }
+        }
+      }
+      if(playing(epoch)&&completedCleanly){
         live.reportCommanderTraffic(session,thread,report.content.filter(b=>b.type==='text').map(b=>b.text).join('\n'));
       }
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
@@ -305,14 +336,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const context=requirePlay(epoch);fresh();
     const warnings=details?.triggers?.filter(isThreatWarning)??[];
     const hits=details?.triggers?.filter(e=>e.kind==='own_unit_hit')??[];
+    const hadTriggers=(details?.triggers?.length??0)>0;
     const priority=warnings.length?Symbol():undefined;
     if(priority)queuedWarnings.set(c.id,priority);
     const release=()=>{if(priority&&queuedWarnings.get(c.id)===priority)queuedWarnings.delete(c.id);};
+    let placedClockGen:number|undefined,placedResetGen:number|undefined;
     const placed=()=>{
       const owner=c.id===root.id?undefined:thread;
       missionEvents.acknowledgeWarnings(warnings,owner);
       missionEvents.acknowledgeHits(hits,owner);
-      if(c.id!==root.id&&!details?.scheduled)clock.resetNoop(c.id,wallSeconds(),reviewInterval(roleFor(c.id)));
+      if(c.id!==root.id&&(!details?.scheduled||hadTriggers))clock.resetNoop(c.id,wallSeconds(),reviewInterval(roleFor(c.id)));
+      placedClockGen=clock.generation;placedResetGen=clock.resetGeneration(c.id);
       release();details?.placed?.();
       if(details?.radioText!==undefined&&playing(epoch))live.reportCommanderTraffic(session,sender,details.radioText,thread);
     };
@@ -335,7 +369,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const effectiveReviewInterval=c.id===root.id?config.reviewIntervalSeconds:clock.backoffInterval(c.id,config.reviewIntervalSeconds);
       record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),role:assignedRole,model:config.model,effort:config.effort,
         ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:effectiveReviewInterval}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
-      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release,details?.scheduled===true);return receipt;
+      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release,{scheduled:details?.scheduled===true,hadTriggers,getClockGen:()=>placedClockGen,getResetGen:()=>placedResetGen});return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
   function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>){
@@ -1123,7 +1157,6 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
             const scoped=includeReport?undefined:eventContext(id,s,roster,eligible,deferred,group);
             const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:(update?.packet??scoped);
-            const effectiveInterval=isTheater?interval:clock.backoffInterval(id,interval);
             const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
                 if(!playing(epoch))return;
@@ -1132,7 +1165,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
                 if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
                 eventCursors.set(id,latest);
                 const placedAt=wallSeconds();
-                if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,effectiveInterval,s.simulation_s,baseReviewInterval,activeCount);
+                const nextInterval=isTheater?interval:clock.backoffInterval(id,interval);
+                if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,nextInterval,s.simulation_s,baseReviewInterval,activeCount);
               }});
             if(!playing(epoch))break;
             if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))

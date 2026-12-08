@@ -97,7 +97,12 @@ public static class NativeBindingProbe
                 ?? throw new MissingMemberException("ObjectBase","CourseCommand");
             if(courseProp.PropertyType.GetProperty("Value",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.CanWrite!=true)
                 throw new MissingMemberException("ObjectBase.CourseCommand","Value");
-            var launch=game.GetType("SeaPower.FlightDeck",true)!.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
+            var flightDeckType=game.GetType("SeaPower.FlightDeck",true)!;
+            if(flightDeckType.GetField("_currentAmmo",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.FieldType!=typeof(float))
+                throw new MissingFieldException("FlightDeck","_currentAmmo");
+            if(flightDeckType.GetField("_accountableAmmunition",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.FieldType!=typeof(System.Collections.Generic.Dictionary<string,int>))
+                throw new MissingFieldException("FlightDeck","_accountableAmmunition");
+            var launch=flightDeckType.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
                 null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
                     game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);
             if(launch?.ReturnType!=game.GetType("SeaPower.ObjectBase",true))throw new MissingMethodException("FlightDeck","launchVehicle");

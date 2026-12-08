@@ -30,6 +30,7 @@ import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptR
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
 import {replayContextFromSnapshot} from './replay-files.ts';
+import {snapshotBriefing} from '../shared/mission-briefing.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
@@ -156,6 +157,7 @@ export class LiveSession extends EventEmitter{
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private traceHasRawSnapshots=false;private traceContextSig='';private traceLatestTime?:number;private traceContextTime?:number;
   private wireSceneKey='';private lastBattlefieldEventSeq=0;private recentBattlefieldEvents:Row[]=[];
+  private pendingDiskEvents:Row[]=[];private traceSeededDiskEvents=false;
   private readonly lastUnitAircraft=new Map<string,Row[]>();private readonly lastUnitVerticalPresets=new Map<string,Row[]>();
   private recordedBriefingScene?:number;
   private readonly traceWriters=new Map<WriteStream,string>();
@@ -503,7 +505,11 @@ export class LiveSession extends EventEmitter{
         const target=force?body.target_actor_id:body.setting_value;
         if(force&&(!forceRecoverableOnDeck(unit,target)||!row.own_units.some((u:Row)=>u.actor_id===target)))throw Error('Aircraft is not currently eligible for Force Recover on this deck');
         if(cancel&&!cancellableOnDeck(unit,target))throw Error('No cancellable owned pending request with this ID on this deck');
-        if(!force&&!cancel&&!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
+        if(!force&&!cancel){
+          if(unit.tactical_state?.flight_deck?.inoperable===true)throw Error('Flight deck is inoperable');
+          if(unit.tactical_state?.flight_deck?.disabled_by_mission===true)throw Error('Flight deck is disabled by mission');
+          if(!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
+        }
         deckKey=JSON.stringify([actor,body.setting_id,target]);
         deckRequest={actor,id:target,settingId:body.setting_id,commandId:id,sessionId:linkId};
         if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&(force?o.target_actor_id:o.setting_value)===target))
@@ -606,30 +612,36 @@ export class LiveSession extends EventEmitter{
     const out=this.trace;if(!out)return;
     if(this.traceLatestTime!==undefined&&this.traceLatestTime!==this.traceContextTime)
       out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceLatestTime})+'\n');
-    this.trace=undefined;this.traceGap=0;out.end();
+    this.trace=undefined;this.traceGap=0;this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;out.end();
   }
   private clearWireCaches(){
     this.wireSceneKey='';this.lastBattlefieldEventSeq=0;this.recentBattlefieldEvents=[];
+    this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;
     this.lastUnitAircraft.clear();this.lastUnitVerticalPresets.clear();this.recordedBriefingScene=undefined;
   }
   private rehydrateObservation(row:Row):Row[]{
     const sceneKey=`${row.session_id??''}:${row.scene_generation??0}`;
     if(sceneKey!==this.wireSceneKey){this.clearWireCaches();this.wireSceneKey=sceneKey;}
+    const liveActors=new Set<string>();
+    let seenAir=0,seenVert=0;
     for(const u of row.own_units??[]){
+      if(typeof u?.actor_id==='string')liveActors.add(u.actor_id);
       const ts=u?.tactical_state;if(!ts)continue;
-      if(Array.isArray(ts.aircraft)){this.lastUnitAircraft.set(u.actor_id,ts.aircraft);}
+      if(Array.isArray(ts.aircraft)){this.lastUnitAircraft.set(u.actor_id,ts.aircraft);seenAir++;}
       else if(ts.aircraft_unchanged===true){
         const cached=this.lastUnitAircraft.get(u.actor_id);
-        if(cached)ts.aircraft=cached;
+        if(cached){ts.aircraft=cached;seenAir++;}
         delete ts.aircraft_unchanged;
       }else{this.lastUnitAircraft.delete(u.actor_id);}
-      if(Array.isArray(ts.vertical_presets)){this.lastUnitVerticalPresets.set(u.actor_id,ts.vertical_presets);}
+      if(Array.isArray(ts.vertical_presets)){this.lastUnitVerticalPresets.set(u.actor_id,ts.vertical_presets);seenVert++;}
       else if(ts.vertical_presets_unchanged===true){
         const cached=this.lastUnitVerticalPresets.get(u.actor_id);
-        if(cached)ts.vertical_presets=cached;
+        if(cached){ts.vertical_presets=cached;seenVert++;}
         delete ts.vertical_presets_unchanged;
       }else{this.lastUnitVerticalPresets.delete(u.actor_id);}
     }
+    if(this.lastUnitAircraft.size>seenAir)for(const id of this.lastUnitAircraft.keys())if(!liveActors.has(id))this.lastUnitAircraft.delete(id);
+    if(this.lastUnitVerticalPresets.size>seenVert)for(const id of this.lastUnitVerticalPresets.keys())if(!liveActors.has(id))this.lastUnitVerticalPresets.delete(id);
     const incoming:Row[]=Array.isArray(row.battlefield_events)?row.battlefield_events:[];
     const newEvents:Row[]=[];
     let hasUnsequenced=false;
@@ -691,8 +703,20 @@ export class LiveSession extends EventEmitter{
     this.traceLatestTime=row.simulation_s;
     if(this.saveSnapshots()){
       this.traceHasRawSnapshots=true;this.traceContextSig='';
-      const includeBriefing=row.mission_briefing!==undefined&&this.recordedBriefingScene!==row.scene_generation;
-      if(this.record(trimSnapshotForDisk(row,newEvents,includeBriefing))){
+      if(!this.traceSeededDiskEvents){
+        this.traceSeededDiskEvents=true;
+        const seeded=this.recentBattlefieldEvents.length?this.recentBattlefieldEvents.slice():newEvents.slice();
+        const seenSeq=new Set(seeded.map(e=>e?.sequence).filter(Number.isSafeInteger));
+        for(const e of newEvents)if(!Number.isSafeInteger(e?.sequence)||!seenSeq.has(e.sequence))seeded.push(e);
+        this.pendingDiskEvents=seeded;
+      }else if(newEvents.length){
+        this.pendingDiskEvents.push(...newEvents);
+        if(this.pendingDiskEvents.length>256)this.pendingDiskEvents.splice(0,this.pendingDiskEvents.length-256);
+      }
+      const hasBriefing=Object.keys(snapshotBriefing(row)).length>0;
+      const includeBriefing=hasBriefing&&this.recordedBriefingScene!==row.scene_generation;
+      if(this.record(trimSnapshotForDisk(row,this.pendingDiskEvents,includeBriefing))){
+        this.pendingDiskEvents=[];
         if(includeBriefing)this.recordedBriefingScene=row.scene_generation;
         this.traceContextTime=this.traceLatestTime;
       }
@@ -879,7 +903,7 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.clearWireCaches();this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
        this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;

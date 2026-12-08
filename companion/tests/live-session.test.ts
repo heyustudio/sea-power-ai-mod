@@ -272,38 +272,49 @@ test('wire delta rehydration restores unchanged aircraft/presets in memory and t
         native_actions:['set_height','cancel_rtb'],
         ...(unchanged?{vertical_presets_unchanged:true}:{vertical_presets:presets})},
     });
-    const ev1={sequence:1,kind:'weapon_launched',launcher_id:'actor-1',weapon_name:'RIM-7M',simulation_s:1};
-    const ev2={sequence:2,kind:'own_unit_hit',actor_id:'actor-1',simulation_s:2};
+    const ev0={sequence:1,kind:'own_aircraft_took_off',actor_id:'actor-2',deck_actor_id:'actor-1',simulation_s:0};
+    const ev1={sequence:2,kind:'weapon_launched',launcher_id:'actor-1',weapon_name:'RIM-7M',simulation_s:1};
+    const ev2={sequence:3,kind:'own_unit_hit',actor_id:'actor-1',simulation_s:2};
+    // Pre-start briefing snapshot at sim_s=0 with an early event and unknown briefing must not swallow ev0 or lock out a later populated briefing.
+    bridge.publish({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
+      snapshot_sequence:1,simulation_s:0,simulation_rate:0,contacts:[],mission_briefing:{known:false},
+      own_units:[carrierBase(false),jetBase(false)],battlefield_events:[ev0]});
     await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      snapshot_sequence:2,simulation_s:1,simulation_rate:1,contacts:[],mission_briefing:{known:false},
       own_units:[carrierBase(false),jetBase(false)],battlefield_events:[ev1]});
-    // Second frame sends delta events only + unchanged flags for aircraft & vertical_presets.
+    // Second live frame sends delta events only + unchanged flags + newly populated briefing.
     await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:2,simulation_s:2,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      snapshot_sequence:3,simulation_s:2,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
       own_units:[carrierBase(true),jetBase(true)],battlefield_events:[ev2]});
+    // Third live frame repeats the briefing and has no new events.
+    await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
+      snapshot_sequence:4,simulation_s:3,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      own_units:[carrierBase(true),jetBase(true)],battlefield_events:[]});
     // Live in-memory snapshot is fully rehydrated with rolling event window and full stock/presets!
     assert.deepEqual(live.snapshot?.own_units[0].tactical_state.aircraft,stock);
     assert.equal(live.snapshot?.own_units[0].tactical_state.aircraft_unchanged,undefined);
     assert.deepEqual(live.snapshot?.own_units[1].tactical_state.vertical_presets,presets);
-    assert.deepEqual(live.snapshot?.battlefield_events,[ev1,ev2]);
+    assert.deepEqual(live.snapshot?.battlefield_events,[ev0,ev1,ev2]);
 
     const session=live.state.session!;
     await live.close();
     const raw=await readFile(join(dir,'matches',session+'.jsonl'),'utf8');
     const snaps=raw.trim().split('\n').map(l=>JSON.parse(l)).filter(r=>Number.isFinite(r.snapshot_sequence));
-    assert.equal(snaps.length,2);
-    // Disk snapshots record only delta events, brief once per scene, and strip stores/static AI capability bloat.
-    assert.deepEqual(snaps[0].battlefield_events,[ev1]);
+    assert.equal(snaps.length,3);
+    // Disk snapshots preserve pre-start ev0 on first live frame, record only delta events thereafter, and lock briefing only once populated.
+    assert.deepEqual(snaps[0].battlefield_events,[ev0,ev1],'first recorded live snapshot includes pre-start ev0 and ev1');
     assert.deepEqual(snaps[1].battlefield_events,[ev2],'second disk snapshot records only new battlefield_events');
-    assert.ok(snaps[0].mission_briefing,'first snapshot keeps mission_briefing');
-    assert.equal(snaps[1].mission_briefing,undefined,'subsequent snapshots omit repeated mission_briefing');
+    assert.deepEqual(snaps[2].battlefield_events,[],'third disk snapshot emits empty delta events');
+    assert.equal(snaps[0].mission_briefing,undefined,'unknown briefing is omitted and does not lock out later populated briefing');
+    assert.ok(snaps[1].mission_briefing,'populated mission_briefing is recorded on first appearance');
+    assert.equal(snaps[2].mission_briefing,undefined,'subsequent snapshots omit repeated populated mission_briefing');
     assert.equal(snaps[1].own_units[0].navigation,undefined,'disk snapshot omits AI-only navigation envelope');
     assert.equal(snaps[1].own_units[0].tactical_state.aircraft[0].loadouts[0].stores,undefined,'disk snapshot strips loadout stores[]');
     assert.equal(snaps[1].own_units[1].tactical_state.vertical_presets,undefined,'disk snapshot omits vertical_presets');
 
-    // Replay readers (indexTrace, plotsFromSnapshot, unitInventory, trackInspection) work seamlessly on the trimmed disk snapshot!
+    // Replay readers (indexTrace, snapshotPlot, unitInventory, trackInspection) work seamlessly on the trimmed disk snapshot!
     const trace=await indexTrace(new Blob([raw]));
-    assert.equal(trace.snapshots.length,2);
+    assert.equal(trace.snapshots.length,3);
     const plots=snapshotPlot(snaps[1]);
     assert.equal(plots.find(p=>p.id==='actor-1')?.label,'Nimitz CVN-68');
     const inv=unitInventory(snaps[1],'actor-1');

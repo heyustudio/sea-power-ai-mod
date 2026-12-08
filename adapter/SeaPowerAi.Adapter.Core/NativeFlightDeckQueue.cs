@@ -29,7 +29,7 @@ public sealed class NativeFlightDeckQueue
 
     private sealed class StandbyCache
     {
-        public bool LaunchesDisabled,DisabledByMission;
+        public bool Inoperable,LaunchesDisabled,DisabledByMission;
         public float CurrentAmmo;
         public int AccountableCount,AccountableHash,StockHash;
         public AircraftInventory[] Items=Array.Empty<AircraftInventory>();
@@ -75,9 +75,9 @@ public sealed class NativeFlightDeckQueue
     private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,args,null)
         ?? throw new MissingMethodException(type.FullName,name);
     private IList? Queue(object deck)=>tasks.Read(deck) is IList list && list.Count<=MaximumQueueScan ? list : null;
-    public bool IsInoperable(object deck)=>(inoperable.Read(deck) is object prop && (bool)inoperableValue.Read(prop)!) || (bool)deckDestroyed.Read(deck)!;
-    public bool IsDisabledByMission(object deck)=>(bool)disabledByMission.Read(deck)!;
-    public bool IsLaunchesDisabled(object deck)=>(bool)launchesDisabled.Read(deck)!;
+    public bool IsInoperable(object deck)=>(inoperable.Read(deck) is object prop && inoperableValue.Read(prop) is true) || deckDestroyed.Read(deck) is true;
+    public bool IsDisabledByMission(object deck)=>disabledByMission.Read(deck) is true;
+    public bool IsLaunchesDisabled(object deck)=>launchesDisabled.Read(deck) is true;
     public bool Operational(object deck)=>!IsInoperable(deck) && !IsDisabledByMission(deck);
     public bool LaunchEnabled(object deck)=>Operational(deck) && !IsLaunchesDisabled(deck);
     private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
@@ -130,47 +130,53 @@ public sealed class NativeFlightDeckQueue
     {
         if (inventory.Read(deck) is not IList aircraft) return Array.Empty<AircraftInventory>();
         bool canCache=currentAmmo!=null;
-        bool disabled=IsLaunchesDisabled(deck),missionDisabled=IsDisabledByMission(deck);
+        bool inop=IsInoperable(deck),disabled=IsLaunchesDisabled(deck),missionDisabled=IsDisabledByMission(deck);
         float ammoVal=canCache && currentAmmo!.Read(deck) is float f ? f : 0f;
         int accCount=0,accHash=0,stockHash=0;
         if (canCache)
         {
-            if (accountableAmmo?.Read(deck) is IDictionary acc)
+            object? accObj=accountableAmmo?.Read(deck);
+            if (accObj is Dictionary<string,int> accDict)
+            {
+                accCount=accDict.Count;
+                foreach (var kv in accDict) unchecked {accHash^=(kv.Key?.GetHashCode()??0)*397^kv.Value;}
+            }
+            else if (accObj is IDictionary acc)
             {
                 accCount=acc.Count;
                 foreach (DictionaryEntry e in acc) unchecked {accHash^=(e.Key?.GetHashCode()??0)*397^(e.Value?.GetHashCode()??0);}
             }
             int seen=0;
-            foreach (object type in aircraft)
+            for (int ti=0;ti<aircraft.Count && seen<32;ti++)
             {
-                if (seen==32) break;
+                object? type=aircraft[ti];if (type==null) continue;
                 int count=(int)aircraftCount.Read(type)!;if (count<=0) continue;
                 seen++;
                 int maximum=0;
                 if (squadrons.Read(type) is IList groups)
-                    foreach (object group in groups)
-                        if (Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+                    for (int gi=0;gi<groups.Count;gi++)
+                        if (groups[gi] is object group && Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
                 int fitsCount=loadouts.Read(type) is IList fits ? fits.Count : 0;
                 unchecked {stockHash=(stockHash*397)^RuntimeHelpers.GetHashCode(type)^(count*17)^(maximum*31)^(fitsCount*7);}
             }
             if (standbyByDeck.TryGetValue(deck,out var cached) &&
-                cached.LaunchesDisabled==disabled && cached.DisabledByMission==missionDisabled &&
+                cached.Inoperable==inop && cached.LaunchesDisabled==disabled && cached.DisabledByMission==missionDisabled &&
                 cached.CurrentAmmo==ammoVal && cached.AccountableCount==accCount &&
                 cached.AccountableHash==accHash && cached.StockHash==stockHash)
                 return cached.Items;
         }
         var result=new List<AircraftInventory>();
-        foreach (object type in aircraft)
+        for (int ti=0;ti<aircraft.Count && result.Count<32;ti++)
         {
-            if (result.Count==32) break;
+            object? type=aircraft[ti];if (type==null) continue;
             // Airfields can have dozens of supported but unstocked types before the actual air group.
             int count=(int)aircraftCount.Read(type)!;if (count<=0) continue;
             string? id=aircraftFile.Read(type) as string,label=aircraftName.Read(type) as string;
             if (!ValidId(id) || !ContractValidation.DisplayText(label) || loadouts.Read(type) is not IList fits) continue;
             int maximum=0;
             if (squadrons.Read(type) is IList groups)
-                foreach (object group in groups)
-                    if (Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+                for (int gi=0;gi<groups.Count;gi++)
+                    if (groups[gi] is object group && Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
             int maxGroup=Math.Min(16,Math.Min(count,maximum));
             var choices=new List<AircraftLoadout>();
             for (int i=0;i<Math.Min(32,fits.Count);i++)
@@ -188,7 +194,7 @@ public sealed class NativeFlightDeckQueue
         if (canCache)
         {
             var entry=standbyByDeck.GetOrCreateValue(deck);
-            entry.LaunchesDisabled=disabled;entry.DisabledByMission=missionDisabled;
+            entry.Inoperable=inop;entry.LaunchesDisabled=disabled;entry.DisabledByMission=missionDisabled;
             entry.CurrentAmmo=ammoVal;entry.AccountableCount=accCount;
             entry.AccountableHash=accHash;entry.StockHash=stockHash;
             entry.Items=built;

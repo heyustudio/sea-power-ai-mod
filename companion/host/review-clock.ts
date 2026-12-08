@@ -9,6 +9,7 @@ type Entry={nextWall:number;lastSim?:number;scheduledAt?:number;spacing?:number}
 export class ReviewClock {
   private entries=new Map<number,Entry>();
   private noopStreaks=new Map<number,number>();
+  private resetGenerations=new Map<number,number>();
   private firstEligibleWall?:number;
   private lastDispatchWall?:number;
   private resetCount=0;
@@ -56,7 +57,12 @@ export class ReviewClock {
     return effective;
   }
 
+  resetGeneration(id:number){
+    return this.resetGenerations.get(id)??0;
+  }
+
   resetNoop(id:number,now?:number,baseInterval?:number){
+    this.resetGenerations.set(id,(this.resetGenerations.get(id)??0)+1);
     const had=this.noopStreaks.delete(id);
     if(had&&now!==undefined&&baseInterval!==undefined){
       const entry=this.entries.get(id);
@@ -109,6 +115,7 @@ export class ReviewClock {
   reset(){
     this.entries.clear();
     this.noopStreaks.clear();
+    this.resetGenerations.clear();
     this.firstEligibleWall=undefined;
     this.lastDispatchWall=undefined;
     this.resetCount++;
@@ -121,5 +128,6 @@ export class ReviewClock {
   forget(id:number){
     this.entries.delete(id);
     this.noopStreaks.delete(id);
+    this.resetGenerations.delete(id);
   }
 }

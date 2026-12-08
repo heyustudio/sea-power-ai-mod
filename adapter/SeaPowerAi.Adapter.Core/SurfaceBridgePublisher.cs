@@ -34,10 +34,10 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private readonly Action<CommanderPromptStatus>? onCommanderPromptStatus;
     private readonly bool hasTerrainMap,hasEngagementRange,compressObservations;
     private WireMessage? blocked;
-    private ObservationEnvelope? last;
+    private ObservationEnvelope? last,pendingWireRow;
     private string? profile;
     private string? wireSession;
-    private long wireScene,lastSentEventSequence;
+    private long wireScene,lastSentEventSequence,nextObservationTag,pendingWireTag;
     private readonly Dictionary<string,AircraftInventory[]> lastSentAircraft=new(StringComparer.Ordinal);
     private readonly Dictionary<string,VerticalPreset[]> lastSentVerticalPresets=new(StringComparer.Ordinal);
     private readonly HashSet<string> liveWireActors=new(StringComparer.Ordinal);
@@ -160,6 +160,11 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 throw new SurfaceBridgeContractException("invalid_surface_capture");
             if ((ContractValidation.Profile(declaration)??ContractValidation.Observation(row,true)) is string contractError)
                 throw new SurfaceBridgeContractException(contractError);
+            if (compressObservations && pendingWireRow!=null && client.DequeuedObservationTag>=pendingWireTag)
+            {
+                CommitCompressedWireState(pendingWireRow);
+                pendingWireRow=null;pendingWireTag=0;
+            }
             WireMessage observation;
             var wireRow=compressObservations ? PrepareCompressedWireRow(row) : row;
             try
@@ -194,8 +199,9 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 if (!client.TryPublish(WireMessage.FromWriter(WireKind.Profile,stream=>ContractJson.Write(stream,declaration)))) throw new InvalidDataException("surface_profile_backpressure");
                 profile=declaration.ProfileId;
             }
-            if (!client.TryPublish(observation)) throw new InvalidDataException("surface_snapshot_closed");
-            if (compressObservations) CommitCompressedWireState(row);
+            long observationTag=compressObservations ? ++nextObservationTag : 0;
+            if (!client.TryPublish(observation,observationTag)) throw new InvalidDataException("surface_snapshot_closed");
+            if (compressObservations) {pendingWireRow=row;pendingWireTag=observationTag;}
             last=row;
         }
         else if (last!=null)
@@ -213,11 +219,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private void ResetCompressedWireState()
     {
         wireSession=null;wireScene=0;lastSentEventSequence=0;
+        pendingWireRow=null;pendingWireTag=0;
         lastSentAircraft.Clear();lastSentVerticalPresets.Clear();
     }
     private ObservationEnvelope PrepareCompressedWireRow(ObservationEnvelope row)
     {
-        if (last==null || last.SimulationSeconds<=0 || row.SimulationSeconds<=0 ||
+        if (wireSession==null || row.SimulationSeconds<=0 ||
             wireSession!=row.SessionId || wireScene!=row.SceneGeneration)
             return row;
         BattlefieldEvent[]? trimmedEvents=row.BattlefieldEvents;
@@ -272,22 +279,23 @@ public sealed class SurfaceBridgePublisher : IDisposable
         if (row.BattlefieldEvents is {Length:>0} evs)
             for (int i=0;i<evs.Length;i++) if (evs[i].Sequence>lastSentEventSequence) lastSentEventSequence=evs[i].Sequence;
         liveWireActors.Clear();
+        int seenAircraft=0,seenVertical=0;
         for (int i=0;i<row.OwnUnits.Length;i++)
         {
             var unit=row.OwnUnits[i];
             liveWireActors.Add(unit.ActorId);
-            if (unit.TacticalState?.Aircraft is { } air) lastSentAircraft[unit.ActorId]=air;
+            if (unit.TacticalState?.Aircraft is { } air) {lastSentAircraft[unit.ActorId]=air;seenAircraft++;}
             else lastSentAircraft.Remove(unit.ActorId);
-            if (unit.TacticalState?.VerticalPresets is { } vert) lastSentVerticalPresets[unit.ActorId]=vert;
+            if (unit.TacticalState?.VerticalPresets is { } vert) {lastSentVerticalPresets[unit.ActorId]=vert;seenVertical++;}
             else lastSentVerticalPresets.Remove(unit.ActorId);
         }
-        if (lastSentAircraft.Count>liveWireActors.Count)
+        if (lastSentAircraft.Count>seenAircraft)
         {
             staleWireActors.Clear();
             foreach (string id in lastSentAircraft.Keys) if (!liveWireActors.Contains(id)) staleWireActors.Add(id);
             for (int i=0;i<staleWireActors.Count;i++) lastSentAircraft.Remove(staleWireActors[i]);
         }
-        if (lastSentVerticalPresets.Count>liveWireActors.Count)
+        if (lastSentVerticalPresets.Count>seenVertical)
         {
             staleWireActors.Clear();
             foreach (string id in lastSentVerticalPresets.Keys) if (!liveWireActors.Contains(id)) staleWireActors.Add(id);
