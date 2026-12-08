@@ -119,6 +119,30 @@ export class ContactBubbles {
   private groups=new Map<string,Map<string,Entry>>();
   private missileSalvos=new Map<string,Map<string,number>>();
   clear(){this.groups.clear();this.missileSalvos.clear();}
+  /** Latch contacts already present in a newly created group's opening baseline without emitting wakes. */
+  seedOwner(s:Row,owner:string,owners:Ownership){
+    const units:Member[]=[];
+    for(const u of s.own_units??[]){
+      if(owners[u.actor_id]!==owner||u.tactical_state?.damage_state==='destroyed')continue;
+      units.push(member(u));
+    }
+    if(!units.length)return;
+    const at=s.simulation_s;
+    let tracks=this.groups.get(owner);if(!tracks){tracks=new Map();this.groups.set(owner,tracks);}
+    for(const c of s.contacts??[]){
+      if(c.affiliation!==3)continue;
+      const fix=freshFix(c),role=plotRoles[c.details?.reported_type];
+      const observers=new Set<string>();
+      if(c.details?.detections_known)for(const d of c.details.detections??[])
+        if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
+      if(!fix&&!observers.size)continue;
+      const entry=tracks.get(c.track_id)??{targets:new Map<string,string>(),threats:new Set<string>(),visualAt:new Map<string,number>(),last:at};
+      const {visual}=groupEvidence(units,c,observers,entry,role,fix);
+      for(const actor of visual)entry.visualAt.set(actor,at);
+      entry.last=at;
+      if(entry.targets.size||entry.threats.size||entry.visualAt.size)tracks.set(c.track_id,entry);
+    }
+  }
   ownersOf(trackId:string):string[]{
     const owners:string[]=[];
     for(const [who,tracks] of this.groups){

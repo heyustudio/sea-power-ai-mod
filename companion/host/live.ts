@@ -173,6 +173,7 @@ export class LiveSession extends EventEmitter{
   private referenceQueued=0;
   chat:ChatLine[]=[];
   owners:Ownership={};
+  sessionOpeningSimS?:number;
   private enabled=false;
   private promptScope?:CommanderPromptScope;
   private promptInFlight?:LiveSession['wire'];
@@ -663,7 +664,7 @@ export class LiveSession extends EventEmitter{
     }
     return newEvents;
   }
-  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.sessionOpeningSimS=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -867,7 +868,7 @@ export class LiveSession extends EventEmitter{
       }
       if(!missionStarted(row,this.snapshot)){if(this.state.phase!=='briefing')this.setState({phase:'briefing',error:undefined,reconnect:undefined});return;}
       if(this.opposing)this.opponentStarted=true;
-      if(!this.trace&&!this.snapshot){this.syncPreviewBeforeSession();this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();this.timedOutAtSeq.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);
+      if(!this.trace&&!this.snapshot){this.syncPreviewBeforeSession();this.chat=[];this.owners={};this.emit('ownership',this.owners);this.deckRequests.clear();this.timedOutAtSeq.clear();const session=matchIdForProfile(this.profile),dir=join(this.data,'matches'),path=join(dir,session+'.jsonl');const resumed=reconnectTrace(path);this.sessionOpeningSimS=resumed?undefined:row.simulation_s;
         if(this.recordingSession&&this.recordingSession!==session)this.finishRecording();
         if(this.opposing&&!this.opponentBrief){
           this.opponentBrief=savedGeneratedOpening(dir,session);
@@ -903,7 +904,7 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.clearWireCaches();this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.sessionOpeningSimS=undefined;this.clearWireCaches();this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
        this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;

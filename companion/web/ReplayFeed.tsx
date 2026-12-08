@@ -71,7 +71,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
     const seek=(button:HTMLButtonElement)=>expand(button,open()&&hasDetails()?undefined:m);
     const update=()=>m.updates?.length?m.updates.findLast(u=>u.time<=props.time)?.label:undefined;
     const placement=()=>prompt||m.delivery?messageStatus(m.delivery,promptPlacementAt(m,props.time),m.placements?.findLast(p=>p.time<=props.time)?.superseded_by):undefined;
-    const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
+    const context=()=>[m.kind==='command'?'Order sent':m.kind==='agent_tool'?'Tool result':m.kind==='agent_tool_refused'?'Refused':undefined,!prompt&&m.preview,update()].filter(Boolean).join(' · ');
     onCleanup(()=>elements.delete(m.offset));
     return <ChatRow sender={address?.sender??m.thread} recipient={address?.recipient} detail={inline?detail:undefined} opposing={props.opposing} time={formatTime(m)} status={placement()}
       input={prompt&&inline} issue={issue} current={isNearRow(m.offset)}
@@ -94,7 +94,7 @@ export function ReplayFeed(props:{title:string;briefing?:MissionBriefing;marks:M
               </Show>
               <Show when={!props.showTechnical&&m.kind!=='command'&&!inline}><p class="chat-text">{m.preview||m.label||'Recorded entry.'}</p></Show>
               <Show when={props.showTechnical}>
-                <Show when={m.kind==='agent_tool'&&!sent&&record().data}><pre>{JSON.stringify(record().data,null,2)}</pre></Show>
+                <Show when={(m.kind==='agent_tool'||m.kind==='agent_tool_refused')&&!sent&&record().data}><pre>{JSON.stringify(record().data,null,2)}</pre></Show>
                 <Show when={record().mission_session?.model_update}><details><summary>Exact model packet</summary><pre>{JSON.stringify(record().mission_session.model_update,null,2)}</pre></details></Show>
                 <details open={!['command','receipt'].includes(m.kind)&&!m.kind.startsWith('agent_')&&!record().mission_session?.model_update}>
                   <summary>Original record</summary><pre>{JSON.stringify(record(),null,2)}</pre>

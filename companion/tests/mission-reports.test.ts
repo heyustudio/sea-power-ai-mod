@@ -47,7 +47,7 @@ test('a popup is recorded while paused and its body reaches player Theater on th
   const popup={kind:'message',text_chunks:['Harbor update\n\n','The east pier is closed.',' Use the west pier.']};
   const frame=(seq:number,sim:number,rate:number,reports:Row[])=>bridge.observation({session_id:'popup-link',scene_generation:1,execution_profile_id:'fixture-profile',
     snapshot_sequence:seq,simulation_s:sim,simulation_rate:rate,contacts:[],own_units:[],mission_reports:reports});
-  await frame(1,30,1,[]);live.playEnabled=true;
+  await frame(1,0.5,1,[]);live.playEnabled=true;
   const session=live.state.session!,models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   const received:string[]=[];
   fake.setResponses(Array.from({length:3},()=>async context=>{

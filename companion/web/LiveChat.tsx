@@ -34,7 +34,7 @@ function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;receive
     disclosure={entry()&&{title:entry()?.title,context:entry()?.context,open:open(),onToggle:toggle}}>
     <Show when={entry()} fallback={<Show when={sent()} fallback={<MessageBody message={chatMessage(props.line,props.actorNames)} original={props.line.text} showTechnical={props.showTechnical}/>}>
       <SentMessage text={props.peerText}/>
-    </Show>}>{item=><Show when={props.line.event==='agent_tool'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel} showTechnical={props.showTechnical}/>}>
+    </Show>}>{item=><Show when={props.line.event==='agent_tool'||props.line.event==='agent_tool_refused'} fallback={<ReviewDetails line={props.line} events={item().events} timeLabel={props.timeLabel} showTechnical={props.showTechnical}/>}>
       <Show when={props.showTechnical} fallback={<p class="chat-text">{item().context||item().title||'Action recorded.'}</p>}>
         <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
       </Show>

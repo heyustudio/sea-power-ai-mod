@@ -14,21 +14,23 @@ const subDepthBands=['surface','periscope','shallow','above_layer','below_layer'
 const salvo={weapon_id:weaponId,rounds:opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1.'})),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({track_id:opt(trackId),point:opt(pointRef),...salvo},
-  {description:'Provide one target: track_id or point. Formation attacks require a non-local control mode.'});
+  {description:'On arrival at point: attack track_id or point from that launch position (use act for immediate engagement from current position). Formation attacks require a non-local control mode.'});
 const returnToBase=lit('return_to_base',{description:'Start stock recovery (defaults to home base, or pass base_actor_id for an alternate friendly deck/airfield). Stock RTB clears waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps current speed and altitude (including combat afterburner); pass speed: "cruise" to reset fixed-wing throttle to cruise, or use plan with speed/altitude and finish: "return_to_base". New routes are blocked during recovery.'});
 const rtbSpeed=oneOf(['cruise'] as const,{description:'Optional: reset fixed-wing throttle to cruise on RTB instead of keeping current speed.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
 const refuel=lit('refuel',{description:'Provide tanker_id before BingoFuel.'});
 const waypoint=obj({
   point:pointRef,
-  speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'])),
-  altitude_ft:opt(num({minimum:0,maximum:100000,description:'Aircraft altitude in feet.'})),
-  vertical:opt(oneOf(subDepthBands,{description:'Submarine depth band only; use altitude_ft for aircraft.'})),
-  emcon:opt(bool({description:'On arrival: true silences sensors (and retracts towed/dipping sonar); false does nothing.'})),
-  air_radar:opt(bool()),surface_radar:opt(bool()),active_sonar:opt(bool()),
-  towed_sonar:opt(bool({description:'Deploy (true) or retract (false) fitted towed/dipping sonar on arrival.'})),
+  speed:opt(oneOf(['stop','slow','half','standard','full','flank','reverse'],{description:'Applied at leg start while transiting to point.'})),
+  altitude_ft:opt(num({minimum:0,maximum:100000,description:'Aircraft altitude in feet, applied at leg start.'})),
+  vertical:opt(oneOf(subDepthBands,{description:'Submarine depth band only, applied at leg start; use altitude_ft for aircraft.'})),
+  emcon:opt(bool({description:'On arrival at point: true silences sensors (and retracts towed/dipping sonar); false does nothing.'})),
+  air_radar:opt(bool({description:'Applied on arrival at point.'})),
+  surface_radar:opt(bool({description:'Applied on arrival at point.'})),
+  active_sonar:opt(bool({description:'Applied on arrival at point.'})),
+  towed_sonar:opt(bool({description:'Deploy (true) or retract (false) fitted towed/dipping sonar on arrival at point.'})),
   towed_duration_s:opt(num({exclusiveMinimum:0,maximum:86400,description:'Optional duration in seconds when towed_sonar is true.'})),
-  posture:opt(oneOf(['hold','tight','free'],{description:'Stock posture only; preserves the unit’s surface auto-attack override.'})),
+  posture:opt(oneOf(['hold','tight','free'],{description:'On arrival at point: stock posture only; preserves the unit’s surface auto-attack override.'})),
   attack:opt(attack),
   finish:opt(oneOf(['return_to_base','refuel'],{description:'Final-leg arrival order: return_to_base starts recovery (blocks new routes); refuel requires tanker_id before BingoFuel.'})),
   tanker_id:opt(tankerId),
