@@ -33,9 +33,11 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
       const input=placed?.model?.[0];
       const content=input?.role==='user'?input.content:queued&&queued.mode!=='write'?queued.content:undefined;
       const data=placed?.data??(queued&&metadata(queued));
-      if(content!==text||!data||typeof data!=='object'||Array.isArray(data)||data.mode!==mode||data.replaces_submission!==original)
+      if(content!==text||!data||typeof data!=='object'||Array.isArray(data)||data.mode!==mode)
         throw new ReplacementError('request_id_conflict','This request ID already belongs to a different message.');
-      return {id:existing.id,duplicate:true,replaced:original!==undefined,fallback:undefined as 'already_placed'|'not_pending'|undefined};
+      const sameReplacement=data.replaces_submission===original||(fallbackIfPlaced&&data.replaces_submission===undefined&&data.fallback_from===original);
+      if(!sameReplacement)throw new ReplacementError('request_id_conflict','This request ID already belongs to a different message.');
+      return {id:existing.id,duplicate:true,replaced:data.replaces_submission!==undefined,fallback:data.fallback_reason as 'already_placed'|'not_pending'|undefined};
     }
     const draft={type:'input',requestId,content:text,entry,whenBusy} as const;
     if(original===undefined)return {id:await c.admit(tx,draft),duplicate:false,replaced:false,fallback:undefined as 'already_placed'|'not_pending'|undefined};
@@ -50,7 +52,7 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
         if(reason==='already_placed')throw new ReplacementError('already_placed','Already placed. Send a new message to correct it.');
         throw new ReplacementError('not_pending','That message is no longer pending.');
       }
-      const fallbackEntry={kind:messageKind,data:baseData};
+      const fallbackEntry={kind:messageKind,data:{...baseData,fallback_from:original,fallback_reason:reason}};
       const id=await c.admit(tx,{type:'input',requestId,content:text,entry:fallbackEntry,whenBusy});
       return {id,duplicate:false,replaced:false,fallback:reason};
     }
