@@ -127,3 +127,16 @@ test('short and in-progress prose stays intact; large paragraphs and lists get b
   assert.match(condensed.text,/report:…$/);
   assert.deepEqual(messagePreview('1\n2\n3\n4\n5\n6\n7'),{text:'1\n2\n3\n4\n5\n6…',truncated:true});
 });
+
+test('refused tool calls render with unit title, refusal context, and replay indexing',async()=>{
+  const refused:ChatLine={...prompt,event:'agent_tool_refused',thread:'Theater',text:'Unit is excluded from AI commanders under direct player control',
+    data:{tool:'mark_contact',actor_name:'Yorktown CG-48',requested:{actor_id:'actor-1',track_id:'track-7001',affiliation:'hostile'},
+      error:'Unit is excluded from AI commanders under direct player control'}};
+  assert.deepEqual(activity(refused),{title:'Yorktown CG-48 · Mark contact',context:'Refused · Unit is excluded from AI commanders under direct player control'});
+  assert.deepEqual(activityCounts(refused),[{label:'Mark contact (refused)',count:1}]);
+  const {marks}=await indexTrace(new Blob([JSON.stringify(refused)+'\n']));
+  assert.equal(marks.length,1);
+  assert.equal(marks[0].kind,'agent_tool_refused');
+  assert.equal(marks[0].label,'Yorktown CG-48 · Mark contact');
+  assert.equal(marks[0].preview,'Unit is excluded from AI commanders under direct player control');
+});

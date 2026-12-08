@@ -9,6 +9,10 @@ export function activity(line:ChatLine,actorName?:string):{title?:string;context
   if(line.event==='agent_tool'){
     return {title:toolTitle(line,actorName),context:line.data?.native_receipt&&receiptLabel(line.data.native_receipt)};
   }
+  if(line.event==='agent_tool_refused'){
+    const reason=typeof line.data?.error==='string'&&line.data.error.trim()?line.data.error.trim():line.text?.trim();
+    return {title:toolTitle(line,actorName),context:reason?`Refused · ${reason}`:'Refused'};
+  }
   return reviewActivity(line);
 }
 

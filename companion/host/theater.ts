@@ -52,6 +52,7 @@ const theaterContactSettleSimS=15;
 const takeoffSettleMaxSimS=120;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
+const unitEventKinds=new Set(['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 
 /** Hold takeoff-only wakes while another air peer in the same native formation is still launching on deck. */
 function pendingFormationTakeoff(triggers:MissionEvent[],s:Row){
@@ -157,7 +158,7 @@ const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
 export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
-  obj({op:lit('mark_contact'),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
+  obj({op:lit('mark_contact',{description:'Mark a track’s affiliation on the shared plot. Theater may use any non-player-controlled unit ID even when units are delegated.'}),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Pass track_id to track a contact, or destination for a fixed point.'}),track_id:opt(positionedTrackId),destination:opt(pointRef)}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
   obj({op:lit('set_unit_speed',{description:'Set speed in knots. Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s speed_scope.'}))}),
   obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),action:opt(oneOf(['set_height','set_depth'],{description:'Optional; inferred from unit type.'})),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
@@ -474,13 +475,24 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
        if(!worker)record('agent_tool','read_report',{result:packet},name);return result(packet);});}});
   const cursors=new Map<ConversationId,ReportCursor>();
+  const lastUnitEventSeq=new Map<ConversationId,{scope:string;sequence:number}>();
+  const maxUnitSeq=(events?:Row[])=>{
+    let max=0;
+    for(const e of events??[])if(unitEventKinds.has(e.kind)&&typeof e.sequence==='number'&&e.sequence>max)max=e.sequence;
+    return max;
+  };
+  const advanceUnitEventSeq=(id:ConversationId,scopeKey:string,seq:number)=>{
+    if(seq<=0)return;
+    const prev=lastUnitEventSeq.get(id);
+    if(!prev||prev.scope!==scopeKey||seq>prev.sequence)lastUnitEventSeq.set(id,{scope:scopeKey,sequence:seq});
+  };
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report?:Row,worker=false){
     const full=report??sharedReport(s,all,false,!worker&&id!==root.id);
     const {own_units,snapshot_sequence,simulation_s,...shared}=full;
-    const previous=cursors.get(id),c=previous?.fork()??new ReportCursor();
-    const packet=c.next(readScopeKey(s),snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    const previous=cursors.get(id),c=previous?.fork()??new ReportCursor(),scopeKey=readScopeKey(s),unitSeq=maxUnitSeq(s.battlefield_events);
+    const packet=c.next(scopeKey,snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
     // A withdrawn follow-up never became part of the recipient's picture.
-    return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
+    return {packet,placed:()=>{if(cursors.get(id)===previous){cursors.set(id,c);advanceUnitEventSeq(id,scopeKey,unitSeq);}}};
   }
   function eventContext(recipientId:ConversationId,s:Row,all:Assignment[],triggers:MissionEvent[],deferred:MissionEvent[],group?:Assignment){
     const rawUnits=new Map<string,Row>((s.own_units??[]).map((u:Row)=>[u.actor_id,u]));
@@ -534,17 +546,25 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const actors=activeUnitList.length?[...unitIds]:[];
     const store=actors.length?storeObservations(s,actors):undefined;
     const destroyedTracks=new Set<string>([...trackIds,...[...triggers,...deferred].filter(e=>e.kind==='contact_destroyed'&&typeof e.track_id==='string').map(e=>e.track_id as string)]);
-    const recentUnitEvents=actors.length?(s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind)&&typeof e.actor_id==='string'&&unitIds.has(e.actor_id))??[]):[];
+    const prevUnit=lastUnitEventSeq.get(recipientId);
+    const highestPresent=maxUnitSeq(s.battlefield_events);
+    const minSeq=prevUnit&&prevUnit.scope===scopeKey&&highestPresent>=prevUnit.sequence?prevUnit.sequence:0;
+    const mentionedSeq=new Set<number>([...triggers,...deferred].filter(e=>unitEventKinds.has(e.kind)&&typeof e.sequence==='number').map(e=>e.sequence as number));
+    const recentUnitEvents=actors.length?(s.battlefield_events?.filter((e:Row)=>unitEventKinds.has(e.kind)&&typeof e.actor_id==='string'&&unitIds.has(e.actor_id)&&(typeof e.sequence!=='number'||e.sequence>minSeq||mentionedSeq.has(e.sequence)))??[]):[];
+    const deliveredSeq=Math.max(minSeq,maxUnitSeq(recentUnitEvents));
     const recentContactEvents=destroyedTracks.size?(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&typeof e.track_id==='string'&&destroyedTracks.has(e.track_id))??[]):[];
-    return {event_context:{
-      link_id:s.session_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
-      ...(Object.keys(units).length?{units}:{}),
-      ...(Object.keys(contacts).length?{contacts}:{}),
-      ...(store?.own_weapons_in_flight&&Object.keys(store.own_weapons_in_flight).length?{own_weapons_in_flight:store.own_weapons_in_flight}:{}),
-      ...(store?.recent_store_events?.length?{recent_store_events:store.recent_store_events}:{}),
-      ...(recentUnitEvents.length?{recent_unit_events:recentUnitEvents}:{}),
-      ...(recentContactEvents.length?{recent_contact_events:recentContactEvents}:{}),
-    }};
+    return {
+      packet:{event_context:{
+        link_id:s.session_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
+        ...(Object.keys(units).length?{units}:{}),
+        ...(Object.keys(contacts).length?{contacts}:{}),
+        ...(store?.own_weapons_in_flight&&Object.keys(store.own_weapons_in_flight).length?{own_weapons_in_flight:store.own_weapons_in_flight}:{}),
+        ...(store?.recent_store_events?.length?{recent_store_events:store.recent_store_events}:{}),
+        ...(recentUnitEvents.length?{recent_unit_events:recentUnitEvents}:{}),
+        ...(recentContactEvents.length?{recent_contact_events:recentContactEvents}:{}),
+      }},
+      placed:()=>{if(deliveredSeq>minSeq)advanceUnitEventSeq(recipientId,scopeKey,deliveredSeq);},
+    };
   }
   const changes=defineTool({name:'read_changes',description:'Use the last complete battlefield report’s snapshot_sequence as since. Omit since (or supply a missing base) for a baseline. Baselines and deltas key units by id. Continue report_page results with read_report(page_token: next_page).',parameters:reportChangesArgs,replay:'safe',
     execute:({since},api)=>withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh();
@@ -590,53 +610,69 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const preview=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'engagement_range_unavailable'};
        if(!worker)record('agent_tool','preview_engagement_range',{args,result:preview},name);return result(preview);}});
   const pausedOrders=new Set<ConversationId>();
-  async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'='unit'){
+  async function recordRefusal(conversation:ConversationId,epoch:number,tool:string,requested:Row,error:unknown){
+    if(stopped||!playing(epoch))return;
+    const thread=conversation===root.id?'Theater':(await current().catch(()=>undefined))?.find(g=>g.id===conversation)?.name;
+    if(!thread||!playing(epoch))return;
+    const actorName=typeof requested.actor_id==='string'?live.snapshot?.own_units?.find((u:Row)=>u.actor_id===requested.actor_id)?.identity?.display_name:undefined;
+    const message=error instanceof Error?error.message:String(error);
+    record('agent_tool_refused',message,{tool,requested,error:message,...(actorName?{actor_name:actorName}:{})},thread);
+  }
+  async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'|'plot'='unit'){
     const expires=Date.now()+4000,epoch=live.playEpoch;
-    for(;;){
-      const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
-        const s=fresh(),unit=s.own_units.find((u:Row)=>u.actor_id===args.actor_id);
-        if(authority==='deck'){
-          if(conversation!==root.id)throw Error('Theater commands all flight decks');
-          if(unit?.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
-          if(args.aircraft_actor_id&&isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
-        }else assertControl(all,assignment?.id,args.actor_id);
-        if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
-        if(args.link_id!==s.session_id)throw Error('Stale connection; use read_report for the current link_id');
-        if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
-        if(!live.movementCredit())return;
-        pausedOrders.delete(conversation);
-        return {name,actorName:unit?.identity?.display_name,reply:send(name)};
-      },epoch);
-      // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
-      if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
-      resetReadStreak(conversation);
-      const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
-      record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
+    try{
+      for(;;){
+        const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
+          const s=fresh(),unit=s.own_units.find((u:Row)=>u.actor_id===args.actor_id);
+          if(authority==='deck'){
+            if(conversation!==root.id)throw Error('Theater commands all flight decks');
+            if(unit?.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
+            if(args.aircraft_actor_id&&isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
+          }else if(authority==='plot'&&conversation===root.id){
+            if(isPlayerControlled(s,args.actor_id))throw Error('Unit is excluded from AI commanders under direct player control');
+          }else assertControl(all,assignment?.id,args.actor_id);
+          if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
+          if(args.link_id!==s.session_id)throw Error('Stale connection; use read_report for the current link_id');
+          if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
+          if(!live.movementCredit())return;
+          pausedOrders.delete(conversation);
+          return {name,actorName:unit?.identity?.display_name,reply:send(name)};
+        },epoch);
+        // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
+        if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
+        resetReadStreak(conversation);
+        const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
+        record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
+      }
+    }catch(error){
+      await recordRefusal(conversation,epoch,tool,args,error);
+      throw error;
     }
   }
   const message=defineTool({name:'send_message',description:'Message the recipient only when they need to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—the recipient already sees the shared plot and events. Check your pending messages before repeating a request or directive.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
     text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
-    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'If this replaces an obsolete pending message, supply its submission ID. Only your queued message to the same recipient can be replaced.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>withLease(async epoch=>{
+    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'If this replaces an obsolete pending message, supply its submission ID. Only your queued message to the same recipient can be replaced.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>{const epoch=live.playEpoch;return withLease(async leaseEpoch=>{
     const {name,all}=await scope(api.conversationId);
     if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
     const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
     if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
     const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
     const deliveryMode=mode??(api.conversationId===root.id?'steer':'queue');
-    const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,epoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission},radioText:text});
+    const receipt=await deliver(c,to,`From ${name}: ${text}`,`message-${api.taskId}`,name,leaseEpoch,{message:{senderId:api.conversationId,mode:deliveryMode,replaces_submission},radioText:text});
     resetReadStreak(api.conversationId);
     record('agent_tool','send_message',{to,message:text,...receipt},name);
     return result(receipt);
-  }).catch(error=>{
+  },epoch).catch(async error=>{
+    await recordRefusal(api.conversationId,epoch,'send_message',{to,text,mode,replaces_submission},error);
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
-  })});
-  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. Speed and altitude/depth apply at leg start; sensors, emcon, and posture apply on arrival. For an attack waypoint, put point and attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:(a,api)=>{validatePlanInput(a);return assignedOrder(api.conversationId,'plan',a,name=>{
+  });}});
+  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,name=>{
     const s=fresh();
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);lastUnitEventSeq.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
     publishOwnership(after,snap);
   }
   function publishOwnership(roster:Assignment[],snap=live.snapshot){
@@ -662,19 +698,24 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const giveBack=defineTool({name:'release_units',description:'Return specified units and ongoing work to Theater; returning the last unit ends your assignment. Include the handoff here; Theater is notified.',parameters:obj({actors:arr(actorId,{minItems:1,uniqueItems:true,description:'Actor IDs in your current assignment. Return whole native formations.'}),handoff:str()}),replay:'unsafe',execute:async({actors,handoff},api)=>{
     const epoch=live.playEpoch;
-    const {name,remaining}=await withLease(async()=>{
-      const snap=fresh();
-      if(actors.some(a=>isPlayerControlled(snap,a)))throw Error('Player-controlled units cannot be released by AI commanders');
-      const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
-        if(!group||!actors.every(a=>group.actors.includes(a)))throw Error('Release only units in your current assignment');
-        const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);requirePlay(epoch);state.items=after;
-        return {before,after,name:group.name,remaining};},requirePlay(epoch));
-      syncHandoffs(before,after);return {name,remaining};
-    },epoch);
-    const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};resetReadStreak(api.conversationId);record('agent_tool','release_units',r,name);
-    try{await deliver(root,'Theater',`Handoff from ${name}: You now command ${r.actors.join(', ')}. Existing orders continue. ${handoff}`,`release-${api.taskId}`,name,epoch);}
-    catch{if(playing(epoch))record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
-    return result(r);
+    try{
+      const {name,remaining}=await withLease(async()=>{
+        const snap=fresh();
+        if(actors.some(a=>isPlayerControlled(snap,a)))throw Error('Player-controlled units cannot be released by AI commanders');
+        const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
+          if(!group||!actors.every(a=>group.actors.includes(a)))throw Error('Release only units in your current assignment');
+          const remaining=group.actors.filter(a=>!actors.includes(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);requirePlay(epoch);state.items=after;
+          return {before,after,name:group.name,remaining};},requirePlay(epoch));
+        syncHandoffs(before,after);return {name,remaining};
+      },epoch);
+      const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};resetReadStreak(api.conversationId);record('agent_tool','release_units',r,name);
+      try{await deliver(root,'Theater',`Handoff from ${name}: You now command ${r.actors.join(', ')}. Existing orders continue. ${handoff}`,`release-${api.taskId}`,name,epoch);}
+      catch{if(playing(epoch))record('agent_failure','Units were returned, but the handoff prompt could not be delivered',undefined,name);}
+      return result(r);
+    }catch(error){
+      await recordRefusal(api.conversationId,epoch,'release_units',{actors,handoff},error);
+      throw error;
+    }
   }});
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
@@ -684,7 +725,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,resolveProfile(settings,roleFor(api.conversationId))),
     })]});registry.install(readTools);
   const editFormation=defineTool({name:'formation',description:'Inspect or edit one native formation. inspect reads one member’s assigned station, or the leader’s whole formation, without changing orders or the report cursor. change_station edits an eligible ship follower using its reported bearing_frame: heading rotates with the leader; chart stays fixed on the map. reform uses the flight leader’s advertised pattern and spacing choices. native_receipt.formation_route_effects identifies observed removals. Check inspect for the new assignment and on_station. Use plan to maneuver temporarily, or act with return_to_station to return to an assigned station.',parameters:formationToolArgs,replay:'unsafe',execute:async(args,api)=>{
-    validateFormationInput(args);
+    const epoch=live.playEpoch;
+    try{validateFormationInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'formation',{...args.action,actor_id:args.actor_id},error);throw error;}
     const {actor_id,action}=args,a={...action,actor_id};
     if(a.op==='inspect')return withLease(async()=>{
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
@@ -717,7 +759,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     });
   }});
   const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
-    validateActInput(args);
+    const epoch=live.playEpoch;
+    try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,actor_id:args.actor_id,link_id:args.link_id},error);throw error;}
     const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
@@ -746,7 +789,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return assignedOrder(api.conversationId,op,{actor_id,link_id,...fields},name=>{
       switch(action.op){
         case 'radio_identify':return live.radioIdentify(session,actor_id,action.track_ids,name,link_id);
-        case 'mark_contact':return live.markContact(session,actor_id,action.track_id,action.affiliation,name,link_id);
+        case 'mark_contact':{
+          const at=fresh().simulation_s;
+          missionEvents.recordContactMark(action.track_id,action.affiliation,at,name==='Theater'?undefined:name);
+          try{
+            return live.markContact(session,actor_id,action.track_id,action.affiliation,name,link_id).then(receipt=>{
+              if(receipt.stage>=9)missionEvents.clearContactMark(action.track_id,action.affiliation);
+              return receipt;
+            },error=>{missionEvents.clearContactMark(action.track_id,action.affiliation);throw error;});
+          }catch(error){missionEvents.clearContactMark(action.track_id,action.affiliation);throw error;}
+        }
         case 'visual_identify':return live.visualIdentify(session,actor_id,action.track_id,name,link_id);
         case 'jam':return action.track_id!==undefined?live.jamTrack(session,actor_id,action.track_id,name,link_id):live.jamPoint(session,actor_id,action.destination!,name,link_id);
         case 'cancel_action':return live.cancelAction(session,actor_id,action.action,name,link_id);
@@ -768,7 +820,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         case 'attack_track':case 'engage_track':case 'engage_point':case 'deploy_store':return live.issueNativeOrder(session,action,name);
       }
       throw Error('Unsupported immediate action');
-    },op==='radio_identify'?radioResult:undefined);
+    },op==='radio_identify'?radioResult:undefined,op==='mark_contact'?'plot':'unit');
   }});
   const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,message]});registry.install(groupTools);
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
@@ -878,61 +930,70 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const taskTools=defineExtension({name:'task-control',tools:[giveBack]});registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
   const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
-    if(api.conversationId!==root.id||args.name==='Theater'||args.name==='Player'||!args.name.trim())throw Error('Invalid assignment');
-    const epoch=live.playEpoch,roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
-    if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
-    const {before,after,target,prevRole,opening,rosterChanged,orderChanged}=await withLease(async()=>{
-      const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
-      if(roster?.some(id=>isPlayerControlled(snap,id)))throw Error('Player-controlled units cannot be assigned to AI task groups');
-      const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
-        if(!prev&&(roster===undefined||(roster.length>0&&directive===undefined)))throw Error('A new assignment requires a roster and an order');
-        if(prev&&args.role!==undefined&&args.role!==assignmentRole(prev))throw Error('Create a new task group to use a different commander role');
-        const actors=roster??prev?.actors??[],order=directive??prev?.order??'';
-        if(actors.some(id=>isPlayerControlled(snap,id)))throw Error('Player-controlled units cannot be assigned to AI task groups');
-        const rosterChanged=prev?prev.actors.length!==actors.length||actors.some(a=>!prev.actors.includes(a)):actors.length>0;
-        const orderChanged=actors.length>0&&order!==prev?.order;
-        const prevRole=prev&&assignmentRole(prev);
-        if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,prevRole,first:false,rosterChanged,orderChanged};
-        const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
-        requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
-        const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
-        const taskRole=prevRole??args.role??(actors.length>0&&actors.every(id=>snap.own_units.find((u:Row)=>u.actor_id===id)?.kind===2)?'submarine':'fleet');
-        const target=id===undefined?undefined:{id,name:args.name,role:taskRole,actors,order};
-        if(target&&!prev)await configure(tx,target.id,{...role(taskRole,taskInstructions(target.name,taskRole)),extensions:taskExtensions});
-        requirePlay(epoch);if(target)after.push(target);state.items=after;
-        return {before,after,target,prevRole,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
-      const g=change.target;
-      if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
-      if(change.rosterChanged)syncHandoffs(change.before,change.after);
-      if(!g||!playing(epoch))return {...change,opening:undefined};
-      const s=fresh(),interval=reviewInterval(assignmentRole(g)),generation=clock.generation;
-      const scheduleAfter=()=>{
-        if(!playing(epoch)||clock.generation!==generation)return;
-        const operational=change.after.filter(x=>hasOperationalUnits(s,x));
-        if(operational.some(x=>x.id===g.id))
-          clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(operational),operational.length+1);
-      };
-      if(!change.first){
-        if(!change.rosterChanged||clock.has(g.id)||!hasOperationalUnits(s,g))return {...change,opening:undefined};
-        return {...change,opening:{packet:undefined,placed:scheduleAfter}};
-      }
-      const report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor;
-      return {...change,opening:{packet:report.packet,placed:()=>{
-        if(!playing(epoch))return;
-        report.placed();eventCursors.set(g.id,latest);
-        scheduleAfter();
-      }}};
-    },epoch);
-    const groupRole=target?assignmentRole(target):prevRole;
-    resetReadStreak(api.conversationId);
-    const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
-    if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?.packet?{role:assignmentRole(target)}:{}),
-      ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
-    await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
-    return result(r);
+    const epoch=live.playEpoch;
+    try{
+      if(api.conversationId!==root.id||args.name==='Theater'||args.name==='Player'||!args.name.trim())throw Error('Invalid assignment');
+      const roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
+      if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
+      const {before,after,target,prevRole,opening,rosterChanged,orderChanged}=await withLease(async()=>{
+        const snap=fresh();if(roster?.some(id=>!snap.own_units.some((u:Row)=>u.actor_id===id)))throw Error('Only currently owned units can be assigned');
+        if(roster?.some(id=>isPlayerControlled(snap,id)))throw Error('Player-controlled units cannot be assigned to AI task groups');
+        const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
+          if(!prev&&(roster===undefined||(roster.length>0&&directive===undefined)))throw Error('A new assignment requires a roster and an order');
+          if(prev&&args.role!==undefined&&args.role!==assignmentRole(prev))throw Error('Create a new task group to use a different commander role');
+          const actors=roster??prev?.actors??[],order=directive??prev?.order??'';
+          if(actors.some(id=>isPlayerControlled(snap,id)))throw Error('Player-controlled units cannot be assigned to AI task groups');
+          const rosterChanged=prev?prev.actors.length!==actors.length||actors.some(a=>!prev.actors.includes(a)):actors.length>0;
+          const orderChanged=actors.length>0&&order!==prev?.order;
+          const prevRole=prev&&assignmentRole(prev);
+          if(!rosterChanged&&!orderChanged)return {before,after:before,target:prev,prevRole,first:false,rosterChanged,orderChanged};
+          const after=before.filter(g=>g!==prev).map(g=>({...g,actors:g.actors.filter(a=>!actors.includes(a))})).filter(g=>g.actors.length);
+          requireWholeFormations(snap,actors.length?[...after,{id:prev?.id??-1,actors}]:after);
+          const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
+          const taskRole=prevRole??args.role??(actors.length>0&&actors.every(id=>snap.own_units.find((u:Row)=>u.actor_id===id)?.kind===2)?'submarine':'fleet');
+          const target=id===undefined?undefined:{id,name:args.name,role:taskRole,actors,order};
+          if(target&&!prev)await configure(tx,target.id,{...role(taskRole,taskInstructions(target.name,taskRole)),extensions:taskExtensions});
+          requirePlay(epoch);if(target)after.push(target);state.items=after;
+          return {before,after,target,prevRole,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
+        const g=change.target;
+        if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
+        if(change.rosterChanged)syncHandoffs(change.before,change.after);
+        if(!g||!playing(epoch))return {...change,opening:undefined};
+        const s=fresh(),interval=reviewInterval(assignmentRole(g)),generation=clock.generation;
+        const scheduleAfter=()=>{
+          if(!playing(epoch)||clock.generation!==generation)return;
+          const operational=change.after.filter(x=>hasOperationalUnits(s,x));
+          if(operational.some(x=>x.id===g.id))
+            clock.schedule(g.id,wallSeconds(),interval,s.simulation_s,rosterInterval(operational),operational.length+1);
+        };
+        if(!change.first){
+          if(!change.rosterChanged||clock.has(g.id)||!hasOperationalUnits(s,g))return {...change,opening:undefined};
+          return {...change,opening:{packet:undefined,placed:scheduleAfter}};
+        }
+        // Latch contacts already shown in the new group's opening baseline so snapshot N+1 does not replay them.
+        missionEvents.seedGroupBubbles(g.name,s);
+        const report=prepareReport(g.id,s,change.after),latest=missionEvents.cursor;
+        return {...change,opening:{packet:report.packet,placed:()=>{
+          if(!playing(epoch))return;
+          report.placed();eventCursors.set(g.id,latest);
+          scheduleAfter();
+        }}};
+      },epoch);
+      const groupRole=target?assignmentRole(target):prevRole;
+      resetReadStreak(api.conversationId);
+      const r={name:args.name,...(groupRole?{role:groupRole}:{}),actors:target?.actors??[],order:target?.order,active:!!target,changed:rosterChanged||orderChanged};record('agent_tool','assign_task_group',r);
+      if(target&&r.changed)await notify(target,JSON.stringify({from:'Theater',assignment:{name:target.name,...(opening?.packet?{role:assignmentRole(target)}:{}),
+        ...(rosterChanged?{actors:target.actors}:{}),...(orderChanged?{order:target.order}:{})},...opening?.packet}),`assign-${api.taskId}`,epoch,opening?.placed,orderChanged?target.order:undefined);
+      await Promise.all(after.filter(g=>g.id!==target?.id&&g.actors.length!==before.find(b=>b.id===g.id)?.actors.length).map(g=>notify(g,JSON.stringify({from:'Theater',assignment:{name:g.name,actors:g.actors}}),`transfer-${api.taskId}-${g.id}`,epoch)));
+      return result(r);
+    }catch(error){
+      await recordRefusal(api.conversationId,epoch,'assign_task_group',args,error);
+      throw error;
+    }
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:(args,api)=>{
-    validateFlightDeckInput(args);
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
+    const epoch=live.playEpoch;
+    try{validateFlightDeckInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'flight_deck',{...args.action,actor_id:args.actor_id,link_id:args.link_id},error);throw error;}
     const {actor_id,link_id,action:a}=args;
     return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id,link_id},name=>{
       switch(a.op){
@@ -1121,6 +1182,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(live.playEnabled)playRun=withCancel(ctx);
       else {playRun.cancel();quiesce();}
     };
+    let openingOriginSimS=live.sessionOpeningSimS??0;
+    const beforeOpening=(s:Row)=>{
+      if(live.sessionOpeningSimS!==undefined&&s.simulation_s<openingOriginSimS)openingOriginSimS=s.simulation_s;
+      return s.simulation_s-openingOriginSimS<theaterOpeningSimS;
+    };
     let tickAgain=false;
     const requestTick=()=>{const epoch=live.playEpoch;void tick().catch(()=>{if(playing(epoch))record('agent_failure','Mission review unavailable');});};
     async function tick(){
@@ -1158,7 +1224,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(isTheater&&allPlayerControlled){theaterIdleNoUnits=true;pausedOrders.delete(id);clock.forget(id);continue;}
           if(isTheater)theaterIdleNoUnits=false;
           if(!isTheater&&!hasOperationalUnits(snap,group,snapUnits)){pausedOrders.delete(id);clock.forget(id);continue;}
-          if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&snap.simulation_s<theaterOpeningSimS))continue;
+          if(queuedWarnings.has(id)||inFlight.has(id)||(isTheater&&beforeOpening(snap)))continue;
           const interval=reviewInterval(isTheater?'theater':assignmentRole(group));
           const pausedResume=pausedOrders.has(id);
           if(!pausedResume&&!clock.due(id,now,snap.simulation_s,interval))continue;
@@ -1176,7 +1242,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const s=fresh();if(s.simulation_rate<=0)break;
           const latest=missionEvents.cursor;
           const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor,group?.name);
-          const warningsOnly=inFlight.has(id)||isTheater&&s.simulation_s<theaterOpeningSimS;
+          const warningsOnly=inFlight.has(id)||isTheater&&beforeOpening(s);
           if(warningsOnly&&!triggers.some(isThreatWarning))continue;
           const operational=isTheater||hasOperationalUnits(s,group,s===snap?snapUnits:undefined);
           const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
@@ -1204,12 +1270,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             const includeReport=routine||gap||!cursors.has(id);
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
             const scoped=includeReport?undefined:eventContext(id,s,roster,eligible,deferred,group);
-            const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:(update?.packet??scoped);
+            const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:(update?.packet??scoped?.packet);
             const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
                 if(!playing(epoch))return;
                 pausedOrders.delete(id);
                 update?.placed();
+                scoped?.placed();
                 if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
                 eventCursors.set(id,latest);
                 const placedAt=wallSeconds();

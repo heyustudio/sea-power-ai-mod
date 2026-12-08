@@ -3,7 +3,7 @@ import type {TaskRole} from './settings.ts';
 
 export type MessageMode='queue'|'steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
-export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
+export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_tool_refused'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 export type FeedTaskRole={name:string;role:TaskRole};
 
 /** Use the recorded assignment or prompt metadata; names are only labels. */

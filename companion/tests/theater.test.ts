@@ -951,3 +951,73 @@ test('coalesced inputs in one fast-failing Pi run emit only a single agent_failu
     }
   }finally{release1();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('assign_task_group seeds ContactBubbles, opening delay is relative to restarted scene start, and event_context does not repeat old hits',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-redsea-fixes-')),live=new LiveSession(dir,dir),bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const point=(longitude_deg:number)=>({latitude_deg:12.9,longitude_deg});
+    const hostile=(track_id:string,lon:number)=>({track_id,affiliation:3,affiliation_basis:4,location_kind:1,position_estimate:point(lon),age_sim_s:1,
+      details:{reported_type:'surface',identification:3,track_state:1,detections_known:true,detections:[{source:'local',observer_actor_id:'ship',sensor_label:'Visual',age_sim_s:0.5}]},
+      classification:{label:'P6'}});
+    const snap=(seq:number,sim:number,contacts:Row[],battlefield_events:Row[]=[])=>({
+      schema_version:1,session_id:'restart-link',scene_generation:2,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:sim,snapshot_sequence:seq,simulation_rate:1,contacts,battlefield_events,
+      own_units:[{actor_id:'ship',kind:1,identity:{display_name:'Yorktown CG-48'},position:point(43.1),
+        surface_weapons:{known:true,entries:[{weapon_id:'wpn-9',weapon_type:'Missile',target_roles:'ASuW',available_rounds:8,reference_range_nmi:80}]}}],
+    });
+    // Restarted mission begins at simulation_s = 428.7 (not 0).
+    await bridge.observation(snap(1,428.7,[]));live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    let opening=true;
+    fake.setResponses(Array.from({length:10},()=> (_context,_,__,model)=>{
+      if(model.id===defaults.theater.model&&opening){
+        opening=false;
+        return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Breakout',actors:['ship'],order:'Force the strait.'}),{stopReason:'toolUse'});
+      }
+      return fauxAssistantMessage('Acknowledged.');
+    }));
+    const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+      const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+      function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+    });
+    theater=await openTheater(live,dir,models,defaults,live.state.session!,()=>0);
+    // Sensors settle at 432.5s; Theater must wait 30s from scene start (458.7s) rather than waking at 430.5s.
+    await bridge.observation(snap(2,432.5,[hostile('track-7002',43.2)]));
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt').length,0,'Theater waits 30s from restarted scene start');
+
+    const opened=Promise.all([nextReply('Theater'),nextReply('Breakout')]);
+    await bridge.observation(snap(3,459.0,[hostile('track-7002',43.2)]));
+    await opened;
+    // Snapshot immediately after assign_task_group must NOT emit a stale contact_became_relevant for track-7002 already in the opening baseline.
+    const breakoutPromptsAfterOpen=live.chat.filter(l=>l.thread==='Breakout'&&l.event==='agent_prompt').length;
+    await bridge.observation(snap(4,460.0,[hostile('track-7002',43.2)]));
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(live.chat.filter(l=>l.thread==='Breakout'&&l.event==='agent_prompt').length,breakoutPromptsAfterOpen,
+      'already-visible opening contact does not trigger a stale contact_became_relevant on snapshot N+1');
+
+    // A hit is delivered once in event_context.recent_unit_events, then NOT repeated on a later event_context wake while still in the native buffer.
+    const hit1={sequence:10,kind:'own_unit_hit',actor_id:'ship',simulation_s:500};
+    const hitReply=nextReply('Breakout');
+    await bridge.observation(snap(5,500,[hostile('track-7002',43.2)],[hit1]));
+    await hitReply;
+    const hitPrompt=JSON.parse(live.chat.filter(l=>l.thread==='Breakout'&&l.event==='agent_prompt').at(-1)!.text.split('\n')[1]);
+    assert.deepEqual(hitPrompt.event_context.recent_unit_events,[hit1]);
+
+    const newContactReply=nextReply('Breakout');
+    await bridge.observation(snap(6,540,[hostile('track-7002',43.2),hostile('track-7006',43.25)],[hit1]));
+    await newContactReply;
+    const secondPrompt=JSON.parse(live.chat.filter(l=>l.thread==='Breakout'&&l.event==='agent_prompt').at(-1)!.text.split('\n')[1]);
+    assert.equal(secondPrompt.triggering_events[0].track_id,'track-7006');
+    assert.equal(secondPrompt.event_context.recent_unit_events,undefined,'previously delivered own_unit_hit is not repeated in later event_context');
+
+    // A newer hit with higher sequence IS delivered.
+    const hit2={sequence:11,kind:'own_unit_hit',actor_id:'ship',simulation_s:580};
+    const hit2Reply=nextReply('Breakout');
+    await bridge.observation(snap(7,580,[hostile('track-7002',43.2),hostile('track-7006',43.25)],[hit1,hit2]));
+    await hit2Reply;
+    const thirdPrompt=JSON.parse(live.chat.filter(l=>l.thread==='Breakout'&&l.event==='agent_prompt').at(-1)!.text.split('\n')[1]);
+    assert.deepEqual(thirdPrompt.event_context.recent_unit_events,[hit2]);
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

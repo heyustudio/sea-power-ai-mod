@@ -165,7 +165,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       const address=kind==='agent_prompt'?promptAddress(thread,row.data?.sender):kind==='agent_tool'?sentMessageAddress(row):undefined;
       const label = address ? addressTitle(address) : kind === 'receipt' ? `${actors.get(feedback.actor_id)??'Game bridge'} · ${receiptLabel(feedback)}` :
         kind === 'command' ? orderTitle(row.command,row.actor_name??actors.get(row.command.actor_id)) :
-        kind === 'agent_tool' ? toolTitle(row,row.actor_name??actors.get(row.data?.requested?.actor_id??row.data?.actor_id))! :
+        kind === 'agent_tool' || kind === 'agent_tool_refused' ? toolTitle(row,row.actor_name??actors.get(row.data?.requested?.actor_id??row.data?.actor_id))! :
         kind === 'agent_reply' ? thread : String(kind).replaceAll('_',' ');
       if(row.event==='commander_ownership')authoritative=true;
       if(!authoritative||row.event==='commander_ownership'){
@@ -183,7 +183,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(kind)?row.text:undefined;
       const packet=structuredPrompt(row);
-      const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':text?.split('\n',1)[0].slice(0,200);
+      const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':kind==='agent_tool_refused'?(typeof row.data?.error==='string'?row.data.error:typeof row.text==='string'?row.text:'').slice(0,200):text?.split('\n',1)[0].slice(0,200);
       const mark:Mark={time,scene,offset,length,kind,label,thread,preview};
       const taskRole=feedTaskRole(row);if(taskRole)mark.taskRole=taskRole;
       mark.activity=kind==='command'?[{label:orderAction(row.command),count:1}]:kind==='receipt'?[{label:'Bridge receipts',count:1}]:activityCounts(row);

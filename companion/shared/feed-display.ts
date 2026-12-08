@@ -20,14 +20,14 @@ const actions:Record<string,string>={
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
 
 function toolAction(row:Row){
-  const op=row.data?.requested?.op;
-  if(row.text==='flight_deck'&&op==='cancel_launch'&&typeof row.data?.requested?.aircraft_actor_id==='string')return actionLabel('force_recover_launch');
-  const action=row.text==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:row.text;
+  const op=row.data?.requested?.op,tool=row.event==='agent_tool_refused'?row.data?.tool:row.text;
+  if(tool==='flight_deck'&&op==='cancel_launch'&&typeof row.data?.requested?.aircraft_actor_id==='string')return actionLabel('force_recover_launch');
+  const action=tool==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:tool;
   return typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action';
 }
 
 export function toolTitle(row:Row,actorName?:string){
-  if(row.event!=='agent_tool')return;
+  if(row.event!=='agent_tool'&&row.event!=='agent_tool_refused')return;
   const who=actorName??row.actor_name??row.data?.actor_name??(row.data?.requested?.actor_id?'Unnamed unit':row.thread);
   return sentMessageTitle(row)??`${who||'Unknown commander'} · ${toolAction(row)}`;
 }
@@ -45,6 +45,7 @@ export function reviewActivity(row:Row):{title:string;context?:string;events?:Ro
 export type ActivityCount={label:string;count:number;orderKey?:string};
 export function activityCounts(row:Row):ActivityCount[]|undefined{
   if(row.event==='agent_tool'&&row.text!=='send_message')return [{label:toolAction(row),count:1}];
+  if(row.event==='agent_tool_refused')return [{label:`${toolAction(row)} (refused)`,count:1}];
   const review=reviewActivity(row);
   if(!review)return;
   const events=review.events?.length??0;
