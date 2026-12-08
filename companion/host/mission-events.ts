@@ -29,6 +29,7 @@ const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
 export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_sam_inbound'||e.kind==='own_unit_under_fire';
 export const isTargetFixEvent=(e:MissionEvent)=>e.kind==='target_fix_lost'||e.kind==='target_fix_regained';
+export const isGroundedAircraft=(u:Row)=>(u.kind===3||u.kind===4)&&(u.tactical_state?.in_flight===false||(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController');
 
 function waypointStopsBeforeLand(unit:Row,landDistanceNmi:number){
   if(landDistanceNmi<=landUrgentNmi||!validPoint(unit.position))return false;
@@ -118,12 +119,13 @@ export class MissionEvents {
     const last=batchHits?.get(event.actor_id)??this.lastHitAt.get(owner)?.get(event.actor_id);
     return last!==undefined&&event.simulation_s>=last&&event.simulation_s-last<hitCooldownSimS;
   }
-  private targetFixThrottled(event:MissionEvent,owner?:string){
+  private targetFixThrottled(event:MissionEvent,owner?:string,now?:number){
     if(!isTargetFixEvent(event)||typeof event.track_id!=='string'||!event.track_id)return false;
     const prev=this.lastFixChange.get(owner)?.get(event.track_id);
-    if(!prev||event.simulation_s<prev.at)return false;
+    const at=now!==undefined&&now>event.simulation_s?now:event.simulation_s;
+    if(!prev||at<prev.at)return false;
     const cooldown=prev.kind===event.kind?targetFixSameKindCooldownSimS:targetFixFlipCooldownSimS;
-    return event.simulation_s-prev.at<cooldown;
+    return at-prev.at<cooldown;
   }
   warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner;}
   acknowledgeWarnings(events:MissionEvent[],owner?:string){
@@ -167,11 +169,10 @@ export class MissionEvents {
     // Recovery is itself a wake. Count lost alerts for their recipients, not
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
-      if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id])||
-        (isTargetFixEvent(a.event)&&a.plannedActors?.length&&a.plannedActors.every(actor=>this.targetFixThrottled(a.event,this.owners[actor]))))continue;
+      if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
       if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
-      else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner)this.taskEvictions.set(owner,a.id);}}
+      else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
       else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}}
       else this.allTasksEviction=a.id;
     }
@@ -276,9 +277,7 @@ export class MissionEvents {
         }
         if(!prior){
           // Aircraft/helicopters spotting or taxiing on deck emit own_aircraft_took_off once airborne.
-          const act=u.platform_controls?.activity??u.tactical_state?.activity;
-          if((u.kind===3||u.kind===4)&&(act==='NoMotionController'||
-            (!act||act==='Default')&&typeof u.tactical_state?.height_m==='number'&&u.tactical_state.height_m<50&&typeof u.speed_knots==='number'&&u.speed_knots<40))continue;
+          if(isGroundedAircraft(u))continue;
           if(u.player_controlled===true)continue;
           add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;
         }
@@ -378,11 +377,12 @@ export class MissionEvents {
       for(const e of immediate)if(isTargetFixEvent(e)&&typeof e.track_id==='string'&&e.track_id){
         const list=byTrack.get(e.track_id)??[];list.push(e);byTrack.set(e.track_id,list);
       }
+      const now=this.previous?.simulation_s;
       const keep=new Set<MissionEvent>(),demoted=new Set<MissionEvent>();
       for(const list of byTrack.values()){
         const first=list[0],last=list[list.length-1];
         // Even number of flips (lost->regained or regained->lost) returns to the prior state.
-        if(first.kind!==last.kind||this.targetFixThrottled(last,owner)){
+        if(first.kind!==last.kind||this.targetFixThrottled(last,owner,now)){
           for(const e of list)demoted.add(e);
         }else{
           keep.add(last);

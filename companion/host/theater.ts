@@ -37,7 +37,7 @@ import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from
 import {analysisJobs,restoreAnalysisWorkers,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
-import {isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
+import {isGroundedAircraft,isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
 import {resolveProfile,taskRoles,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
@@ -63,22 +63,17 @@ function pendingFormationTakeoff(triggers:MissionEvent[],s:Row){
   const tookOff=new Set<string>(triggers.map(e=>e.actor_id).filter((id):id is string=>typeof id==='string'));
   const formations=new Set<string>();
   for(const e of triggers){
-    const deck=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id):undefined;
-    if(deck?.tactical_state?.flight_deck?.inoperable===true)return false;
+    const fd=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id)?.tactical_state?.flight_deck:undefined;
+    if(fd?.inoperable===true||fd?.disabled_by_mission===true||fd?.launches_disabled===true)return false;
     const unit=typeof e.actor_id==='string'?byId.get(e.actor_id):undefined;
     const fid=unit?.tactical_state?.formation_id;
     if(typeof fid==='string'&&fid)formations.add(fid);
   }
   if(!formations.size)return false;
   return (s.own_units??[]).some((u:Row)=>{
-    if((u.kind!==3&&u.kind!==4)||u.tactical_state?.damage_state==='destroyed'||u.player_controlled===true)return false;
+    if(u.tactical_state?.damage_state==='destroyed'||u.player_controlled===true||!isGroundedAircraft(u))return false;
     const fid=u.tactical_state?.formation_id;
-    if(typeof fid!=='string'||!formations.has(fid)||tookOff.has(u.actor_id))return false;
-    const act=u.platform_controls?.activity??u.tactical_state?.activity;
-    if(act==='NoMotionController')return true;
-    if(act&&act!=='Default')return false;
-    const h=u.tactical_state?.height_m,spd=u.speed_knots;
-    return typeof h==='number'&&h<50&&typeof spd==='number'&&spd<40;
+    return typeof fid==='string'&&formations.has(fid)&&!tookOff.has(u.actor_id);
   });
 }
 const readOnlyTools=new Set(['read_report','read_changes','contact_info','lookup_reference','read_fuel_range','preview_engagement_range','sample_terrain']);
@@ -308,15 +303,18 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const result=await scope(requester??id);requirePlay(epoch);return {...result,worker:requester!==undefined};
   }
   const lastAnswer=new Map<ConversationId,EntryId>();
-  const lastFailure=new Map<ConversationId,Submission['id']>();
+  const reportedFailures=new Map<ConversationId,Set<Submission['id']>>();
   const queuedWarnings=new Map<ConversationId,symbol>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,backoff?:{scheduled:boolean;hadTriggers:boolean;getClockGen:()=>number|undefined;getResetGen:()=>number|undefined}){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
     const recordFailure=(text:string)=>{
-      if(lastFailure.get(c.id)===primary)return;
-      lastFailure.set(c.id,primary);
+      let seen=reportedFailures.get(c.id);
+      if(seen?.has(primary))return;
+      if(!seen){seen=new Set();reportedFailures.set(c.id,seen);}
+      seen.add(primary);
+      if(seen.size>32){const oldest=seen.values().next().value;if(oldest!==undefined)seen.delete(oldest);}
       record('agent_failure',text,meta(),thread);
     };
     function finishPlacement(next:'placed'|'not placed'){
@@ -325,12 +323,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_prompt_status','',{submission:submitted.id,placement},thread);
     }
     function preview(state:Readonly<PiLiveState>){
-      if(!playing(epoch)||!state.run?.inputs.includes(submitted.id))return;
-      finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
-      // Pi can place several inputs in one run. Only its leading input publishes the draft.
-      primary=state.run.inputs[0];if(primary!==submitted.id)return;
-      const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
-      if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
+      if(!playing(epoch))return;
+      if(state.run?.inputs.includes(submitted.id)){
+        finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
+        // Pi can place several inputs in one run. Only its leading input publishes the draft.
+        primary=state.run.inputs[0];if(primary!==submitted.id)return;
+        const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
+        if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
+      }else if(state.runFailure?.inputs.includes(submitted.id)){
+        primary=state.runFailure.inputs[0];
+      }
     }
     try{
       const watch=await harness.watchDoc(LiveDoc,c.id,ctx);
@@ -338,12 +340,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       try{
         if(watch){preview(watch.value);watch.start(async call=>{if(call.kind==='value')preview(call.value);});}
         final=await submitted.wait(ctx);
+        if(watch)preview(watch.value);
       }finally{await watch?.stop();}
       if(stopped)return;
       // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
       if(final.status==='unanswered'&&final.reason==='superseded')return; // Replacement records both IDs; this is not a failed turn.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
-      if(final.status!=='done'||final.type!=='input'){recordFailure(`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`);return;}
+      if(final.status!=='done'||final.type!=='input'){
+        if(primary===submitted.id){
+          const liveState=await harness.snapshot(LiveDoc,c.id,ctx).catch(()=>undefined);
+          if(liveState?.runFailure?.inputs.includes(submitted.id))primary=liveState.runFailure.inputs[0];
+        }
+        recordFailure(`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`);return;
+      }
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
@@ -627,7 +636,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);lastFailure.delete(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
     publishOwnership(after,snap);
   }
   function publishOwnership(roster:Assignment[],snap=live.snapshot){
@@ -962,7 +971,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     await deliver(root,'Theater',reviewPrompt(true,false,triggers,undefined,[],reviewMode),key,'Game events',epoch,{triggers});
   }
   const snapshot=fresh();
-  const isSpottingAircraft=(u:Row)=>(u.kind===3||u.kind===4)&&(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController';
+  const isSpottingAircraft=(u:Row)=>isGroundedAircraft(u);
   let lastPlayerControlled=playerExcluded(snapshot);
   const knownOwnUnits=new Set<string>(snapshot.own_units.filter((u:Row)=>!isSpottingAircraft(u)).map((u:Row)=>u.actor_id));
   const pendingPlayerTaken=new Set<string>(),pendingPlayerReturned=new Set<string>();

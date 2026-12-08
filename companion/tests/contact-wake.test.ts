@@ -611,37 +611,36 @@ test('target_fix_lost and target_fix_regained collapse within-batch flicker and 
   const p0=events.pending(c0,id=>id==='sub-1',false,new Set(['cv']),'Sub');
   assert.deepEqual(p0.immediate.map(e=>e.kind),['target_fix_lost']);
   events.acknowledgeTargetFixChanges(p0.immediate,'Sub');
-  // Quick regain within 30s flip cooldown is deferred.
+  // Production keeps cursor unadvanced while only deferred events exist.
   const c1=events.cursor;
   events.observe(fixed(35),true);
   const p1=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
-  assert.deepEqual(p1.immediate,[]);
+  assert.deepEqual(p1.immediate,[],'quick regain within 30s flip cooldown is deferred');
   assert.deepEqual(p1.deferred.map(e=>e.kind),['target_fix_regained']);
-  // Same-kind lost again within 60s of the acknowledged loss (20 -> 50) is also deferred.
-  const c2=events.cursor;
-  events.observe(dormant(50),true);
-  const p2=events.pending(c2,id=>id==='sub-1',false,new Set(['cv']),'Sub');
-  assert.deepEqual(p2.immediate,[]);
-  assert.deepEqual(p2.deferred.map(e=>e.kind),['target_fix_lost']);
-  // Regain after 30s flip cooldown (20 -> 55) wakes immediately.
-  const c3=events.cursor;
+  // Flicker back to lost at t=40 cancels the unadvanced regained@35 into net-zero change, even later at t=52.
+  events.observe(dormant(40),true);
+  events.observe(dormant(52),true);
+  const p2=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p2.immediate,[],'even flip pair stays suppressed even after flip cooldown passes');
+  assert.deepEqual(p2.deferred.map(e=>e.kind),['target_fix_regained','target_fix_lost']);
+  // Regain after 30s flip cooldown (20 -> 55) delivers only the final net event immediately.
   events.observe(fixed(55),true);
-  const p3=events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub');
-  assert.deepEqual(p3.immediate.map(e=>e.kind),['target_fix_regained']);
+  const p3=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p3.immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_regained',55]]);
+  assert.equal(p3.deferred.length,2);
   events.acknowledgeTargetFixChanges(p3.immediate,'Sub');
-  // Within-batch even flip (lost -> regained before delivery) cancels out to deferred.
-  const c4=events.cursor;
-  events.observe(dormant(120),true);
-  events.observe(fixed(122),true);
-  const p4=events.pending(c4,id=>id==='sub-1',false,new Set(['cv']),'Sub');
-  assert.deepEqual(p4.immediate,[],'even flip pair within one batch cancels out');
-  assert.deepEqual(p4.deferred.map(e=>e.kind),['target_fix_lost','target_fix_regained']);
-  // Within-batch odd flips (lost -> regained -> lost) deliver only the final net event immediately.
-  const c5=events.cursor;
-  events.observe(dormant(130),true);
-  events.observe(fixed(132),true);
-  events.observe(dormant(134),true);
-  const p5=events.pending(c5,id=>id==='sub-1',false,new Set(['cv']),'Sub');
-  assert.deepEqual(p5.immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_lost',134]]);
-  assert.equal(p5.deferred.length,2);
+  // A stable transition that starts inside the 30s flip cooldown matures and wakes once cooldown expires.
+  const c2=events.cursor;
+  events.observe(dormant(70),true);
+  assert.deepEqual(events.pending(c2,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate,[],'loss 15s after regain is deferred');
+  events.observe(dormant(86),true);
+  assert.deepEqual(events.pending(c2,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_lost',70]],
+    'stable fix loss matures and wakes once 30s flip cooldown passes');
+  // Within-batch even flip (lost -> regained) cancels out; odd flips deliver only the final net event.
+  const c3=events.cursor;
+  events.observe(fixed(160),true);
+  events.observe(dormant(162),true);
+  assert.deepEqual(events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate,[]);
+  events.observe(fixed(164),true);
+  assert.deepEqual(events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_regained',164]]);
 });

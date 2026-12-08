@@ -33,6 +33,7 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="formation_mode",EmitDefaultValue=false)] public string? FormationMode {get;set;}
     [DataMember(Name="can_tanker",EmitDefaultValue=false)] public bool CanTanker {get;set;}
     [DataMember(Name="can_receive_fuel",EmitDefaultValue=false)] public bool CanReceiveFuel {get;set;}
+    [DataMember(Name="in_flight",EmitDefaultValue=false)] public bool? InFlight {get;set;}
     [DataMember(Name="fuel_remaining_pct",EmitDefaultValue=false)] public double? FuelRemainingPercent {get;set;}
     [DataMember(Name="fuel_range",EmitDefaultValue=false)] public AircraftFuelRange? FuelRange {get;set;}
     [DataMember(Name="is_leader",EmitDefaultValue=false)] public bool? IsLeader {get;set;}

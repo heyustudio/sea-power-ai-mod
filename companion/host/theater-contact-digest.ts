@@ -79,7 +79,7 @@ export class TheaterContactDigest {
     // checks across all live Theater-held units, including recovering aircraft.
     for(const u of s.own_units){
       if(u.tactical_state?.damage_state==='destroyed')continue;
-      if((u.kind===3||u.kind===4)&&(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController')continue;
+      if((u.kind===3||u.kind===4)&&(u.tactical_state?.in_flight===false||(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController'))continue;
       const gap=distanceNmi(u.position,point);if(!Number.isFinite(gap))continue;
       if(gap<minAnyDistance)minAnyDistance=gap;
       const owner=owners[u.actor_id];

@@ -16,7 +16,7 @@ public sealed class NativeBattlefieldTelemetry
     private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,ammoType,ammoSubtype,objectType,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
         machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue,
-        threateningMissile,isAirUnit;
+        threateningMissile,isAirUnit,aircraftInFlight,helicopterInFlight;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
@@ -36,6 +36,7 @@ public sealed class NativeBattlefieldTelemetry
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
         aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
+        aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
         destructionNotified=Bind(actor,"_externalDestructionNotified");threateningMissile=Bind(actor,"ThreateningMissile");isAirUnit=Bind(actor,"IsAirUnit");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
@@ -98,7 +99,11 @@ public sealed class NativeBattlefieldTelemetry
             var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());
             state.HeightMetres=Number(height.Invoke(actor,null));state.HeadingDegrees=Heading(actor);
             damage.Read(actor,state);
-            if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter) aircraftFuel.Capture(actor,state);
+            if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter)
+            {
+                state.InFlight=(bool)(helicopter.IsInstanceOfType(actor)?helicopterInFlight:aircraftInFlight).Read(actor)!;
+                aircraftFuel.Capture(actor,state);
+            }
             state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
             if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
             if (unit.PlatformControls?.Waypoints==null && unit.PlatformControls?.RouteFromQueue!=true &&

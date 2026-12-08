@@ -847,22 +847,24 @@ test('event_context omits unchanged static unit schemas for baseline-known units
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('staggered formation takeoffs coalesce until all launching peers are airborne, while ship peers and stall timeout still wake',{timeout:10000},async()=>{
+test('staggered formation takeoffs coalesce via native in_flight while hovering helos, ship peers, disabled decks and stall timeout still wake',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-takeoff-coalesce-')),session='takeoff-coalesce';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Takeoff fixture',briefing:'',description:'',session};
   live.playEnabled=true;
-  const cv=(inoperable=false)=>({actor_id:'cv-1',kind:1,speed_knots:16,position:{latitude_deg:0,longitude_deg:0},tactical_state:{formation_id:'formation-1',height_m:0,flight_deck:{deck_kind:'carrier',inoperable}}});
-  const jet=(id:string,fid:string|null,airborne:boolean)=>({actor_id:id,kind:3,speed_knots:airborne?250:6,position:{latitude_deg:0,longitude_deg:0},
-    tactical_state:{formation_id:fid,height_m:airborne?240:8.7,activity:airborne?'MovingInFormation':'Default'}});
+  const cv=(extra:Row={})=>({actor_id:'cv-1',kind:1,speed_knots:16,position:{latitude_deg:0,longitude_deg:0},tactical_state:{formation_id:'formation-1',height_m:0,flight_deck:{deck_kind:'carrier',...extra}}});
+  // Include a high-elevation airbase height (300 m MSL) when grounded to verify native in_flight, not altitude, governs coalescing.
+  const jet=(id:string,fid:string|null,airborne:boolean,kind=3,height_m=airborne?240:300,speed_knots=airborne?250:6)=>({actor_id:id,kind,speed_knots,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{formation_id:fid,height_m,in_flight:airborne,activity:airborne?'MovingInFormation':'Default'}});
+  const heloHover={actor_id:'helo-1',kind:4,speed_knots:0,position:{latitude_deg:0,longitude_deg:0},tactical_state:{formation_id:'formation-h',height_m:15,in_flight:true,activity:'Default'}};
   let seq=0;
   const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
     live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
     live.emit('snapshot',live.snapshot);
   };
-  advance(0,[cv()]);
+  advance(0,[cv(),heloHover]);
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   const prompts:string[]=[];
-  fake.setResponses(Array.from({length:8},()=>async({messages})=>{
+  fake.setResponses(Array.from({length:10},()=>async({messages})=>{
     prompts.push(String(messages.at(-1)?.content??''));
     return fauxAssistantMessage('Noted.');
   }));
@@ -872,47 +874,62 @@ test('staggered formation takeoffs coalesce until all launching peers are airbor
     live.on('chat',listen);
   });
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
-    const opening=nextReply();advance(30,[cv(),jet('air-1','formation-2',false),jet('air-2','formation-2',false)]);await opening;
-    // Formation-2 launches 2 aircraft: air-1 airborne while air-2 is still grounded on deck -> Theater waits.
-    advance(40,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',false)],[{sequence:1,kind:'own_aircraft_took_off',actor_id:'air-1',deck_actor_id:'cv-1',simulation_s:40}]);
+    const opening=nextReply();advance(30,[cv(),heloHover,jet('air-1','formation-2',false),jet('air-2','formation-2',false)]);await opening;
+    // Formation-2 launches 2 aircraft: air-1 airborne while air-2 is still grounded (even at 300 m MSL) -> Theater waits.
+    advance(40,[cv(),heloHover,jet('air-1','formation-2',true),jet('air-2','formation-2',false)],[{sequence:1,kind:'own_aircraft_took_off',actor_id:'air-1',deck_actor_id:'cv-1',simulation_s:40}]);
     await new Promise(r=>setTimeout(r,80));
-    assert.equal(prompts.length,1,'Theater does not wake mid-launch while a formation peer is still on deck');
+    assert.equal(prompts.length,1,'Theater does not wake mid-launch while a formation peer has in_flight=false');
     // When air-2 takes off, Theater wakes once with both takeoffs coalesced.
     const bothUp=nextReply();
-    advance(110,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true)],[{sequence:2,kind:'own_aircraft_took_off',actor_id:'air-2',deck_actor_id:'cv-1',simulation_s:110}]);
+    advance(110,[cv(),heloHover,jet('air-1','formation-2',true),jet('air-2','formation-2',true)],[{sequence:2,kind:'own_aircraft_took_off',actor_id:'air-2',deck_actor_id:'cv-1',simulation_s:110}]);
     await bothUp;
     const coalesced=JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events;
     assert.deepEqual(coalesced.map((e:Row)=>e.actor_id),['air-1','air-2'],'both formation takeoffs arrive in one Theater wake');
+    // A low/slow hovering helicopter peer (in_flight=true, Default, 15m, 0kt) does NOT block a peer's takeoff wake.
+    const heloUp=nextReply();
+    advance(115,[cv(),heloHover,jet('helo-2','formation-h',false,4,8,0)]);
+    advance(118,[cv(),heloHover,jet('helo-2','formation-h',true,4,80,90)],[{sequence:3,kind:'own_aircraft_took_off',actor_id:'helo-2',deck_actor_id:'cv-1',simulation_s:118}]);
+    await heloUp;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['helo-2']);
     // Aircraft taking off into ship formation-1 is NOT held by ship peers.
-    advance(115,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true),jet('air-3','formation-1',false)]);
+    advance(119,[cv(),jet('air-3','formation-1',false)]);
     const shipForm=nextReply();
-    advance(120,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true),jet('air-3','formation-1',true)],[{sequence:3,kind:'own_aircraft_took_off',actor_id:'air-3',deck_actor_id:'cv-1',simulation_s:120}]);
+    advance(120,[cv(),jet('air-3','formation-1',true)],[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air-3',deck_actor_id:'cv-1',simulation_s:120}]);
     await shipForm;
     assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['air-3']);
-    // Stalled peer releases automatically after 120s without deadlock.
+    // launches_disabled releases a held formation immediately.
     advance(125,[cv(),jet('air-4','formation-3',false),jet('air-5','formation-3',false)]);
-    advance(130,[cv(),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air-4',deck_actor_id:'cv-1',simulation_s:130}]);
+    advance(130,[cv(),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[{sequence:5,kind:'own_aircraft_took_off',actor_id:'air-4',deck_actor_id:'cv-1',simulation_s:130}]);
     await new Promise(r=>setTimeout(r,80));
-    assert.equal(prompts.length,3,'partial formation still holds before stall timeout');
-    const stalled=nextReply();
-    advance(251,[cv(),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[]);
-    await stalled;
+    assert.equal(prompts.length,4,'partial formation still holds while deck is active');
+    const disabled=nextReply();
+    advance(135,[cv({launches_disabled:true}),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[]);
+    await disabled;
     assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['air-4']);
+    // Stalled peer releases automatically after 120s without deadlock.
+    advance(140,[cv(),jet('air-6','formation-4',false),jet('air-7','formation-4',false)]);
+    advance(145,[cv(),jet('air-6','formation-4',true),jet('air-7','formation-4',false)],[{sequence:6,kind:'own_aircraft_took_off',actor_id:'air-6',deck_actor_id:'cv-1',simulation_s:145}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,5,'partial formation still holds before stall timeout');
+    const stalled=nextReply();
+    advance(266,[cv(),jet('air-6','formation-4',true),jet('air-7','formation-4',false)],[]);
+    await stalled;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['air-6']);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('coalesced inputs in one failed Pi run emit only a single agent_failure',{timeout:10000},async()=>{
+test('coalesced inputs in one fast-failing Pi run emit only a single agent_failure',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-coalesced-fail-')),session='coalesced-fail';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Coalesced failure',briefing:'',description:'',session};
   live.snapshot={session_id:'link',scene_generation:1,simulation_s:10,simulation_rate:1,snapshot_sequence:10,contacts:[],own_units:[{actor_id:'A'}]};
   live.playEnabled=true;
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
-  let release1!:()=>void,started1!:()=>void,release2!:()=>void,started2!:()=>void;
+  let release1!:()=>void,started1!:()=>void;
   const hold1=new Promise<void>(ok=>release1=ok),onStart1=new Promise<void>(ok=>started1=ok);
-  const hold2=new Promise<void>(ok=>release2=ok),onStart2=new Promise<void>(ok=>started2=ok);
   fake.setResponses([
     async()=>{started1();await hold1;return fauxAssistantMessage('First done.');},
-    async()=>{started2();await hold2;return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'});},
+    // Fail immediately without holding run 2 open so watchDoc fast-settlement is exercised.
+    ()=>fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'}),
   ]);
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
     await theater.send('Initial turn','turn-1');await onStart1;
@@ -924,13 +941,13 @@ test('coalesced inputs in one failed Pi run emit only a single agent_failure',{t
       function listen(line:ChatLine){if(line.event==='agent_failure'){live.off('chat',listen);ok();}}
       live.on('chat',listen);
     });
-    release1();await onStart2;release2();await failed;
+    release1();await failed;
     await new Promise(r=>setTimeout(r,80));
     const failures=live.chat.filter(l=>l.event==='agent_failure');
-    assert.equal(failures.length,1,'coalesced failed run emits exactly one agent_failure');
+    assert.equal(failures.length,1,'coalesced fast-failing run emits exactly one agent_failure');
     assert.equal(failures[0].data?.submission,r2.submission);
     for(const id of [r2.submission,r3.submission,r4.submission]){
       assert.equal(live.chat.find(l=>l.event==='agent_prompt'&&l.data?.submission===id)?.data?.placement,'placed',`submission ${id} marked placed`);
     }
-  }finally{release1();release2();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+  }finally{release1();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
