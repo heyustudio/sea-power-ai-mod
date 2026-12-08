@@ -8,8 +8,12 @@ import {assignedProfile as assigned,defaults,findProfile,formatReviewMinutes,min
 import {starterProfiles,suggestModel} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
-test('starter choice ranks stable families then falls back to an available chat model',()=>{
+test('starter choice ranks low-tier stable families then falls back to mid-tier or an available chat model',()=>{
   const pick=(...ids:string[])=>suggestModel(ids.map(id=>({id,name:id,efforts:['default']})))?.id;
+  assert.equal(pick('gpt-6.1-terra','gpt-6.2-sol','gpt-5.6-luna','gpt-6-luna','gpt-6.1-luna-preview'),'gpt-6-luna');
+  assert.equal(pick('claude-haiku-4.5','claude-haiku-5.5','claude-haiku-6-preview','claude-sonnet-5.5','claude-opus-5.5'),'claude-haiku-5.5');
+  assert.equal(pick('gemini-3.8-flash','gemini-4-hydrogen','gemini-4-neon','gemini-5-hydrogen-preview'),'gemini-4-hydrogen');
+  assert.equal(pick('claude-haiku-5.5','gpt-6-luna','gemini-4-hydrogen'),'gpt-6-luna');
   assert.equal(pick('claude-sonnet-5.2','claude-sonnet-5.10','claude-sonnet-6-preview','claude-opus-6'),'claude-sonnet-5.10');
   assert.equal(pick('gpt-6.1-terra','gpt-6.2-sol','gpt-6.2-terra'),'gpt-6.2-terra');
   assert.equal(pick('gemini-3-flash-lite','gemini-2.5-flash','gemini-3-flash-preview'),'gemini-2.5-flash');
@@ -122,11 +126,18 @@ test('review interval minute conversion rounds decimals to whole seconds and sta
   assert.equal(formatReviewMinutes(30),'0.5');
 
   const dir=await mkdtemp(join(tmpdir(),'commander-starter-presets-'));t.after(()=>rm(dir,{recursive:true,force:true}));
-  const providers=[{id:'fixture',name:'Fixture',configured:true,methods:[],dynamic:false,models:[{id:'gpt-6.2-terra',name:'Terra',efforts:['default','medium']}]}];
+  const providers=[{id:'fixture',name:'Fixture',configured:true,methods:[],dynamic:false,models:[
+    {id:'gpt-6.2-terra',name:'Terra',efforts:['default','medium']},
+    {id:'gpt-6-luna',name:'Luna',efforts:['default','medium','high']},
+  ]}];
   const seeded=starterProfiles(providers);assert.ok(seeded);
   assert.deepEqual(seeded.profiles.map(p=>p.name),['Aggressive','Balanced','Cautious']);
   const [aggressive,balanced,cautious]=seeded.profiles;
   assert.equal(seeded.assignedId,balanced.id);
+  assert.equal(balanced.settings.theater.model,'gpt-6-luna');
+  assert.equal(balanced.settings.theater.effort,'medium');
+  assert.equal(balanced.settings.fleet.model,'gpt-6-luna');
+  assert.equal(balanced.settings.fleet.effort,'medium');
   assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
   assert.equal(balanced.settings.theater.instructions,'');
   assert.ok(cautious.settings.theater.instructions.includes('calculated risk'));
