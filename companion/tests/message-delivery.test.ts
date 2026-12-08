@@ -106,7 +106,7 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
     }else{
       contexts.push(inputs);
       if(contexts.length===1){started.resolve();await hold.promise;return call('read_report',{});}
-      if(text==='From Theater: Inspect the south pier.'&&last?.role==='user')return call('send_message',{to:'Theater',text:'Request a survey boat.'});
+      if(text==='From Theater: Inspect the south pier.'&&last?.role==='user')return call('send_message',{text:'Request a survey boat.'});
     }
     return fauxAssistantMessage('Done.');
   }));

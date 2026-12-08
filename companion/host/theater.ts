@@ -11,7 +11,7 @@ import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
 import {obj,str,num,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
-import {formationReport,movementScope,movementScopes,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
+import {formationReport,movementScope,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
@@ -87,7 +87,7 @@ function isReadOnlyToolCall(block:{type:string;name?:string;arguments?:unknown})
 }
 const staticEventUnitKeys=new Set([
   'vertical_presets','available_actions','doctrine_choices','emcon_choices','snorkel_choices','sonobuoy_mode_choices',
-  'can_set_silent_running','can_set_doctrine','can_set_emcon','can_radio_identify','can_mark_contact','can_visual_identify',
+  'can_set_silent_running','can_set_doctrine','can_set_emcon','can_radio_identify','can_visual_identify',
   'can_cancel_action','can_jam','can_tanker','can_receive_fuel','maximum_speed_knots','navigation_scope','speed_scope',
   'engage_contact','resolved_auto_engagement','native_waypoint_options',
 ]);
@@ -156,12 +156,13 @@ const assignments=defineDoc<{items:Assignment[]}>({kind:'commander.assignments',
 const exactEngagementId=reportedId('Exact owned engagement task_id from active_tasks.');
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
+export const markContactToolArgs=obj({track_id:trackId,affiliation:oneOf(knownAffiliations)});
 export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
-  obj({op:lit('mark_contact',{description:'Mark a track’s affiliation on the shared plot. Theater may use any non-player-controlled unit ID even when units are delegated.'}),track_id:trackId,affiliation:oneOf(knownAffiliations)}),obj({op:lit('visual_identify'),track_id:positionedTrackId}),
+  obj({op:lit('visual_identify'),track_id:positionedTrackId}),
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Pass track_id to track a contact, or destination for a fixed point. Verify active_jamming in the next observation (observed_emcon can stay on while radars remain off).'}),track_id:opt(positionedTrackId),destination:opt(pointRef)}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
-  obj({op:lit('set_unit_speed',{description:'Set speed in knots along the current heading or route (use plan to relocate or withdraw a loitering unit). Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num(),movement_scope:opt(oneOf(movementScopes,{description:'Optional; defaults to the unit’s speed_scope.'}))}),
-  obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),action:opt(oneOf(['set_height','set_depth'],{description:'Optional; inferred from unit type.'})),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
+  obj({op:lit('set_unit_speed',{description:'Set speed in knots along the current heading or route (use plan to relocate or withdraw a loitering unit). Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num()}),
+  obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
   obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
   obj({op:lit('set_emcon',{description:'on silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; off clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON).'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
   obj({op:lit('set_sensor_power',{description:'Toggle sensor group or device power. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role',{description:'Toggle air- or surface-search radars. Enabling clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),role:oneOf(radarRoles),state:oneOf(powerStates)}),
@@ -192,7 +193,7 @@ function availableActions(u:Row,r:Row){
     [r.can_set_silent_running,'silent_running'],[r.can_set_doctrine,'set_doctrine'],[r.emcon_choices?.length,'set_emcon'],[r.snorkel_choices?.length,'set_submarine_mast'],
     [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
     [r.sonobuoy_mode_choices?.length,'set_sonobuoy_mode'],
-    [r.can_radio_identify,'radio_identify'],[r.can_mark_contact,'mark_contact'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
+    [r.can_radio_identify,'radio_identify'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
     [hasTrackWeapon,'attack_track'],[hasTrackWeapon,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.accepts_point),'engage_point'],
     [canEngage&&stores.entries.some((w:Row)=>w.available_rounds>0&&((w.weapon_type==='Chaff'&&w.ready_to_launch!==false)||w.weapon_type==='Noisemaker'||([3,4].includes(u.kind)&&w.weapon_type==='Sonobuoy'))),'deploy_store'],
     [hasTask(5),'release_engagement'],[hasTask(1),'release_route'],
@@ -227,7 +228,7 @@ function fallbackWaypoints(unit:Row){
 }
 function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckSummaryOnly:boolean){
   const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row,i:number)=>{const {task_id,...rest}=reportedReceipt(t);return [typeof task_id==='string'&&task_id?task_id:String(i),rest];})):undefined;
-  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_mark_contact:canMarkContact(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
+  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
     ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
       fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
       ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),...sonobuoyModeReport(u)}:{}),
@@ -245,7 +246,7 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckSummaryOnly:boole
      speed_scope:u.speed?.availability===2?movementScope(u):null};
   return {...r,available_actions:availableActions(u,r)};
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckSummaryOnly=false){return {link_id:snapshot.session_id,simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckSummaryOnly=false){return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
@@ -560,7 +561,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const recentContactEvents=destroyedTracks.size?(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&typeof e.track_id==='string'&&destroyedTracks.has(e.track_id))??[]):[];
     return {
       packet:{event_context:{
-        link_id:s.session_id,snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
+        snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
         ...(Object.keys(units).length?{units}:{}),
         ...(Object.keys(contacts).length?{contacts}:{}),
         ...(store?.own_weapons_in_flight&&Object.keys(store.own_weapons_in_flight).length?{own_weapons_in_flight:store.own_weapons_in_flight}:{}),
@@ -601,7 +602,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const card={snapshot_sequence:s.snapshot_sequence,observed_simulation_s:s.simulation_s,results};
       if(!worker)record('agent_tool','read_fuel_range',{result:card},name);return result(card);}});
   const lookupReference=defineTool({name:'lookup_reference',description:'Read nominal specifications from Sea Power’s encyclopedia. Request the section you need, or omit section for the full card. For ambiguous names, choose a returned reference_id.',parameters:referenceToolArgs,replay:'safe',
-    execute:async(args,api)=>{validateReferenceInput(args);const {query}=args;const epoch=live.playEpoch,id=api.conversationId,{name,worker}=await readScope(id);requirePlay(epoch);
+    execute:async(query,api)=>{validateReferenceInput(query);const epoch=live.playEpoch,id=api.conversationId,{name,worker}=await readScope(id);requirePlay(epoch);
       const guarded=worker?undefined:guardReportRead(id,fresh(),`lookup_reference:${JSON.stringify(query)}`,false);
       if(guarded){record('agent_tool','lookup_reference',{args:query,result:guarded},name);return result(guarded);}
       const card=await live.referenceLookup(session,query)??{status:'reference_unavailable'};requirePlay(epoch);
@@ -631,31 +632,39 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const message=error instanceof Error?error.message:String(error);
     record('agent_tool_refused',message,{tool,requested,error:message,...(actorName?{actor_name:actorName}:{})},thread);
   }
-  async function assignedOrder(conversation:ConversationId,tool:string,args:{actor_id:string;link_id:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'|'plot'='unit'){
+  async function assignedOrder(conversation:ConversationId,tool:string,args:Row&{actor_id?:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string,linkId:string,actorId:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'|'plot'='unit'){
     const expires=Date.now()+4000,epoch=live.playEpoch;
     try{
       for(;;){
         const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
-          const s=fresh(),unit=s.own_units.find((u:Row)=>u.actor_id===args.actor_id);
-          if(authority==='deck'){
-            if(conversation!==root.id)throw Error('Theater commands all flight decks');
-            if(unit?.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
-            if(args.aircraft_actor_id&&isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
-          }else if(authority==='plot'&&conversation===root.id){
-            if(isPlayerControlled(s,args.actor_id))throw Error('Unit is excluded from AI commanders under direct player control');
-          }else assertControl(all,assignment?.id,args.actor_id);
-          if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
-          if(args.link_id!==s.session_id)throw Error('Stale connection; use read_report for the current link_id');
+          const s=fresh();let unit:Row|undefined;let actorId=args.actor_id;
+          if(authority==='plot'){
+            const delegated=new Set(all.flatMap(g=>g.actors));
+            const eligible=(u:Row)=>u.player_controlled!==true&&u.tactical_state?.damage_state!=='destroyed'&&canMarkContact(u);
+            unit=conversation===root.id
+              ?(s.own_units.find((u:Row)=>eligible(u)&&!delegated.has(u.actor_id))??s.own_units.find(eligible))
+              :s.own_units.find((u:Row)=>eligible(u)&&assignment?.actors.includes(u.actor_id));
+            if(!unit)throw Error(conversation===root.id?'No AI-controlled unit available to mark contacts':'Contact marking is unavailable for your units');
+            actorId=unit.actor_id;
+          }else{
+            unit=s.own_units.find((u:Row)=>u.actor_id===actorId);
+            if(authority==='deck'){
+              if(conversation!==root.id)throw Error('Theater commands all flight decks');
+              if(unit?.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
+              if(args.aircraft_actor_id&&isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
+            }else assertControl(all,assignment?.id,actorId!);
+            if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
+          }
           if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
           if(!live.movementCredit())return;
           pausedOrders.delete(conversation);
-          return {name,actorName:unit?.identity?.display_name,reply:send(name)};
+          return {name,actorName:authority==='plot'?undefined:unit?.identity?.display_name,reply:send(name,s.session_id,actorId!)};
         },epoch);
         // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
         if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
         resetReadStreak(conversation);
         const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
-        record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
+        record('agent_tool',tool,{...response,...(dispatch.actorName?{actor_name:dispatch.actorName}:{})},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
       }
     }catch(error){
       await recordRefusal(conversation,epoch,tool,args,error);
@@ -663,12 +672,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }
   }
   const messageDesc='Message the recipient only when they need to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—the recipient already sees the shared plot and events. Check your pending messages before repeating a request or directive.';
-  const messageArgs=(toDescription:string)=>obj({to:str({pattern:'\\S',description:toDescription}),
+  const messageFields={
     text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
-    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'Optional: submission ID of your still-queued message to the same recipient to replace; if already placed, this is delivered as a new message.'}))});
-  const executeMessage=({to,text,mode,replaces_submission}:{to:string;text:string;mode?:'queue'|'steer';replaces_submission?:number},api:{conversationId:ConversationId;taskId:unknown})=>{const epoch=live.playEpoch;return withLease(async leaseEpoch=>{
+    replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'Optional: submission ID of your still-queued message to the same recipient to replace; if already placed, this is delivered as a new message.'}))};
+  const executeMessage=({to:requestedTo,text,mode,replaces_submission}:{to?:string;text:string;mode?:'queue'|'steer';replaces_submission?:number},api:{conversationId:ConversationId;taskId:unknown})=>{
+    const to=api.conversationId===root.id?(requestedTo??''):'Theater';
+    const epoch=live.playEpoch;return withLease(async leaseEpoch=>{
     const {name,all}=await scope(api.conversationId);
-    if(api.conversationId!==root.id&&to!=='Theater')throw Error('Task commanders can message Theater only');
     const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
     if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
     const c=await harness.conversation(target,ctx);if(!c)throw Error('Conversation unavailable');
@@ -682,12 +692,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   });};
-  const theaterMessage=defineTool({name:'send_message',description:messageDesc,parameters:messageArgs('Exact task group name from assignments.'),replay:'unsafe',execute:executeMessage});
-  const taskMessage=defineTool({name:'send_message',description:messageDesc,parameters:messageArgs('Always "Theater". Task commanders cannot message peer task groups directly.'),replay:'unsafe',execute:executeMessage});
+  const theaterMessage=defineTool({name:'send_message',description:messageDesc,parameters:obj({to:str({pattern:'\\S',description:'Exact task group name from assignments.'}),...messageFields}),replay:'unsafe',execute:executeMessage});
+  const taskMessage=defineTool({name:'send_message',description:'Message Theater only when it needs to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—Theater already sees the shared plot and events. Check your pending messages before repeating a request.',parameters:obj(messageFields),replay:'unsafe',execute:executeMessage});
   const liveActorIds=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
-  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,name=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,(name,linkId)=>{
     const s=fresh();
-    return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
+    return live.issueMovement(session,a.actor_id,name,linkId,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);lastUnitEventSeq.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
@@ -751,13 +761,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const {name}=await readScope(api.conversationId),view=inspectFormation(fresh(),a.actor_id);
       record('agent_tool','formation',{requested:a,result:view},name);return result(view);
     });
-    return assignedOrder(api.conversationId,'formation',a,name=>{
+    return assignedOrder(api.conversationId,'formation',a,(name,linkId)=>{
       const s=fresh(),roster=formationMembers(s,a.actor_id),commandId=randomUUID();
       if('leader_id' in a){
         const target=formationMembers(s,a.leader_id);
         if(!target||target.includes(a.actor_id)||(a.op==='merge'?!roster:!!roster))
           throw Error('Join an independent unit or merge an entire formation into another native formation');
-        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,
+        return live.issueMovement(session,a.actor_id,name,linkId,commandId,{kind:7,
           setting_id:a.op==='join'?'join-formation':'merge-formation',setting_value:'start',
           target_actor_id:a.leader_id,target_formation_roster:target,...(roster?{formation_roster:roster}:{})});
       }
@@ -765,83 +775,83 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const detail=s.own_units.find((u:Row)=>u.actor_id===a.actor_id)?.formation_details;
       if(a.op==='change_station'){
         if(!detail?.can_change_station||detail.station?.bearing_frame!==a.station.bearing_frame)throw Error('Inspect the ship’s current station and bearing_frame before editing it');
-        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,setting_id:'formation-station',setting_value:'start',
+        return live.issueMovement(session,a.actor_id,name,linkId,commandId,{kind:7,setting_id:'formation-station',setting_value:'start',
           formation_roster:roster,formation_station:a.station});
       }
       if(a.op==='reform'){
         if(!detail?.can_reform||(!a.pattern&&!a.spacing))throw Error('Use an eligible flight leader and choose a pattern or spacing from inspect');
-        return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,setting_id:'formation-reform',setting_value:'start',
+        return live.issueMovement(session,a.actor_id,name,linkId,commandId,{kind:7,setting_id:'formation-reform',setting_value:'start',
           formation_roster:roster,formation_pattern:a.pattern,formation_spacing:a.spacing});
       }
-      return live.issueMovement(session,a.actor_id,name,a.link_id,commandId,{kind:7,formation_roster:roster,
+      return live.issueMovement(session,a.actor_id,name,linkId,commandId,{kind:7,formation_roster:roster,
         setting_id:a.op==='set_control_mode'?'formation-mode':a.op==='detach'?'detach-formation':'disband-formation',setting_value:'mode' in a?a.mode:'start'});
     });
   }});
+  const markContact=defineTool({name:'mark_contact',description:'Mark a track’s affiliation on the shared plot.',parameters:markContactToolArgs,replay:'unsafe',execute:(args,api)=>
+    assignedOrder(api.conversationId,'mark_contact',args,(name,linkId,carrierId)=>{
+      const at=fresh().simulation_s;
+      missionEvents.recordContactMark(args.track_id,args.affiliation,at,name==='Theater'?undefined:name);
+      try{
+        return live.markContact(session,carrierId,args.track_id,args.affiliation,name,linkId).then(receipt=>{
+          if(receipt.stage>=9)missionEvents.clearContactMark(args.track_id,args.affiliation);
+          return receipt;
+        },error=>{missionEvents.clearContactMark(args.track_id,args.affiliation);throw error;});
+      }catch(error){missionEvents.clearContactMark(args.track_id,args.affiliation);throw error;}
+    },undefined,'plot')});
   const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
-    try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,actor_id:args.actor_id,link_id:args.link_id},error);throw error;}
-    const action={...args.action,actor_id:args.actor_id,link_id:args.link_id};
-    if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,name=>{
-      if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
+    try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,actor_id:args.actor_id},error);throw error;}
+    const action={...args.action,actor_id:args.actor_id};
+    if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>{
+      if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');
-      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
+      return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'formation-cease-fire',setting_value:'start',formation_roster:roster});
     });
-    if(action.op==='release_route')return assignedOrder(api.conversationId,'act',action,name=>{
+    if(action.op==='release_route')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
-      const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1&&(!action.route_id||t.task_id===action.route_id));
-      if(!owned)throw Error(action.route_id?'Use an exact owned route ID':'Unit has no active commander route to release');
-      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:owned.task_id});
+      const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1);
+      if(!owned)throw Error('Unit has no active commander route to release');
+      return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:3,target_task_id:owned.task_id});
     });
-    if(action.op==='refuel')return assignedOrder(api.conversationId,'act',action,name=>
-      live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
-    if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,name=>live.cancelRtb(session,action.actor_id,name,action.link_id));
-    if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,name=>
-      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,action.link_id,action.base_actor_id,action.speed):live.returnToStation(session,action.actor_id,name,action.link_id));
-    if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,name=>{
+    if(action.op==='refuel')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>
+      live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
+    if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>live.cancelRtb(session,action.actor_id,name,linkId));
+    if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>
+      action.op==='return_to_base'?live.returnToBase(session,action.actor_id,name,linkId,action.base_actor_id,action.speed):live.returnToStation(session,action.actor_id,name,linkId));
+    if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       const engagements=(unit?.owned_tasks??[]).filter((t:Row)=>t.kind===5);
       const target=action.task_id?engagements.find((t:Row)=>t.task_id===action.task_id):engagements.length===1?engagements[0]:undefined;
       if(!target)throw Error(action.task_id?'Use an exact owned engagement ID':engagements.length>1?'Unit has multiple active engagements; supply task_id':'Unit has no active commander engagement to release');
-      return live.issueMovement(session,action.actor_id,name,action.link_id,randomUUID(),{kind:3,target_task_id:target.task_id});
+      return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:3,target_task_id:target.task_id});
     });
-    const {op,actor_id,link_id,...fields}=action;
-    return assignedOrder(api.conversationId,op,{actor_id,link_id,...fields},name=>{
+    const {op,actor_id,...fields}=action;
+    return assignedOrder(api.conversationId,op,{actor_id,...fields},(name,linkId)=>{
       switch(action.op){
-        case 'radio_identify':return live.radioIdentify(session,actor_id,action.track_ids,name,link_id);
-        case 'mark_contact':{
-          const at=fresh().simulation_s;
-          missionEvents.recordContactMark(action.track_id,action.affiliation,at,name==='Theater'?undefined:name);
-          try{
-            return live.markContact(session,actor_id,action.track_id,action.affiliation,name,link_id).then(receipt=>{
-              if(receipt.stage>=9)missionEvents.clearContactMark(action.track_id,action.affiliation);
-              return receipt;
-            },error=>{missionEvents.clearContactMark(action.track_id,action.affiliation);throw error;});
-          }catch(error){missionEvents.clearContactMark(action.track_id,action.affiliation);throw error;}
-        }
-        case 'visual_identify':return live.visualIdentify(session,actor_id,action.track_id,name,link_id);
-        case 'jam':return action.track_id!==undefined?live.jamTrack(session,actor_id,action.track_id,name,link_id):live.jamPoint(session,actor_id,action.destination!,name,link_id);
-        case 'cancel_action':return live.cancelAction(session,actor_id,action.action,name,link_id);
-        case 'set_unit_speed':return live.setUnitSpeed(session,actor_id,action.speed_knots,name,link_id,action.movement_scope);
+        case 'radio_identify':return live.radioIdentify(session,actor_id,action.track_ids,name,linkId);
+        case 'visual_identify':return live.visualIdentify(session,actor_id,action.track_id,name,linkId);
+        case 'jam':return action.track_id!==undefined?live.jamTrack(session,actor_id,action.track_id,name,linkId):live.jamPoint(session,actor_id,action.destination!,name,linkId);
+        case 'cancel_action':return live.cancelAction(session,actor_id,action.action,name,linkId);
+        case 'set_unit_speed':return live.setUnitSpeed(session,actor_id,action.speed_knots,name,linkId);
         case 'set_vertical_preset':{
           const unit=fresh().own_units.find((u:Row)=>u.actor_id===actor_id);
-          const verticalAction=action.action??(unit?.kind===2?'set_depth':'set_height');
-          return live.setVerticalPreset(session,actor_id,verticalAction,action.preset_id,name,link_id);
+          return live.setVerticalPreset(session,actor_id,unit?.kind===2?'set_depth':'set_height',action.preset_id,name,linkId);
         }
-        case 'silent_running':return live.setSilentRunning(session,actor_id,action.state,name,link_id);
-        case 'set_doctrine':return live.setDoctrine(session,actor_id,action.value,name,link_id);
-        case 'set_emcon':return live.setEmcon(session,actor_id,action.state,name,link_id);
-        case 'set_submarine_mast':return live.setSnorkel(session,actor_id,action.action,name,link_id);
-        case 'set_sensor_power':return live.setSensorPower(session,actor_id,action.setting_id,action.state,name,link_id);
-        case 'set_radar_role':return live.setRadarRole(session,actor_id,action.role,action.state,name,link_id);
-        case 'set_sonar_mode':return live.setSonarMode(session,actor_id,action.setting_id,action.mode,name,link_id);
-        case 'set_towed_array':return live.setTowedArray(session,actor_id,action.system_id,action.state,name,link_id);
-        case 'set_sonobuoy_mode':return live.setSonobuoyMode(session,actor_id,action.mode,name,link_id);
-        case 'attack_track':case 'engage_track':case 'engage_point':case 'deploy_store':return live.issueNativeOrder(session,action,name);
+        case 'silent_running':return live.setSilentRunning(session,actor_id,action.state,name,linkId);
+        case 'set_doctrine':return live.setDoctrine(session,actor_id,action.value,name,linkId);
+        case 'set_emcon':return live.setEmcon(session,actor_id,action.state,name,linkId);
+        case 'set_submarine_mast':return live.setSnorkel(session,actor_id,action.action,name,linkId);
+        case 'set_sensor_power':return live.setSensorPower(session,actor_id,action.setting_id,action.state,name,linkId);
+        case 'set_radar_role':return live.setRadarRole(session,actor_id,action.role,action.state,name,linkId);
+        case 'set_sonar_mode':return live.setSonarMode(session,actor_id,action.setting_id,action.mode,name,linkId);
+        case 'set_towed_array':return live.setTowedArray(session,actor_id,action.system_id,action.state,name,linkId);
+        case 'set_sonobuoy_mode':return live.setSonobuoyMode(session,actor_id,action.mode,name,linkId);
+        case 'attack_track':case 'engage_track':case 'engage_point':case 'deploy_store':return live.issueNativeOrder(session,action,name,linkId);
       }
       throw Error('Unsupported immediate action');
-    },op==='radio_identify'?radioResult:undefined,op==='mark_contact'?'plot':'unit');
+    },op==='radio_identify'?radioResult:undefined);
   }});
-  const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation]});registry.install(groupTools);
+  const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,markContact]});registry.install(groupTools);
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
@@ -1012,14 +1022,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }});
   const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft and authorize_launch releases a ready, held group. Use cancel_launch with launch_id for aircraft still waiting to spawn, or aircraft_actor_id to Force Recover one eligible grounded aircraft blocking the deck. Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
-    try{validateFlightDeckInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'flight_deck',{...args.action,actor_id:args.actor_id,link_id:args.link_id},error);throw error;}
-    const {actor_id,link_id,action:a}=args;
-    return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id,link_id},name=>{
+    try{validateFlightDeckInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'flight_deck',{...args.action,actor_id:args.actor_id},error);throw error;}
+    const {actor_id,action:a}=args;
+    return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id},(name,linkId)=>{
       switch(a.op){
-        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,link_id);
-        case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,link_id);
-        case 'cancel_launch':return a.aircraft_actor_id!==undefined?live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,link_id):
-          live.cancelPendingLaunch(session,actor_id,a.launch_id!,name,link_id);
+        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,linkId);
+        case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,linkId);
+        case 'cancel_launch':return a.aircraft_actor_id!==undefined?live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,linkId):
+          live.cancelPendingLaunch(session,actor_id,a.launch_id!,name,linkId);
       }
     },undefined,'deck');}});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign,flightDeck,theaterMessage]});registry.install(theaterTools);

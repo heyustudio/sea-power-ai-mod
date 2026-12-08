@@ -318,9 +318,9 @@ export class LiveSession extends EventEmitter{
   }
   private wakeCommandWaiters(){for(const wake of this.commandWaiters)wake();}
   unconfirmedOrders(){return [...this.pendingRecovery,...Array.from(this.outstanding.values(),entry=>entry.order)];}
-  issueNativeOrder(session:string,order:NativeOrder,thread:string){
+  issueNativeOrder(session:string,order:NativeOrder,thread:string,linkId:string){
     if(!this.snapshot)throw Error('No current game observation');
-    return this.issueMovement(session,order.actor_id,thread,order.link_id,randomUUID(),storeCommand(this.snapshot,order));
+    return this.issueMovement(session,order.actor_id,thread,linkId,randomUUID(),storeCommand(this.snapshot,order));
   }
   radioIdentify(session:string,actor:string,tracks:string[],thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:6,track_ids:tracks});

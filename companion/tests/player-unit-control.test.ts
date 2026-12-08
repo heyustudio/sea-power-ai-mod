@@ -89,19 +89,19 @@ test('excluding a unit removes it from AI ownership, notifies affected commander
         case 1:return fauxAssistantMessage('Screen assigned.');
         // After player takes ship-1 & cvn-1, try assigning ship-1 and launching on cvn-1 (both must fail).
         case 2:return call('assign_task_group',{name:'Screen',actors:['ship-1','ship-2']});
-        case 3:return call('flight_deck',{actor_id:'cvn-1',link_id:'wire-pc',action:{op:'launch',aircraft_id:'f14',loadout_id:'cap',count:1}});
+        case 3:return call('flight_deck',{actor_id:'cvn-1',action:{op:'launch',aircraft_id:'f14',loadout_id:'cap',count:1}});
         case 4:return call('read_report',{});
         case 5:return fauxAssistantMessage('Acknowledged player control.');
         // After player returns ship-1 to Theater, Theater can command ship-1 again.
-        case 6:return call('act',{actor_id:'ship-1',link_id:'wire-pc',action:{op:'set_unit_speed',speed_knots:22}});
+        case 6:return call('act',{actor_id:'ship-1',action:{op:'set_unit_speed',speed_knots:22}});
         default:return fauxAssistantMessage('Resumed command of Spruance.');
       }
     }
     switch(screenStep++){
       case 0:return fauxAssistantMessage('Screen ready.');
       // After player takes ship-1, Screen attempts to order ship-1 (must fail) and orders ship-2 (must succeed).
-      case 1:return call('act',{actor_id:'ship-1',link_id:'wire-pc',action:{op:'set_unit_speed',speed_knots:18}});
-      case 2:return call('act',{actor_id:'ship-2',link_id:'wire-pc',action:{op:'set_unit_speed',speed_knots:20}});
+      case 1:return call('act',{actor_id:'ship-1',action:{op:'set_unit_speed',speed_knots:18}});
+      case 2:return call('act',{actor_id:'ship-2',action:{op:'set_unit_speed',speed_knots:20}});
       default:return fauxAssistantMessage('Supporting with Kidd.');
     }
   }));

@@ -124,7 +124,7 @@ test('orders rejected while simulation is paused report the pause clearly and wa
     }
     if(step++===0){
       emit(30,0); // Pause arrives right before the commander submits an order.
-      return fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',link_id:'link',action:{op:'set_unit_speed',speed_knots:12}}),{stopReason:'toolUse'});
+      return fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',action:{op:'set_unit_speed',speed_knots:12}}),{stopReason:'toolUse'});
     }
     return fauxAssistantMessage('Resumed and ready.');
   }));

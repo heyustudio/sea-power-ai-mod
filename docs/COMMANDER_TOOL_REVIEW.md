@@ -20,7 +20,7 @@ Theater hears global contact changes and batches comparable repeated air notices
 | `read_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `read_fuel_range` | Pass `actor_ids` (1–16 unique aircraft or helicopter IDs from your side’s report) to inspect the stock range rings from one observation. Leaves the report cursor alone. |
-| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Use `query: { reference_id }` or `query: { name, kind? }`. Request the `section` you need inside `query`. |
+| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Pass `reference_id` or `name` (with optional `kind`), and optional `section`. |
 | `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. Skip calling when already well beyond the weapon’s known `max_range_nmi`. This is a preview, not launch authorization. |
 | `sample_terrain` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `sample_terrain` and calculate detour waypoints, but cannot issue orders. |
@@ -57,8 +57,6 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 ```json
 {
   "actor_id": "actor-2",
-  "link_id": "current-link",
-  "movement_scope": "formation",
   "legs": [
     { "point": { "latitude_deg": 14.6, "longitude_deg": 142.7 }, "speed": "full", "surface_radar": true },
     {
@@ -74,8 +72,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 
 | Field | Required? | Meaning |
 | --- | --- | --- |
-| `actor_id`, `link_id` | Yes | Address an owned unit using its current ID and link. For a formation route, address its leader. |
-| `movement_scope` | On a leader | `formation` for a leader; `unit` is the default otherwise. The host supplies the formation roster; it is not a model operand. |
+| `actor_id` | Yes | Address an owned unit using its current ID. For a formation route, address its leader; the host automatically applies formation scope and supplies the current roster. |
 | `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). A new plan replaces the addressed unit’s route, including inherited waypoints and other tasks in the same user-order queue. A retained running leg counts toward the eight-leg limit. |
 | `keep_active_leg` | Optional | Set `true` on an existing commander route to revise only its unstarted legs and preserve its running leg. |
 | `loop` | Optional | `true` repeats two to eight navigation legs after verified completion. No attacks, `sonobuoy_line`, or terminal action inside a loop. |
@@ -100,7 +97,7 @@ Omit optional leg fields to keep the unit’s current settings unchanged.
 
 ### Single units and formations
 
-An eligible independent unit or follower can take its own waypoint plan with `movement_scope: "unit"` (the default). A follower can maneuver independently without leaving the formation or changing commander. A formation plan is queued on the **leader**, not copied to every member.
+An eligible independent unit or follower takes a unit-scoped waypoint plan. A follower can maneuver independently without leaving the formation or changing commander. A formation plan is queued on the **leader** (automatically formation-scoped by the host), not copied to every member.
 
 | Waypoint order | What a leader-scoped plan does |
 | --- | --- |
@@ -125,12 +122,11 @@ Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default 
 
 ## `act` — issue one native order now
 
-Pass the unit's `actor_id` and the current report's `link_id` at the top level. Put `op` and its operation-specific arguments inside `action`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
+Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific arguments inside `action`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
 
 ```json
 {
   "actor_id": "actor-3",
-  "link_id": "current-link",
   "action": {
     "op": "set_doctrine",
     "value": "free_air"
@@ -144,8 +140,8 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `engage_track` | `track_id`, fitted `weapon_id`, and optional `rounds` (defaults to 1; 1–32, or 1 for one native gun firing window). Up to 7 concurrent engagements per unit. |
 | `engage_point` | `destination`, fitted point-compatible `weapon_id`, and optional `rounds` (defaults to 1; same bounds). |
 | `deploy_store` | `weapon_id` for one supported untargeted expendable (chaff requires a ready mount). |
-| `set_unit_speed` | `speed_knots`; optional `movement_scope` (defaults to the unit's `speed_scope`). Aircraft speed is clamped by altitude/performance; submarine speed is capped while `silent_running` is on. |
-| `set_vertical_preset` | Optional `action` (`set_height` or `set_depth`, inferred from unit type); `preset_id`. Updates queued waypoint heights/depths too. |
+| `set_unit_speed` | `speed_knots` (the host applies `speed_scope` automatically). Aircraft speed is clamped by altitude/performance; submarine speed is capped while `silent_running` is on. |
+| `set_vertical_preset` | `preset_id` (the host infers altitude vs depth from unit type). Updates queued waypoint heights/depths too. |
 | `set_doctrine` | `value` from `doctrine_choices`: `hold`, `tight`, `free_air` (Weapons Free vs Air), or `free_air_surface` (Weapons Free vs Air and Surface). Both Free choices set native posture to Free and write a unit-level surface auto-attack override. Land units bypass that filter and do not offer `free_air`. Check `observed_doctrine` and `resolved_auto_engagement.auto_attack_surface`. |
 | `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; `off` clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON). `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
 | `set_submarine_mast` | `action`: `raise` or `lower` (enforces reported periscope depth and max speed limits). |
@@ -157,13 +153,12 @@ Pass the unit's `actor_id` and the current report's `link_id` at the top level. 
 | `jam` | Either `track_id` (positioned track, dynamically tracked; idempotent if already jamming that track) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
 | `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced/airborne player unit (ship, aircraft, helicopter, surfaced sub, land unit) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. Returns `radio_results` with immediate plot identification on `reply_received`. |
 | `visual_identify` | `track_id`: a current positioned track (mobile units only). |
-| `mark_contact` | `track_id`; `affiliation`: `friendly`, `neutral`, or `hostile`. |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
 | `return_to_base` | Start stock recovery now (optional `base_actor_id` to divert/rebase to an alternate friendly carrier or airfield; defaults to home base or a compatible alternate if home base is destroyed). Stock RTB clears existing waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps the aircraft’s current speed and altitude (including combat afterburner); pass optional `speed: "cruise"` to reset fixed-wing throttle to cruise, or use `plan` with speed/altitude and `finish: "return_to_base"`. Recovery blocks new routes. |
 | `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; the home-bound waypoint and RTB weapons posture remain active until replaced with `plan` and `set_doctrine`. |
 | `return_to_station` | Address an eligible formation follower to replace its route with a native station approach. |
 | `refuel` | `tanker_id`: owned compatible airborne tanker (receiver must advertise `refuel` before `BingoFuel`). |
-| `release_route` | Optional `route_id`: exact owned navigation task ID from `active_tasks` to verify a match; omit to release the current owned route. |
+| `release_route` | Cancel the unit’s current owned commander route. |
 | `release_engagement` | Optional `task_id`: exact owned engagement in `active_tasks`; omit if the unit has only one active engagement. |
 | `cease_fire` | Address one unit. Clears its attack work, including attack waypoints; stops offensive jamming and laser guidance; cancels active `visual_identify` and `return_to_base` orders; sets Weapons Tight. |
 | `formation_cease_fire` | Address the current native leader. Applies the stock formation stop without recall or a posture change; independently maneuvering members may continue. |
@@ -172,11 +167,15 @@ All operations use the unit’s advertised fit and current IDs. A cease-fire ord
 
 **Source:** [`act` schema](../companion/host/theater.ts), [engagement variants](../companion/host/native-orders.ts).
 
+## `mark_contact` — mark a track on the shared plot
+
+Pass `{ "track_id": "track-7006", "affiliation": "hostile" }` (`friendly`, `neutral`, or `hostile`). The host selects an eligible AI-controlled unit to route the side-wide plot update.
+
 ## `formation` — inspect and edit native formations
 
 Call `{ "actor_id": "actor-7", "action": { "op": "inspect" } }` to read a follower's assigned station, or pass its leader to read pattern, spacing, control mode and all member stations. `snapshot_sequence` and `simulation_s` identify the observation. `following_formation` and `on_station` describe current behavior; `station` is the assignment. Geometry is omitted from scheduled commander reports, and this read leaves the report cursor alone.
 
-For edits, pass `actor_id` at the top level and put the current `link_id` inside `action` with `op` and its arguments. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
+For edits, pass `actor_id` at the top level and put `op` and its arguments inside `action`. The host supplies the exact current roster; the bridge rechecks it before applying the edit.
 
 | `op` | Additional fields and effect |
 | --- | --- |
@@ -190,7 +189,7 @@ For edits, pass `actor_id` at the top level and put the current `link_id` inside
 
 ## `flight_deck` — order aircraft launches
 
-Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass the deck's `actor_id` and current `link_id` at the top level. Put `op` and its arguments inside `action`.
+Theater commands every deck, including those on assigned ships. `flight_deck.commander` shows that authority separately from the platform's `commander`. Pass the deck's `actor_id` at the top level. Put `op` and its arguments inside `action`.
 
 Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids` to compare standby loadouts and pending groups. `stores` lists the game's preset ammunition as `reference_id` and `rounds_per_aircraft`. An empty list means no listed ammunition; `null` means the fit was unavailable to inspect. Use `lookup_reference` for nominal weapon range and check the airborne aircraft's actual fit after takeoff.
 
@@ -209,4 +208,4 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 | `assign_task_group` | `name`, optional `role`, optional `actors`, optional `order` | Theater only. Supply `actors` and `order` for a new assignment; `role` (`fleet`, `strike`, or `submarine`) is fixed at creation and defaults to `submarine` for an all-submarine roster or `fleet` otherwise. Existing groups can get a roster-only or objective-only update. A roster replaces the full list; it cannot split a native formation. |
 | `release_units` | `actors`, `handoff` | Task commander returns units and their ongoing work to Theater. A native formation must be released whole. |
 
-`send_message` carries directives, requests, and changed commitments between Theater and a task commander. Theater-to-task defaults to `steer` (pending steers arrive together after the current tool round); task-to-Theater defaults to `queue` (after the current answer). Both start an idle recipient. The sender sees its pending outbound messages on subsequent model requests. Supply `replaces_submission` to supersede one still-queued message to the same recipient. A placed message needs a new correction. Use the assignment tools to transfer authority; a message alone leaves the roster intact.
+`send_message` carries directives, requests, and changed commitments between Theater and a task commander. Theater specifies `to` (exact task group name); task commanders omit `to` (always delivered to Theater). Theater-to-task defaults to `steer` (pending steers arrive together after the current tool round); task-to-Theater defaults to `queue` (after the current answer). Both start an idle recipient. The sender sees its pending outbound messages on subsequent model requests. Supply `replaces_submission` to supersede one still-queued message to the same recipient. A placed message needs a new correction. Use the assignment tools to transfer authority; a message alone leaves the roster intact.

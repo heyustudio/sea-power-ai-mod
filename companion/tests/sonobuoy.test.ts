@@ -13,7 +13,7 @@ const unit=(kind=4,rounds=2,mode='above_layer')=>({actor_id:actor,kind,formation
   surface_weapons:{known:true,entries:[{weapon_id,weapon_type:'Sonobuoy',available_rounds:rounds,accepts_point:true}]}});
 
 test('sonobuoy line uses the stock endpoint rule and is bounded as one waypoint plan',()=>{
-  const command=(u=unit(),leg=line)=>routeCommand({own_units:[u],contacts:[]},{actor_id:actor,link_id:link,legs:[leg]});
+  const command=(u=unit(),leg=line)=>routeCommand({own_units:[u],contacts:[]},{actor_id:actor,legs:[leg]});
   const legs=command().route_legs;
   assert.deepEqual(legs.map(l=>'point' in l&&l.attack?'drop':'move'),['move','drop','drop']);
   assert.deepEqual(legs.at(-1),{point:p(.05),attack:{point:p(.05),weapon_id,rounds:1}});
@@ -39,9 +39,9 @@ test('the commander observes deployment mode separately from planning individual
     fake.setResponses(Array.from({length:6},()=>async()=>{
       switch(turns++){
       case 0:case 2:return call('read_report',{});
-      case 1:return call('act',{actor_id:actor,link_id:link,action:{op:'set_sonobuoy_mode',mode:'intermittent'}});
+      case 1:return call('act',{actor_id:actor,action:{op:'set_sonobuoy_mode',mode:'intermittent'}});
       case 3:await bridge.observation(frame(2,'intermittent'));return call('read_report',{});
-      case 4:return call('plan',{actor_id:actor,link_id:link,legs:[line]});
+      case 4:return call('plan',{actor_id:actor,legs:[line]});
       default:return fauxAssistantMessage('Plan queued.');
       }
     }));
@@ -52,7 +52,7 @@ test('the commander observes deployment mode separately from planning individual
       command_id:cmd.command_id,simulation_s:cmd.source_snapshot_sequence,stage,reason_code,...(stage===10?{task_id:'route-1'}:{})});
     await ack(mode,8,'native_setting_order_returned_check_observation');
     const route=await bridge.command();assert.equal(route.source_snapshot_sequence,2);
-    assert.deepEqual(route.route_legs,routeCommand(frame(2,'intermittent'),{actor_id:actor,link_id:link,legs:[line]}).route_legs);
+    assert.deepEqual(route.route_legs,routeCommand(frame(2,'intermittent'),{actor_id:actor,legs:[line]}).route_legs);
     await ack(route,10,'native_route_queued');await done;
     const reports=live.chat.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0]);
     assert.deepEqual(reports.map(r=>r.observed_sonobuoy_mode),['above_layer','above_layer','intermittent']);

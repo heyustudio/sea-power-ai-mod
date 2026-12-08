@@ -42,7 +42,7 @@ test('late enable and mid-turn disable keep the wire; Theater and Survey catch u
     if(held){
       const {started,aborted}=turns[held];const signal=options!.signal!;
       signal.addEventListener('abort',()=>aborted.resolve(),{once:true});started.resolve();await hold.promise;
-      return held==='Worker'?fauxAssistantMessage('Late analysis.'):calls('send_message',{to:root?'Survey':'Theater',text:'Late peer message.'});
+      return held==='Worker'?fauxAssistantMessage('Late analysis.'):calls('send_message',root?{to:'Survey',text:'Late peer message.'}:{text:'Late peer message.'});
     }
     return fauxAssistantMessage(catchUp?'Caught up.':'Ready.');
   }));
