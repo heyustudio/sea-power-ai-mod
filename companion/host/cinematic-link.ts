@@ -4,7 +4,7 @@ import type {Row} from '../shared/replay.ts';
 
 /** Independent from the order wire. The game reads this link's capability in the existing private discovery directory. */
 export async function cameraLink(dir:string,session:string,changed:(online:boolean)=>void,native:(r:Row)=>void){
-  if(!/^[a-f0-9]{32}$/.test(session))throw Error('Invalid wire session');
+  if(!/^link-[a-f0-9]{8}$/.test(session))throw Error('Invalid wire session');
   const key=randomBytes(32).toString('hex'),ticket=join(dir,'cinema-'+session),tmp=ticket+'.'+randomUUID();let peer:Socket|undefined;
   let state:Row|undefined,payload='',closed=false;const clients=new Set<Socket>();
   const send=()=>{if(payload&&peer&&!peer.destroyed){if(peer.writableLength>8192){peer.destroy();return;}peer.write(payload);}};
