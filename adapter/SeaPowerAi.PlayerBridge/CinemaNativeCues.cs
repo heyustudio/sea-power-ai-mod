@@ -148,7 +148,7 @@ internal sealed class CinemaNativeCues
         if(w._taskforce!=Globals._playerTaskforce||p.camera.Broadcast){var seeker=w.getSeeker();var victim=seeker!=null&&launched(w)&&seeker.isActive()&&seeker.getLockedOnCountermeasure()==null?lockTarget(seeker):null;
             var focus=p.incoming.GetOrCreateValue(w);if(!ReferenceEquals(victim,focus.Target)){focus.Target=victim;
                 if(victim!=null&&victim._taskforce!=w._taskforce&&p.Owned(victim) is string id){
-                    string threat=p.camera.Broadcast?"shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture):p.Filmable(w)??"";
+                    string threat=p.camera.Broadcast&&p.camera.AdmittedTaskforce(w._taskforce)?"shot-"+w.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture):p.Filmable(w)??"";
                     p.camera.Detail("pressure",id,threat);}}}
         if(!p.camera.AdmittedTaskforce(w._taskforce))return;
         if(!Locked(w,p.camera.Broadcast)){p.locksChanged|=p.locks.Remove(w);return;}

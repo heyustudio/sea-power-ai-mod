@@ -651,12 +651,23 @@ export class FilmEditor{
     feed.weapons.clear();feed.rawWeaponIds.clear();
     feed.hasOwnWeaponsList=Array.isArray(s.own_weapons_in_flight);
     const ranges=new Map<string,{target:string;gap:number;arrival?:number}>();
+    const active:Array<{w:Row;kind:string}>=[];
     for(const raw of s.own_weapons_in_flight??[]){
       const w=normalizeWeapon(side,raw);
       feed.rawWeaponIds.add(w.shot_id);
       const known=this.releases.get(w.shot_id);
       const kind=known&&known.launcher===w.launcher_id?known.kind:filmStore(w.weapon_domain,w.weapon_type);if(!kind)continue;
       this.rememberRelease(w.shot_id,w.launcher_id,kind);if(kind==='rocket')continue;feed.weapons.set(w.shot_id,w);
+      active.push({w,kind});
+    }
+    if(side==='player'&&!this.hasOpponent){
+      for(const [releaseId,release] of this.releases){if(!release.track||!this.tracks.has(release.launcher)||release.kind==='rocket')continue;
+        const c=contacts.get(release.track);
+        if(c?.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1&&(release.kind==='bomb'||c.details.reported_type===release.kind)&&reportedContactPoint(c))
+          feed.weapons.set(c.track_id,{launcher_id:release.launcher,release_id:releaseId});}
+    }
+    this.syncCombined();
+    for(const {w,kind} of active){
       const gap=reportedWeaponGap(w,contacts.get(w.target_track_id));
       if(!Number.isFinite(gap))continue;
       const range:{target:string;gap:number;arrival?:number}={target:w.target_track_id,gap};ranges.set(w.shot_id,range);
@@ -672,12 +683,7 @@ export class FilmEditor{
       }else if(gap<=Math.min(2500,Math.max(100,2.4*closing)))this.offer(w.shot_id,'weapon-outcome',now,undefined,w.launcher_id);
     }
     feed.distances=ranges;
-    if(side==='player'&&!this.hasOpponent){
-      for(const [releaseId,release] of this.releases){if(!release.track||!this.tracks.has(release.launcher)||release.kind==='rocket')continue;
-        const c=contacts.get(release.track);
-        if(c?.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1&&(release.kind==='bomb'||c.details.reported_type===release.kind)&&reportedContactPoint(c))
-          feed.weapons.set(c.track_id,{launcher_id:release.launcher,release_id:releaseId});}
-    }
+    this.syncCombined();
   }
   private identification(id:string,c:Row,units:Map<string,Row>,now:number){
     const evidence=this.attribution.get(id);this.attribution.delete(id);
@@ -775,9 +781,14 @@ export class FilmEditor{
     const simStep=s.simulation_s-feed.lastSimulation;feed.lastSimulation=s.simulation_s;feed.turning.clear();
     if(now-feed.lastFrame>4)for(const id of [...this.stations.keys()])if(unitSide(id)===side)this.stations.delete(id);
     feed.lastFrame=now;
+    const priorUnits=feed.units;
+    const priorTracks=this.tracks;
+    feed.units=units;
+    if(side==='player')this.tracks=includeTracks?tracks:new Map();
+    this.syncCombined();
     if(includeTracks)for(const [id,c] of tracks){if(!first&&!this.identified.has(id))this.identification(id,c,units,now);this.identified.add(id);}
     for(const id of [...this.stations.keys()])if(unitSide(id)===side&&units.get(id)?.tactical_state?.on_station!==true)this.stations.delete(id);
-    if(!first)for(const [id,u] of units){const prior=feed.units.get(id);if(!prior)continue;
+    if(!first)for(const [id,u] of units){const prior=priorUnits.get(id);if(!prior)continue;
       if(lost(u)&&!lost(prior))this.offer(id,'loss',now,u,undefined,undefined,units);
       else if(!lost(u)){
         const ts=u.tactical_state,old=prior.tactical_state;
@@ -807,9 +818,9 @@ export class FilmEditor{
           this.rememberRelease(w.shot_id,launcherId,'bomb');this.bombDrop(w.shot_id,launcherId,now,units);
           if(includeTracks&&trackId&&tracks.has(trackId))this.desk.linkShot(e.shot_id,trackId);continue;}}
       if(direct){if(release&&includeTracks&&trackId&&tracks.has(trackId))this.desk.linkShot(e.shot_id,trackId);continue;}
-      const own=!!actorId&&(units.has(actorId)||feed.units.has(actorId)),track=includeTracks&&!!trackId&&(tracks.has(trackId)||this.tracks.has(trackId));
-      if(e.kind==='own_unit_destroyed'&&own)this.offer(actorId,'loss',now,units.get(actorId!)??feed.units.get(actorId!),undefined,undefined,units);
-      else if(e.kind==='contact_destroyed'&&includeTracks&&trackId&&(track||this.hulls.has(trackId)))this.offer(trackId,'loss',now,tracks.get(trackId)??this.tracks.get(trackId)??this.hulls.get(trackId)?.plot);
+      const own=!!actorId&&(units.has(actorId)||priorUnits.has(actorId)),track=includeTracks&&!!trackId&&(tracks.has(trackId)||priorTracks.has(trackId));
+      if(e.kind==='own_unit_destroyed'&&own)this.offer(actorId,'loss',now,units.get(actorId!)??priorUnits.get(actorId!),undefined,undefined,units);
+      else if(e.kind==='contact_destroyed'&&includeTracks&&trackId&&(track||this.hulls.has(trackId)))this.offer(trackId,'loss',now,tracks.get(trackId)??priorTracks.get(trackId)??this.hulls.get(trackId)?.plot);
       else if(e.kind==='own_unit_hit'&&own)this.offer(actorId,'impact',now);
       else if(e.kind==='weapon_hit'&&track)this.offer(trackId,'impact',now,undefined,e.shot_id);
       else if(e.kind==='own_unit_under_fire'&&actorId&&units.has(actorId))this.offer(actorId,'under-fire',now);
@@ -823,8 +834,6 @@ export class FilmEditor{
         this.offer(actorId,'arrival',now,undefined,undefined,[3,4].includes(unit.kind)?(typeof group==='string'?group:''):undefined);
       }
     }
-    feed.units=units;
-    if(side==='player')this.tracks=includeTracks?tracks:new Map();
     this.refreshSideWeapons(side,s,weaponContacts,now,now-lastSample);
   }
   private syncCombined(){

@@ -1072,6 +1072,20 @@ test('broadcast mode films both sides without ID collisions, deduplicates hostil
   pr2.battlefield_events=[{sequence:1,kind:'own_unit_hit',actor_id:'actor-1'}];
   const cross=e2.observe(pb2,10,undefined,pr2)!;
   assert.deepEqual([cross.subject,cross.reason],['opp:actor-1','impact'],'higher-importance opposing hit beats player takeoff even with identical sequence=1');
+  // A newly spawned opposing aircraft taking off on the same snapshot gets full air context immediately.
+  const e3=new FilmEditor(),sb1=blue(),sr1=red();
+  e3.applied(e3.observe(sb1,0,undefined,sr1)!.id,0);
+  const sr2=red();
+  sr2.snapshot_sequence=2;sr2.simulation_s=12;
+  sr2.own_units.push({actor_id:'actor-9',kind:3,identity:{class_label:'Yak-38'},speed_knots:160,position:{latitude_deg:2,longitude_deg:3},tactical_state:{height_m:40,heading_deg:180}});
+  sr2.battlefield_events=[{sequence:1,kind:'own_aircraft_took_off',actor_id:'actor-9',deck_actor_id:'actor-1'}];
+  const oppTakeoff=e3.observe(sb1,10,undefined,sr2)!;
+  assert.deepEqual([oppTakeoff.subject,oppTakeoff.reason,oppTakeoff.other,oppTakeoff.move],['opp:actor-9','takeoff','opp:actor-1','departure-right']);
+  // Dropping opponent snapshot cleanly falls back to player units and hostile tracks.
+  e3.applied(oppTakeoff.id,10);
+  const sb2=blue();sb2.snapshot_sequence=2;sb2.simulation_s=30;
+  const fallback=e3.observe(sb2,30)!;
+  assert.ok(!fallback.subject.startsWith('opp:'),'disconnected opponent units are not kept');
 });
 test('broadcast mode persists scope, preserves it on F6 toggle, and routes opposing cues over the camera link',{timeout:5000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'cinema-broadcast-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;

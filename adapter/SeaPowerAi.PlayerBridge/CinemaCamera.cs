@@ -454,8 +454,8 @@ internal sealed class CinemaCamera
             }
         }else if(picked is Vehicle plot){
             if(plot.BaseObject is ObjectBase own&&!own.IsDestroyed&&!own.IsDespawned){
-                id=ResolveActorId(own);
-                if(id==null&&own is WeaponBase weapon){
+                if(ReferenceEquals(own._taskforce,Globals._playerTaskforce)||(plot.Side.HasValue&&plot.Class.HasValue))id=ResolveActorId(own);
+                if(id==null&&own is WeaponBase weapon&&(ReferenceEquals(own._taskforce,Globals._playerTaskforce)||(plot.Side.HasValue&&plot.Class.HasValue))){
                     var shotId="shot-"+weapon.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
                     if(ResolveWeapon(shotId)!=null)id=shotId;
                 }
