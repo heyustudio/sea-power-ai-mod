@@ -43,13 +43,16 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="home_base_actor_id",EmitDefaultValue=false)] public string? HomeBaseActorId {get;set;}
     [DataMember(Name="native_actions",EmitDefaultValue=false)] public string[]? NativeActions {get;set;}
     [DataMember(Name="aircraft",EmitDefaultValue=false)] public AircraftInventory[]? Aircraft {get;set;}
+    [DataMember(Name="aircraft_unchanged",EmitDefaultValue=false)] public bool AircraftUnchanged {get;set;}
     [DataMember(Name="silent_running",EmitDefaultValue=false)] public bool? SilentRunning {get;set;}
     [DataMember(Name="sonobuoy_mode",EmitDefaultValue=false)] public string? SonobuoyMode {get;set;}
     [DataMember(Name="doctrine",EmitDefaultValue=false)] public string? Doctrine {get;set;}
     [DataMember(Name="activity",EmitDefaultValue=false)] public string? Activity {get;set;}
     [DataMember(Name="waypoints",EmitDefaultValue=false)] public GeoPoint[]? Waypoints {get;set;}
     [DataMember(Name="vertical_presets",EmitDefaultValue=false)] public VerticalPreset[]? VerticalPresets {get;set;}
+    [DataMember(Name="vertical_presets_unchanged",EmitDefaultValue=false)] public bool VerticalPresetsUnchanged {get;set;}
     [DataMember(Name="flight_deck",EmitDefaultValue=false)] public FlightDeckStatus? FlightDeck {get;set;}
+    public UnitTacticalState ShallowCopy()=>(UnitTacticalState)MemberwiseClone();
 }
 
 [DataContract]
@@ -81,6 +84,9 @@ public sealed class AircraftFuelRange : StrictMessage
 public sealed class FlightDeckStatus : StrictMessage
 {
     [DataMember(Name="deck_kind",EmitDefaultValue=false)] public string? DeckKind {get;set;}
+    [DataMember(Name="inoperable",EmitDefaultValue=false)] public bool Inoperable {get;set;}
+    [DataMember(Name="disabled_by_mission",EmitDefaultValue=false)] public bool DisabledByMission {get;set;}
+    [DataMember(Name="launches_disabled",EmitDefaultValue=false)] public bool LaunchesDisabled {get;set;}
     [DataMember(Name="pending_count",IsRequired=true)] public int PendingCount {get;set;}
     [DataMember(Name="launch_task_count",IsRequired=true)] public int LaunchTaskCount {get;set;}
     [DataMember(Name="landing_in_progress",IsRequired=true)] public bool LandingInProgress {get;set;}

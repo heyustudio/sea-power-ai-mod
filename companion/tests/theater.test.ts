@@ -759,3 +759,90 @@ test('Theater stays idle when all player units are un-delegated and receives ini
     assert.equal(firstPacket.battlefield_baseline?.state?.units?.['ship-1']?.commander,'Theater');
   }finally{await theater?.close();bridge.socket.destroy();await live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('event_context omits unchanged static unit schemas for baseline-known units and keeps full schemas for unseen units',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-event-compact-')),session='event-compact';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Compact event fixture',briefing:'',description:'',session};
+  const makeUnit=(actor_id:string,rounds:number,radarPower:'on'|'off',altFt:number,opts:{canCancelRtb?:boolean;readyToLaunch?:boolean;emptyWeapons?:boolean;towed?:string;noPresets?:boolean}={}):Row=>({
+    actor_id,kind:3,identity:{display_name:actor_id==='air-1'?'Fast Eagle 1':'Fast Eagle 2',class_label:'F-14A'},
+    position:{latitude_deg:40.1,longitude_deg:170.2},speed_knots:450,maximum_speed_knots:920,
+    navigation:{availability:2},maximum_waypoints:8,speed:{availability:2},
+    engage_contact:{availability:2},
+    surface_weapons:{known:true,reason_code:'ok',remaining_request_budget:7,entries:opts.emptyWeapons?[]:[
+      {weapon_id:'wpn-1',label:'AIM-54A',available_rounds:rounds,weapon_type:'Missile',target_roles:'AAW',accepts_point:false,reference_range_nmi:100,reference_aa_range_nmi:100,
+        ...(opts.readyToLaunch===false?{ready_to_launch:false}:{})},
+    ]},
+    platform_controls:{command_speed_knots:450,activity:'Heading to waypoint',settings:[
+      {setting_id:'emcon',label:'EMCON',value:radarPower==='on'?'off':'on',choices:['on','off']},
+      {setting_id:'radar-air-search',label:'Air-search radars',value:radarPower,choices:['on','off']},
+      {setting_id:'sensor-group-esm',label:'ESM',value:'on',choices:['on','off']},
+      {setting_id:'sensor-group-active-sonar',label:'Active sonar',value:'off',choices:['on','off']},
+      {setting_id:'sensor-9',label:'Dipping sonar',value:opts.towed??'retracted',powered:opts.towed==='deployed',minimum_deploy_knots:0,maximum_deploy_knots:15,choices:['deploy','retract']},
+    ]},
+    tactical_state:{damage_state:'undamaged',critical_effects:[],doctrine:'tight',height_m:altFt/3.28084,fuel_remaining_pct:80,
+      native_actions:[...(opts.noPresets?[]:['set_height']),'set_doctrine','return_to_base',...(opts.canCancelRtb?['cancel_rtb']:[])],
+      ...(opts.noPresets?{}:{vertical_presets:[{preset_id:'height-0',feet:1000},{preset_id:'height-1',feet:30000}]})},
+  });
+  const advance=(seq:number,units:Row[],events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:seq,simulation_rate:1,snapshot_sequence:seq,contacts:[],own_units:units,battlefield_events:events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(10,[makeUnit('air-1',4,'off',30000,{readyToLaunch:false,towed:'retracted'})]);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false;
+  fake.setResponses(Array.from({length:16},()=>(_,__,___,model)=>{
+    if(model.id===defaults.theater.model&&!assigned){
+      assigned=true;
+      return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'CAP',actors:['air-1'],order:'Hold screen.'}),{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Roger.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);
+  try{
+    live.playEnabled=true;
+    const opened=Promise.all([nextReply('Theater'),nextReply('CAP')]);
+    advance(30,[makeUnit('air-1',4,'off',30000,{readyToLaunch:false,towed:'retracted'})]);await opened;
+
+    // Trigger an Event notice for baseline-known air-1 with updated rounds, ready_to_launch recovery, towed_arrays deployment, and changed available_actions.
+    const ev1=nextReply('CAP');
+    advance(35,[makeUnit('air-1',3,'on',30000,{canCancelRtb:true,readyToLaunch:true,towed:'deployed'})],[{sequence:1,kind:'own_unit_hit',actor_id:'air-1',simulation_s:35}]);
+    await ev1;
+    const capEvent=live.chat.filter(l=>l.thread==='CAP'&&l.event==='agent_prompt'&&l.data?.sender==='Game events').at(-1)!;
+    const u=JSON.parse(capEvent.text.split('\n')[1]).event_context.units['air-1'];
+    // Unchanged static schemas are omitted:
+    assert.equal(u.vertical_presets,undefined,'unchanged vertical_presets omitted from event_context');
+    assert.equal(u.doctrine_choices,undefined,'unchanged doctrine_choices omitted from event_context');
+    assert.equal(u.native_waypoint_options,undefined,'unchanged native_waypoint_options omitted from event_context');
+    assert.equal(u.maximum_speed_knots,undefined,'unchanged maximum_speed_knots omitted from event_context');
+    // Dynamic state & compact rounds/sensor/towed values are retained:
+    assert.deepEqual(u.weapons['wpn-1'],{label:'AIM-54A',available_rounds:3,ready_to_launch:true},'weapon metadata omitted, live rounds & ready_to_launch recovery kept');
+    assert.equal(u.radar_roles['radar-air-search'],'on','radar role compacted to current power string');
+    assert.equal(u.sensor_power['sensor-group-esm'],'on','sensor power compacted to current power string');
+    assert.equal(u.sonar_modes['sensor-group-active-sonar'],'off','sonar mode compacted to current mode string');
+    assert.deepEqual(u.towed_arrays['sensor-9'],{observed_deployment:'deployed',powered:true},'towed_arrays preserves deployment and power rather than collapsing to null');
+    // Changed capabilities ARE included:
+    assert.ok(Array.isArray(u.available_actions)&&u.available_actions.includes('cancel_rtb'),'changed available_actions included');
+
+    // Emptied weapons and vanished static keys (vertical_presets) are explicitly reported rather than silently omitted.
+    const evEmpty=nextReply('CAP');
+    advance(70,[makeUnit('air-1',0,'on',30000,{emptyWeapons:true,noPresets:true})],[{sequence:2,kind:'own_unit_hit',actor_id:'air-1',simulation_s:70}]);
+    await evEmpty;
+    const capEmpty=live.chat.filter(l=>l.thread==='CAP'&&l.event==='agent_prompt'&&l.data?.sender==='Game events').at(-1)!;
+    const uEmpty=JSON.parse(capEmpty.text.split('\n')[1]).event_context.units['air-1'];
+    assert.deepEqual(uEmpty.weapons,{},'emptied weapons map is explicitly reported as {}');
+    assert.equal(uEmpty.vertical_presets,null,'vanished static key vertical_presets is explicitly reported as null');
+
+    // Newly appearing unit (not in Theater's baseline cursor) receives full schema in Theater's event_context.
+    const ev2=nextReply('Theater');
+    advance(75,[makeUnit('air-1',0,'on',30000,{emptyWeapons:true,noPresets:true}),makeUnit('air-2',4,'off',20000)],[{sequence:3,kind:'own_aircraft_took_off',actor_id:'air-2',deck_actor_id:'air-1',simulation_s:75}]);
+    await ev2;
+    const theaterEvent=live.chat.filter(l=>l.thread==='Theater'&&l.event==='agent_prompt'&&l.data?.sender==='Game events').at(-1)!;
+    const u2=JSON.parse(theaterEvent.text.split('\n')[1]).event_context.units['air-2'];
+    assert.ok(u2.vertical_presets,'newly appearing unit still receives full vertical_presets');
+    assert.equal(u2.weapons['wpn-1'].reference_range_nmi,100,'newly appearing unit still receives full weapon metadata');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

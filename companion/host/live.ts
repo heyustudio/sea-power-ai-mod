@@ -30,12 +30,114 @@ import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptR
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
 import {replayContextFromSnapshot} from './replay-files.ts';
+import {snapshotBriefing} from '../shared/mission-briefing.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-39';
+export const bridgeRevision='companion-40';
+
+const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
+const isDiskTowedSetting=(s:Row)=>/^sensor-(?:tow-)?\d+$/.test(String(s.setting_id??''))&&
+  (s.powered!=null||(Array.isArray(s.choices)&&(s.choices.includes('deploy')||s.choices.includes('retract'))));
+
+/** Strip static AI-only schemas and repeated event windows before writing a 1 Hz snapshot to disk,
+ * while keeping every frame self-contained for random-access replay map, inspection, and inventory reads. */
+export function trimSnapshotForDisk(row:Row,newEvents:Row[],includeBriefing:boolean):Row{
+  const own_units=Array.isArray(row.own_units)?row.own_units.map((u:Row)=>{
+    const sw=u.surface_weapons;
+    const surface_weapons=sw?{known:sw.known,entries:Array.isArray(sw.entries)?sw.entries.map((e:Row)=>({
+      weapon_id:e.weapon_id,label:e.label,
+      ...(e.weapon_type!==undefined?{weapon_type:e.weapon_type}:{}),
+      ...(e.available_rounds!==undefined?{available_rounds:e.available_rounds}:{}),
+      ...(Number.isFinite(e.reference_range_nmi)?{reference_range_nmi:e.reference_range_nmi}:{}),
+    })):[]}:undefined;
+    const pc=u.platform_controls;
+    let platform_controls:Row|undefined;
+    if(pc){
+      const keptSettings:Row[]=[];
+      for(const s of Array.isArray(pc.settings)?pc.settings:[]){
+        if(diskReplaySettingIds.has(s.setting_id)){
+          keptSettings.push({setting_id:s.setting_id,value:s.value});
+        }else if(!s.covered_by_sensor_group&&isDiskTowedSetting(s)){
+          keptSettings.push({setting_id:s.setting_id,value:s.value,...(s.powered!=null?{powered:s.powered}:{}),...(Array.isArray(s.choices)?{choices:s.choices}:{})});
+        }
+      }
+      platform_controls={
+        ...(pc.command_speed_knots!==undefined?{command_speed_knots:pc.command_speed_knots}:{}),
+        ...(pc.activity!==undefined?{activity:pc.activity}:{}),
+        ...(pc.waypoints!==undefined?{waypoints:pc.waypoints}:{}),
+        ...(pc.route_from_queue===true?{route_from_queue:true}:{}),
+        ...(pc.active_waypoint!==undefined?{active_waypoint:pc.active_waypoint}:{}),
+        ...(keptSettings.length?{settings:keptSettings}:{}),
+      };
+    }
+    const ts=u.tactical_state;
+    let tactical_state:Row|undefined;
+    if(ts){
+      const {aircraft,aircraft_unchanged:_,vertical_presets:__,vertical_presets_unchanged:___,native_actions,flight_deck,...rest}=ts;
+      tactical_state={
+        ...rest,
+        ...(Array.isArray(native_actions)&&native_actions.includes('cancel_rtb')?{native_actions:['cancel_rtb']}:{}),
+        ...(Array.isArray(aircraft)?{aircraft:aircraft.map((a:Row)=>({
+          name:a.name,count:a.count,
+          loadouts:Array.isArray(a.loadouts)?a.loadouts.map((l:Row)=>({name:l.name,...(l.available===false?{available:false}:{})})):[],
+        }))}:{}),
+        ...(flight_deck?{flight_deck:{
+          ...(flight_deck.deck_kind!==undefined?{deck_kind:flight_deck.deck_kind}:{}),
+          ...(flight_deck.inoperable===true?{inoperable:true}:{}),
+          ...(flight_deck.disabled_by_mission===true?{disabled_by_mission:true}:{}),
+          ...(flight_deck.launches_disabled===true?{launches_disabled:true}:{}),
+          pending_count:flight_deck.pending_count,launch_task_count:flight_deck.launch_task_count,landing_in_progress:flight_deck.landing_in_progress,
+          ...(Array.isArray(flight_deck.pending_groups)&&flight_deck.pending_groups.length?{pending_groups:flight_deck.pending_groups.map((g:Row)=>({
+            name:g.name,loadout_name:g.loadout_name,count:g.count,phase:g.phase,
+          }))}:{}),
+        }}:{}),
+      };
+    }
+    const out:Row={actor_id:u.actor_id,kind:u.kind};
+    if(u.identity!==undefined)out.identity=u.identity;
+    if(u.position!==undefined)out.position=u.position;
+    if(u.speed_knots!==undefined)out.speed_knots=u.speed_knots;
+    if(u.maximum_speed_knots!==undefined)out.maximum_speed_knots=u.maximum_speed_knots;
+    if(u.movement_owner!==undefined)out.movement_owner=u.movement_owner;
+    if(u.movement_owner_reason_code==='native_air_operations_steering')out.movement_owner_reason_code=u.movement_owner_reason_code;
+    if(u.formation_control!==undefined)out.formation_control=u.formation_control;
+    if(u.player_controlled===true)out.player_controlled=true;
+    if(u.native_route!==undefined)out.native_route=u.native_route;
+    if(u.native_route_loop===true)out.native_route_loop=true;
+    if(u.waypoint_queue!==undefined)out.waypoint_queue=u.waypoint_queue;
+    if(u.native_engagements!==undefined)out.native_engagements=u.native_engagements;
+    if(u.native_engagements_truncated===true)out.native_engagements_truncated=true;
+    if(u.electronic_warfare!==undefined)out.electronic_warfare=u.electronic_warfare;
+    if(u.formation_details!==undefined)out.formation_details=u.formation_details;
+    if(u.resolved_auto_engagement!==undefined)out.resolved_auto_engagement=u.resolved_auto_engagement;
+    if(surface_weapons!==undefined)out.surface_weapons=surface_weapons;
+    if(platform_controls!==undefined)out.platform_controls=platform_controls;
+    if(tactical_state!==undefined)out.tactical_state=tactical_state;
+    return out;
+  }):row.own_units;
+  const out:Row={
+    ...(row.schema_version!==undefined?{schema_version:row.schema_version}:{}),
+    ...(row.session_id!==undefined?{session_id:row.session_id}:{}),
+    ...(row.execution_profile_id!==undefined?{execution_profile_id:row.execution_profile_id}:{}),
+    ...(row.scene_generation!==undefined?{scene_generation:row.scene_generation}:{}),
+    ...(row.objective_generation!==undefined?{objective_generation:row.objective_generation}:{}),
+    snapshot_sequence:row.snapshot_sequence,simulation_s:row.simulation_s,simulation_rate:row.simulation_rate,
+    ...(row.lane!==undefined?{lane:row.lane}:{}),
+    ...(row.mission_clock!==undefined?{mission_clock:row.mission_clock}:{}),
+    own_units,contacts:row.contacts,
+    ...(row.own_weapons_in_flight!==undefined?{own_weapons_in_flight:row.own_weapons_in_flight}:{}),
+    battlefield_events:newEvents,
+    ...(row.battlefield_events_degraded===true?{battlefield_events_degraded:true}:{}),
+    ...(row.player_objectives!==undefined?{player_objectives:row.player_objectives}:{}),
+    ...(includeBriefing&&row.mission_briefing!==undefined?{mission_briefing:row.mission_briefing}:{}),
+    ...(row.mission_areas!==undefined?{mission_areas:row.mission_areas}:{}),
+    ...(row.mission_reports!==undefined?{mission_reports:row.mission_reports}:{}),
+  };
+  return out;
+}
 // Sea Power publishes valid player units at t=0 while the pre-play briefing is still on screen.
 // Once the native clock has advanced, a subsequent pause is an ordinary live pause.
 export function missionStarted(row:Row,previous:Row|undefined){return row.simulation_s>0 ||
@@ -54,6 +156,10 @@ export class LiveSession extends EventEmitter{
   private scenarioTitle='';
   private wire?:Awaited<ReturnType<typeof receiveBridge>>;private trace?:WriteStream;private traceGap=0;
   private traceHasRawSnapshots=false;private traceContextSig='';private traceLatestTime?:number;private traceContextTime?:number;
+  private wireSceneKey='';private lastBattlefieldEventSeq=0;private recentBattlefieldEvents:Row[]=[];
+  private pendingDiskEvents:Row[]=[];private traceSeededDiskEvents=false;
+  private readonly lastUnitAircraft=new Map<string,Row[]>();private readonly lastUnitVerticalPresets=new Map<string,Row[]>();
+  private recordedBriefingScene?:number;
   private readonly traceWriters=new Map<WriteStream,string>();
   private readonly replayWrites=new Map<string,Promise<void>>();
   private pendingReplay?:ReplayMetadata;
@@ -399,7 +505,11 @@ export class LiveSession extends EventEmitter{
         const target=force?body.target_actor_id:body.setting_value;
         if(force&&(!forceRecoverableOnDeck(unit,target)||!row.own_units.some((u:Row)=>u.actor_id===target)))throw Error('Aircraft is not currently eligible for Force Recover on this deck');
         if(cancel&&!cancellableOnDeck(unit,target))throw Error('No cancellable owned pending request with this ID on this deck');
-        if(!force&&!cancel&&!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
+        if(!force&&!cancel){
+          if(unit.tactical_state?.flight_deck?.inoperable===true)throw Error('Flight deck is inoperable');
+          if(unit.tactical_state?.flight_deck?.disabled_by_mission===true)throw Error('Flight deck is disabled by mission');
+          if(!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
+        }
         deckKey=JSON.stringify([actor,body.setting_id,target]);
         deckRequest={actor,id:target,settingId:body.setting_id,commandId:id,sessionId:linkId};
         if(this.deckRequests.has(deckKey)||this.pendingRecovery.some(o=>o.actor_id===actor&&o.setting_id===body.setting_id&&(force?o.target_actor_id:o.setting_value)===target))
@@ -502,9 +612,58 @@ export class LiveSession extends EventEmitter{
     const out=this.trace;if(!out)return;
     if(this.traceLatestTime!==undefined&&this.traceLatestTime!==this.traceContextTime)
       out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceLatestTime})+'\n');
-    this.trace=undefined;this.traceGap=0;out.end();
+    this.trace=undefined;this.traceGap=0;this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;out.end();
   }
-  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private clearWireCaches(){
+    this.wireSceneKey='';this.lastBattlefieldEventSeq=0;this.recentBattlefieldEvents=[];
+    this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;
+    this.lastUnitAircraft.clear();this.lastUnitVerticalPresets.clear();this.recordedBriefingScene=undefined;
+  }
+  private rehydrateObservation(row:Row):Row[]{
+    const sceneKey=`${row.session_id??''}:${row.scene_generation??0}`;
+    if(sceneKey!==this.wireSceneKey){this.clearWireCaches();this.wireSceneKey=sceneKey;}
+    const liveActors=new Set<string>();
+    let seenAir=0,seenVert=0;
+    for(const u of row.own_units??[]){
+      if(typeof u?.actor_id==='string')liveActors.add(u.actor_id);
+      const ts=u?.tactical_state;if(!ts)continue;
+      if(Array.isArray(ts.aircraft)){this.lastUnitAircraft.set(u.actor_id,ts.aircraft);seenAir++;}
+      else if(ts.aircraft_unchanged===true){
+        const cached=this.lastUnitAircraft.get(u.actor_id);
+        if(cached){ts.aircraft=cached;seenAir++;}
+        delete ts.aircraft_unchanged;
+      }else{this.lastUnitAircraft.delete(u.actor_id);}
+      if(Array.isArray(ts.vertical_presets)){this.lastUnitVerticalPresets.set(u.actor_id,ts.vertical_presets);seenVert++;}
+      else if(ts.vertical_presets_unchanged===true){
+        const cached=this.lastUnitVerticalPresets.get(u.actor_id);
+        if(cached){ts.vertical_presets=cached;seenVert++;}
+        delete ts.vertical_presets_unchanged;
+      }else{this.lastUnitVerticalPresets.delete(u.actor_id);}
+    }
+    if(this.lastUnitAircraft.size>seenAir)for(const id of this.lastUnitAircraft.keys())if(!liveActors.has(id))this.lastUnitAircraft.delete(id);
+    if(this.lastUnitVerticalPresets.size>seenVert)for(const id of this.lastUnitVerticalPresets.keys())if(!liveActors.has(id))this.lastUnitVerticalPresets.delete(id);
+    const incoming:Row[]=Array.isArray(row.battlefield_events)?row.battlefield_events:[];
+    const newEvents:Row[]=[];
+    let hasUnsequenced=false;
+    for(const e of incoming){
+      if(e&&Number.isSafeInteger(e.sequence)){
+        if(e.sequence>this.lastBattlefieldEventSeq){
+          this.lastBattlefieldEventSeq=e.sequence;
+          newEvents.push(e);
+          this.recentBattlefieldEvents.push(e);
+          if(this.recentBattlefieldEvents.length>64)this.recentBattlefieldEvents.shift();
+        }
+      }else if(e){
+        hasUnsequenced=true;
+        newEvents.push(e);
+      }
+    }
+    if(this.recentBattlefieldEvents.length&&!hasUnsequenced){
+      row.battlefield_events=this.recentBattlefieldEvents.slice();
+    }
+    return newEvents;
+  }
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
@@ -540,11 +699,27 @@ export class LiveSession extends EventEmitter{
       out.write(JSON.stringify({event:'replay_clock',simulation_s:this.traceLatestTime})+'\n');
     }
     if(this.traceGap){out.write(JSON.stringify({event:'recording_gap',omitted:this.traceGap,simulation_s:row.simulation_s})+'\n');this.traceGap=0;}out.write(JSON.stringify(row)+'\n');return true;}
-  private recordSnapshot(row:Row){
+  private recordSnapshot(row:Row,newEvents:Row[]){
     this.traceLatestTime=row.simulation_s;
     if(this.saveSnapshots()){
       this.traceHasRawSnapshots=true;this.traceContextSig='';
-      if(this.record(row))this.traceContextTime=this.traceLatestTime;
+      if(!this.traceSeededDiskEvents){
+        this.traceSeededDiskEvents=true;
+        const seeded=this.recentBattlefieldEvents.length?this.recentBattlefieldEvents.slice():newEvents.slice();
+        const seenSeq=new Set(seeded.map(e=>e?.sequence).filter(Number.isSafeInteger));
+        for(const e of newEvents)if(!Number.isSafeInteger(e?.sequence)||!seenSeq.has(e.sequence))seeded.push(e);
+        this.pendingDiskEvents=seeded;
+      }else if(newEvents.length){
+        this.pendingDiskEvents.push(...newEvents);
+        if(this.pendingDiskEvents.length>256)this.pendingDiskEvents.splice(0,this.pendingDiskEvents.length-256);
+      }
+      const hasBriefing=Object.keys(snapshotBriefing(row)).length>0;
+      const includeBriefing=hasBriefing&&this.recordedBriefingScene!==row.scene_generation;
+      if(this.record(trimSnapshotForDisk(row,this.pendingDiskEvents,includeBriefing))){
+        this.pendingDiskEvents=[];
+        if(includeBriefing)this.recordedBriefingScene=row.scene_generation;
+        this.traceContextTime=this.traceLatestTime;
+      }
       return;
     }
     const context=replayContextFromSnapshot(row);
@@ -686,6 +861,7 @@ export class LiveSession extends EventEmitter{
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
       this.pendingReplay=undefined;this.missionId=undefined;this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
+      const newEvents=this.rehydrateObservation(row);
       if(!this.ended&&this.profile.native_settings?.some((s:Row)=>s.code==='course_forecast'&&s.known===true&&s.value==='coastal-watch-v1')){
         const watch=coast.update(row);if(watch)this.wire?.sendCoastalShips(watch);
       }
@@ -716,7 +892,7 @@ export class LiveSession extends EventEmitter{
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       else this.reconcileDeckOrders(row);
-        this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row,newEvents);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
        if(this.opposing&&!this.opponentBrief){
          const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
          const briefing=intro?.text_chunks?.join('').trim();
@@ -727,7 +903,7 @@ export class LiveSession extends EventEmitter{
        if(pending){this.contactHistory.recordReceipt(pending.order,row);pending.resolve(row);this.outstanding.delete(row.command_id);this.wakeCommandWaiters();}
       if(this.pendingRecovery.length)this.pendingRecovery=this.pendingRecovery.filter(p=>p.command_id!==row.command_id);}
       this.emit('receipt',row);}
-    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
+    if(kind===5){this.record(row);coast.reset();this.snapshot=undefined;this.clearWireCaches();this.promptScope=undefined;this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;
        this.invalidationReason=typeof row.reason_code==='string'&&/^[a-z0-9_]{1,80}$/.test(row.reason_code)?row.reason_code:undefined;
        // The publisher can flush terminal receipts after invalidation and before closing the socket.
        if(this.invalidationReason==='game_destroyed')return;

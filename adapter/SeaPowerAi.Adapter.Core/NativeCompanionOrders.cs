@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
@@ -20,6 +21,8 @@ public sealed class NativeCompanionOrders
     private readonly NativeAircraftRecovery recovery;
     private readonly NativeFlightDeckQueue deckQueue;
     private static readonly string[] DepthIds={"surface","periscope","shallow","above-layer","below-layer","deep","very-deep"};
+    private static readonly VerticalPreset[] DepthPresets=Array.ConvertAll(DepthIds,id=>new VerticalPreset {PresetId=id});
+    private readonly ConditionalWeakTable<float[],VerticalPreset[]> heightPresetsCache=new();
 
     public NativeCompanionOrders(Assembly game,NativePlayerObservationSource source)
     {
@@ -77,7 +80,11 @@ public sealed class NativeCompanionOrders
                 bool deckAlive=!(bool)destroyed.Read(actor)!;
                 state.Aircraft=deckQueue.Standby(flightDeck);
                 state.FlightDeck=deckQueue.Observe(flightDeck,row.SceneGeneration,unit.ActorId,deckAlive?GroundedAircraftId:null,deckAlive?onLaunchingAircraft:null);
-                if (state.FlightDeck!=null) state.FlightDeck.DeckKind=DeckKind(p);
+                if (state.FlightDeck!=null)
+                {
+                    state.FlightDeck.DeckKind=DeckKind(p);
+                    if (state.FlightDeck.Inoperable) AppendCriticalEffect(state,"flight_deck_inoperable");
+                }
                 if (deckAlive && state.FlightDeck!=null)
                 {
                     if (deckQueue.LaunchEnabled(flightDeck))
@@ -108,17 +115,14 @@ public sealed class NativeCompanionOrders
                     float[]? heights=Heights(actor);
                     if (heights!=null && heights.Length>0)
                     {
-                        operations.Add("set_height");var presets=new List<VerticalPreset>();
-                        for (int i=0;i<Math.Min(64,heights.Length);i++) presets.Add(new VerticalPreset {PresetId="height-"+i,Feet=NativePlayerObservationSource.FiniteNumber(toFeet.Invoke(null,new object[]{heights[i]}))});
-                        state.VerticalPresets=presets.ToArray();
+                        operations.Add("set_height");
+                        state.VerticalPresets=HeightPresets(heights);
                     }
                 }
                 if (submarine.IsInstanceOfType(actor))
                 {
                     operations.Add("set_depth");operations.Add("silent_running");state.SilentRunning=(bool)cavitationValue.Read(cavitationForbidden.Read(actor))!;
-                    var presets=new List<VerticalPreset>();
-                    foreach (string preset in DepthIds) presets.Add(new VerticalPreset {PresetId=preset});
-                    state.VerticalPresets=presets.ToArray();
+                    state.VerticalPresets=DepthPresets;
                 }
                 operations.Add("set_doctrine");state.Doctrine=weaponStatus.Read(actor)?.ToString()?.ToLowerInvariant();
                 if (unit.FormationControl==FormationControl.Follower && (!source.IsAircraft(actor) || InFlight(actor))) operations.Add("return_to_station");
@@ -224,5 +228,26 @@ public sealed class NativeCompanionOrders
 
     private bool TryRecoveryDestination(long scene,object actor,out object? destination)=>recovery.TryDestination(actor,
         candidate=>OwnedDeck(scene,candidate),out destination,()=>FindAlternateDeck(scene,actor));
+    private VerticalPreset[] HeightPresets(float[] heights)
+    {
+        if (heightPresetsCache.TryGetValue(heights,out var cached)) return cached;
+        int n=Math.Min(64,heights.Length);
+        var presets=new VerticalPreset[n];
+        for (int i=0;i<n;i++) presets[i]=new VerticalPreset {PresetId="height-"+i,Feet=NativePlayerObservationSource.FiniteNumber(toFeet.Invoke(null,new object[]{heights[i]}))};
+        heightPresetsCache.Add(heights,presets);
+        return presets;
+    }
+    private static void AppendCriticalEffect(UnitTacticalState state,string effect)
+    {
+        if (state.CriticalEffects is string[] existing)
+        {
+            if (Array.IndexOf(existing,effect)>=0) return;
+            var merged=new string[existing.Length+1];
+            Array.Copy(existing,merged,existing.Length);
+            merged[existing.Length]=effect;
+            state.CriticalEffects=merged;
+        }
+        else state.CriticalEffects=new[]{effect};
+    }
     private float[]? Heights(object actor)=>airplane.IsInstanceOfType(actor) ? airHeights.Read(airParams.Read(actor)) as float[] : helicopterHeights.Read(helicopterParams.Read(actor)) as float[];
 }

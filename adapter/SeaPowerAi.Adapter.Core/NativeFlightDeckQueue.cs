@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -16,16 +17,32 @@ public sealed class NativeFlightDeckQueue
     private const int MaximumLoadoutStores=64;
     private static readonly Regex AircraftIdPattern=new Regex(@"\A[A-Za-z0-9_.:-]{1,128}\z");
     private readonly Member tasks,tasksToRemove,landing,taskVehicle,taskCommands,uid,launchAllowed,cancelled,vehicleType,fitIndex,launchCount,
-        machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,loadoutAmmunition,inventory,launchesDisabled,aircraftCount,
+        machine,stateName,aircraftFile,aircraftName,loadouts,loadoutName,loadoutAmmunition,inventory,launchesDisabled,disabledByMission,
+        inoperable,inoperableValue,deckDestroyed,aircraftCount,
         squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount,pendingVehicleIndex,pendingSquadronIndex;
+    private readonly Member? currentAmmo,accountableAmmo;
     private readonly Type pendingType,launchType,parametersType;
-    private readonly MethodInfo create,allow,abort,canLaunch,canForceRecover,tryForceRecover;
+    private readonly MethodInfo create,allow,abort,canForceRecover,tryForceRecover;
+    private readonly Func<object,object,int,bool> canLaunch;
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
+    private readonly ConditionalWeakTable<object,StandbyCache> standbyByDeck=new();
+
+    private sealed class StandbyCache
+    {
+        public bool Inoperable,LaunchesDisabled,DisabledByMission;
+        public float CurrentAmmo;
+        public int AccountableCount,AccountableHash,StockHash;
+        public AircraftInventory[] Items=Array.Empty<AircraftInventory>();
+    }
 
     public NativeFlightDeckQueue(Assembly game,Type deck,Type vehicle,Type fit,Type squadron,Type parameters)
     {
         tasks=Bind(deck,"FlightDeckTasks");tasksToRemove=Bind(deck,"_flightDeckTasksToRemove");landing=Bind(deck,"LandingInProgress");
         inventory=Bind(deck,"_vehiclesOnBoard");launchesDisabled=Bind(deck,"LaunchesDisabled");
+        disabledByMission=Bind(deck,"DisabledByMission");
+        inoperable=Bind(deck,"Inoperable");inoperableValue=Bind(inoperable.ValueType,"Value");
+        deckDestroyed=Bind(deck,"IsDestroyed");
+        currentAmmo=TryBind(deck,"_currentAmmo");accountableAmmo=TryBind(deck,"_accountableAmmunition");
         aircraftCount=Bind(vehicle,"Numbers");squadrons=Bind(vehicle,"Squadrons");
         squadronCount=Bind(squadron,"Numbers");callsigns=Bind(squadron,"Callsigns");
         parametersType=parameters;vehicleIndex=Bind(parameters,"_vehicleIndex");squadronIndex=Bind(parameters,"_squadronIndex");
@@ -42,16 +59,27 @@ public sealed class NativeFlightDeckQueue
         create=Method(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float));
         allow=Method(pendingType,"AllowLaunchFunc",typeof(object));
         abort=Method(deck,"abortLaunchTask",typeof(Guid),typeof(bool));
-        canLaunch=Method(deck,"CanLaunchVehicle",fit,typeof(int));
+        var canLaunchMethod=Method(deck,"CanLaunchVehicle",fit,typeof(int));
+        var pDeck=Expression.Parameter(typeof(object),"deck");
+        var pFit=Expression.Parameter(typeof(object),"fit");
+        var pCount=Expression.Parameter(typeof(int),"count");
+        canLaunch=Expression.Lambda<Func<object,object,int,bool>>(
+            Expression.Call(Expression.Convert(pDeck,deck),canLaunchMethod,Expression.Convert(pFit,fit),pCount),
+            pDeck,pFit,pCount).Compile();
         canForceRecover=Method(deck,"CanForceRecover",taskVehicle.ValueType);
         tryForceRecover=Method(deck,"TryForceRecover",taskVehicle.ValueType);
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
+    private static Member? TryBind(Type type,string field) {try {return Bind(type,field);} catch {return null;}}
     private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,args,null)
         ?? throw new MissingMethodException(type.FullName,name);
     private IList? Queue(object deck)=>tasks.Read(deck) is IList list && list.Count<=MaximumQueueScan ? list : null;
-    public bool LaunchEnabled(object deck)=>!(bool)launchesDisabled.Read(deck)!;
+    public bool IsInoperable(object deck)=>(inoperable.Read(deck) is object prop && inoperableValue.Read(prop) is true) || deckDestroyed.Read(deck) is true;
+    public bool IsDisabledByMission(object deck)=>disabledByMission.Read(deck) is true;
+    public bool IsLaunchesDisabled(object deck)=>launchesDisabled.Read(deck) is true;
+    public bool Operational(object deck)=>!IsInoperable(deck) && !IsDisabledByMission(deck);
+    public bool LaunchEnabled(object deck)=>Operational(deck) && !IsLaunchesDisabled(deck);
     private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
     private string? Callsign(object group)=>callsigns.Read(group) is IList calls && calls.Count>0 ? calls[0] as string : null;
     private string? Id(object task)=>uid.Read(task) is Guid guid && guid!=Guid.Empty ? "deck-launch-"+guid.ToString("N") : null;
@@ -100,19 +128,55 @@ public sealed class NativeFlightDeckQueue
 
     public AircraftInventory[] Standby(object deck)
     {
-        var result=new List<AircraftInventory>();
-        if (inventory.Read(deck) is not IList aircraft) return result.ToArray();
-        foreach (object type in aircraft)
+        if (inventory.Read(deck) is not IList aircraft) return Array.Empty<AircraftInventory>();
+        bool canCache=currentAmmo!=null;
+        bool inop=IsInoperable(deck),disabled=IsLaunchesDisabled(deck),missionDisabled=IsDisabledByMission(deck);
+        float ammoVal=canCache && currentAmmo!.Read(deck) is float f ? f : 0f;
+        int accCount=0,accHash=0,stockHash=0;
+        if (canCache)
         {
-            if (result.Count==32) break;
+            object? accObj=accountableAmmo?.Read(deck);
+            if (accObj is Dictionary<string,int> accDict)
+            {
+                accCount=accDict.Count;
+                foreach (var kv in accDict) unchecked {accHash^=(kv.Key?.GetHashCode()??0)*397^kv.Value;}
+            }
+            else if (accObj is IDictionary acc)
+            {
+                accCount=acc.Count;
+                foreach (DictionaryEntry e in acc) unchecked {accHash^=(e.Key?.GetHashCode()??0)*397^(e.Value?.GetHashCode()??0);}
+            }
+            int seen=0;
+            for (int ti=0;ti<aircraft.Count && seen<32;ti++)
+            {
+                object? type=aircraft[ti];if (type==null) continue;
+                int count=(int)aircraftCount.Read(type)!;if (count<=0) continue;
+                seen++;
+                int maximum=0;
+                if (squadrons.Read(type) is IList groups)
+                    for (int gi=0;gi<groups.Count;gi++)
+                        if (groups[gi] is object group && Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+                int fitsCount=loadouts.Read(type) is IList fits ? fits.Count : 0;
+                unchecked {stockHash=(stockHash*397)^RuntimeHelpers.GetHashCode(type)^(count*17)^(maximum*31)^(fitsCount*7);}
+            }
+            if (standbyByDeck.TryGetValue(deck,out var cached) &&
+                cached.Inoperable==inop && cached.LaunchesDisabled==disabled && cached.DisabledByMission==missionDisabled &&
+                cached.CurrentAmmo==ammoVal && cached.AccountableCount==accCount &&
+                cached.AccountableHash==accHash && cached.StockHash==stockHash)
+                return cached.Items;
+        }
+        var result=new List<AircraftInventory>();
+        for (int ti=0;ti<aircraft.Count && result.Count<32;ti++)
+        {
+            object? type=aircraft[ti];if (type==null) continue;
             // Airfields can have dozens of supported but unstocked types before the actual air group.
             int count=(int)aircraftCount.Read(type)!;if (count<=0) continue;
             string? id=aircraftFile.Read(type) as string,label=aircraftName.Read(type) as string;
             if (!ValidId(id) || !ContractValidation.DisplayText(label) || loadouts.Read(type) is not IList fits) continue;
             int maximum=0;
             if (squadrons.Read(type) is IList groups)
-                foreach (object group in groups)
-                    if (Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
+                for (int gi=0;gi<groups.Count;gi++)
+                    if (groups[gi] is object group && Callsign(group)!=null) maximum=Math.Max(maximum,(int)squadronCount.Read(group)!);
             int maxGroup=Math.Min(16,Math.Min(count,maximum));
             var choices=new List<AircraftLoadout>();
             for (int i=0;i<Math.Min(32,fits.Count);i++)
@@ -126,19 +190,28 @@ public sealed class NativeFlightDeckQueue
             }
             result.Add(new AircraftInventory {AircraftId=id!,Name=label!,Count=count,MaxLaunchCount=maxGroup,Loadouts=choices.ToArray()});
         }
-        return result.ToArray();
+        var built=result.ToArray();
+        if (canCache)
+        {
+            var entry=standbyByDeck.GetOrCreateValue(deck);
+            entry.Inoperable=inop;entry.LaunchesDisabled=disabled;entry.DisabledByMission=missionDisabled;
+            entry.CurrentAmmo=ammoVal;entry.AccountableCount=accCount;
+            entry.AccountableHash=accHash;entry.StockHash=stockHash;
+            entry.Items=built;
+        }
+        return built;
     }
 
     private int MaxLaunchableCount(object deck,object fit,int maxGroup)
     {
         if (maxGroup<=0) return 0;
-        if ((bool)canLaunch.Invoke(deck,new[]{fit,(object)maxGroup})!) return maxGroup;
-        if (maxGroup==1 || !(bool)canLaunch.Invoke(deck,new[]{fit,(object)1})!) return 0;
+        if (canLaunch(deck,fit,maxGroup)) return maxGroup;
+        if (maxGroup==1 || !canLaunch(deck,fit,1)) return 0;
         int lo=1,hi=maxGroup-1;
         while (lo<hi)
         {
             int mid=(lo+hi+1)/2;
-            if ((bool)canLaunch.Invoke(deck,new[]{fit,(object)mid})!) lo=mid; else hi=mid-1;
+            if (canLaunch(deck,fit,mid)) lo=mid; else hi=mid-1;
         }
         return lo;
     }
@@ -157,7 +230,7 @@ public sealed class NativeFlightDeckQueue
                 object group=groups[s]!;
                 if ((int)squadronCount.Read(group)!<count || Callsign(group) is not string callsign) continue;
                 object fit=fits[fitIndex]!;
-                if (!(bool)canLaunch.Invoke(deck,new[]{fit,(object)count})!) return false;
+                if (!canLaunch(deck,fit,count)) return false;
                 object args=Activator.CreateInstance(parametersType)!;
                 vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
                 // Same resolved overload and default ready-up value as the stock explicit launch button.
@@ -172,7 +245,8 @@ public sealed class NativeFlightDeckQueue
     public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null,Action<string,string>? onLaunchingAircraft=null)
     {
         if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return null;
-        var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!};
+        var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!,
+            Inoperable=IsInoperable(deck),DisabledByMission=IsDisabledByMission(deck),LaunchesDisabled=IsLaunchesDisabled(deck)};
         int pendingCount=0;
         var groups=new List<PendingAircraftGroup>();
         var active=new List<PendingAircraftLaunch>();

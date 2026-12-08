@@ -77,12 +77,14 @@ public sealed class LoopbackClient : IDisposable
     private readonly ManualResetEvent stopping=new ManualResetEvent(false),completed=new ManualResetEvent(false);
     private readonly ManualResetEvent drained=new ManualResetEvent(true);
     private WireMessage? latest;
+    private long latestTag,dequeuedObservationTag;
     private bool started,closed,disposed,receiverStarted,senderExited,receiverExited,writing;
     private volatile bool connected;
     private Thread? sender,receiver;
     private string? failure;
     public bool Connected=>connected;
     public string? FailureReason {get {lock (gate) return failure;}}
+    public long DequeuedObservationTag {get {lock (gate) return dequeuedObservationTag;}}
 
     public LoopbackClient(int port,byte[] runKey)
     {
@@ -101,15 +103,16 @@ public sealed class LoopbackClient : IDisposable
             {started=false;closed=true;failure="worker_start_failed";Array.Clear(key,0,key.Length);completed.Set();throw new InvalidOperationException("worker_start_failed");}
         }
     }
-    public bool TryPublish(WireMessage message)
+    public bool TryPublish(WireMessage message)=>TryPublish(message,0);
+    public bool TryPublish(WireMessage message,long observationTag)
     {
         if (message==null) throw new ArgumentNullException(nameof(message));
         if (message.Kind is WireKind.Command or WireKind.ReferenceRequest or WireKind.PlayerMode or WireKind.CoastalShips or WireKind.CommanderReport or WireKind.CommanderPromptStatus) throw new ArgumentException("wrong_message_direction");
         lock (gate)
         {
             if (closed || disposed) return false;
-            if (message.Kind==WireKind.Profile || message.Kind==WireKind.Invalidate) latest=null;
-            if (message.IsObservation) latest=message;
+            if (message.Kind==WireKind.Profile || message.Kind==WireKind.Invalidate) {latest=null;latestTag=0;}
+            if (message.IsObservation) {latest=message;latestTag=observationTag;}
             else {if (outgoing.Count==QueueLimit) return false;outgoing.Enqueue(message);}
             drained.Reset();
             outgoingChanged.Set();return true;
@@ -148,7 +151,7 @@ public sealed class LoopbackClient : IDisposable
             {
                 if (closed) return null;
                 if (outgoing.Count!=0) {writing=true;return outgoing.Dequeue();}
-                if (latest!=null) {var value=latest;latest=null;writing=true;return value;}
+                if (latest!=null) {var value=latest;long tag=latestTag;latest=null;latestTag=0;if (tag>dequeuedObservationTag) dequeuedObservationTag=tag;writing=true;return value;}
             }
             outgoingChanged.WaitOne();
         }
