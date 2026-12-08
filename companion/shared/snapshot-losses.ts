@@ -3,6 +3,8 @@ import type {Coord,Plot,Row} from './replay.ts';
 import type {CommanderSide} from './settings.ts';
 
 export const destroyedColor='#a0a4ad';
+export const destroyedAirRetentionS=300;
+const isAirLoss=(domain:Domain)=>domain==='aircraft'||domain==='helicopter'||domain==='missile';
 type Fix={id:string;label:string;position:Coord;time:number;domain:Domain;affiliation:number;commandShip?:boolean;classLabel?:string};
 export type SnapshotLoss=Omit<Fix,'time'>&{destroyedAt:number};
 
@@ -59,13 +61,20 @@ export class SnapshotLossHistory{
   }
 }
 
-export function snapshotWithLosses(rows:Plot[],losses:readonly SnapshotLoss[],time:number,side:CommanderSide):Plot[]{
-  const markers=new Map<string,Plot>();
+export function snapshotWithLosses(rows:Plot[],losses:readonly SnapshotLoss[],time:number,side:CommanderSide,hideDestroyedAir=true):Plot[]{
+  const markers=new Map<string,Plot|null>();
   for(const loss of losses){
     if(loss.destroyedAt>time)continue;
     const {id,label,domain,position,commandShip,classLabel,destroyedAt}=loss;
+    if(hideDestroyedAir&&isAirLoss(domain)&&time-destroyedAt>=destroyedAirRetentionS){
+      markers.set(id,null);
+      continue;
+    }
     markers.set(id,{id,label,domain,position,commandShip,destroyedAt,color:destroyedColor,kind:'Destroyed',
       affiliation:snapshotAffiliation(loss.affiliation,side),details:{classLabel}});
   }
-  return markers.size?[...rows.filter(p=>!markers.has(p.id)),...markers.values()]:rows;
+  if(!markers.size)return rows;
+  const out=rows.filter(p=>!markers.has(p.id));
+  for(const marker of markers.values())if(marker)out.push(marker);
+  return out;
 }

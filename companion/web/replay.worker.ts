@@ -102,7 +102,7 @@ self.onmessage=async({data:d})=>{try{
       });
     }
     const picture=await cachedRead,playerRows=picture?.plots??[];
-    const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,sceneLosses,d.time,side):recording?acmiPlot(recording,d.time):[];
+    const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,sceneLosses,d.time,side,d.hideDestroyedAir!==false):recording?acmiPlot(recording,d.time):[];
     const trackId=typeof d.object==='string'&&!d.object.startsWith('wp:')?d.object:'';
     const inventory=picture&&d.source==='snapshot'&&trackId?unitInventory(picture.row,trackId):undefined;
     const inspection=picture&&d.source==='snapshot'&&trackId?trackInspection(picture.row,trackId,frame?.launchDecks):undefined;

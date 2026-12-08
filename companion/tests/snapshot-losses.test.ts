@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {indexTrace,snapshotPlot,type Row} from '../shared/replay.ts';
-import {destroyedColor,SnapshotLossHistory,snapshotWithLosses} from '../shared/snapshot-losses.ts';
+import {destroyedAirRetentionS,destroyedColor,SnapshotLossHistory,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
 import {trackMarker} from '../web/track-overlays.ts';
 
 const point=(x:number)=>({latitude_deg:1,longitude_deg:x});
@@ -53,4 +53,35 @@ test('a new link keeps confirmed markers but does not use a prior link for a new
   assert.deepEqual(picture.losses.map(p=>p.id),['A']);
   picture.observe(after({session_id:'next-game',scene_generation:2,snapshot_sequence:1,simulation_s:5,battlefield_events:[]}));
   assert.deepEqual(picture.losses,[]);
+});
+
+test('destroyed air units auto-hide after retention period by default, stay visible when unchecked, and never resurrect stale rows',()=>{
+  const airLosses:SnapshotLoss[]=[
+    {id:'jet-1',label:'Cola 3-1',domain:'aircraft',affiliation:1,position:[1,1],destroyedAt:100},
+    {id:'helo-1',label:'Lynx',domain:'helicopter',affiliation:1,position:[1.1,1],destroyedAt:100},
+    {id:'sam-1',label:'AM39',domain:'missile',affiliation:3,position:[1.2,1],destroyedAt:100},
+    {id:'ship-1',label:'Escort',domain:'surface',affiliation:1,position:[1.3,1],destroyedAt:100},
+    {id:'sub-1',label:'Victor',domain:'submarine',affiliation:3,position:[1.4,1],destroyedAt:100},
+    {id:'base-1',label:'SA-2',domain:'land',affiliation:3,position:[1.5,1],destroyedAt:100},
+  ];
+  const staleLive=snapshotPlot({own_units:[{actor_id:'jet-1',kind:3,identity:{display_name:'Cola 3-1'},position:point(1)}]});
+
+  // Inside retention window: all destroyed markers appear.
+  assert.deepEqual(
+    snapshotWithLosses(staleLive,airLosses,100+destroyedAirRetentionS-1,'player').map(p=>p.id).sort(),
+    ['base-1','helo-1','jet-1','sam-1','ship-1','sub-1'],
+  );
+
+  // At and after retention window (default hideDestroyedAir=true): air losses auto-hide, surface/sub/land stay,
+  // and stale live rows for expired air losses stay filtered out.
+  assert.deepEqual(
+    snapshotWithLosses(staleLive,airLosses,100+destroyedAirRetentionS,'player').map(p=>p.id).sort(),
+    ['base-1','ship-1','sub-1'],
+  );
+
+  // Unchecking Hide destroyed air (hideDestroyedAir=false) reveals all destroyed air units again.
+  assert.deepEqual(
+    snapshotWithLosses(staleLive,airLosses,100+destroyedAirRetentionS+600,'player',false).map(p=>p.id).sort(),
+    ['base-1','helo-1','jet-1','sam-1','ship-1','sub-1'],
+  );
 });
