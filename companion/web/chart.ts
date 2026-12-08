@@ -5,7 +5,7 @@ import type {Plot} from '../shared/replay.ts';
 import {symbolLabel} from '../shared/ntds.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
 import {engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
-import {layoutTrackLabels,type LabelPoint} from './track-labels.ts';
+import {layoutTrackLabels,trackLabelMeta,type LabelPoint} from './track-labels.ts';
 import {createMapWheelClassifier,type WheelLike} from './wheel-gestures.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
@@ -63,7 +63,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     // world copy, icon dimensions and screen center used by MapLibre.
     const points:LabelPoint[]=captions.map(({plot:p,marker,text})=>{
       const r=marker.getElement().getBoundingClientRect(),rx=r.width/2,ry=r.height/2;
-      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,
+      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,...trackLabelMeta(p),
         family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1};
     });
     const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{

@@ -83,6 +83,6 @@ export function acmiPlot(recording:Recording,time:number):Plot[]{
     if(dot&&time-(s.spawnedAt??s.time)>=unknownTrackLifetimeS)continue;
     const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';
     out.push({id:`acmi:${id}`,identity:s.callSign??s.name,label:s.callSign||s.name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain,affiliation,color:dot?colors.unknown:colors[affiliation],marker:dot?'dot':undefined,
-      heading:s.heading,details:{speedKnots:s.speedKnots,courseDeg:s.courseDeg}});}
+      heading:s.heading,details:{...(s.name?{classLabel:s.name}:{}),speedKnots:s.speedKnots,courseDeg:s.courseDeg}});}
   return out;
 }

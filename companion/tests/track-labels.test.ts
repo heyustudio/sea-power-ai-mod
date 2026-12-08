@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {layoutTrackLabels,type Box,type LabelPoint} from '../web/track-labels.ts';
+import {acmiPlot,readAcmi} from '../shared/acmi.ts';
+import {snapshotPlot,type Plot} from '../shared/replay.ts';
+import {layoutTrackLabels,trackLabelMeta,type Box,type LabelPoint} from '../web/track-labels.ts';
+import {trackMarker} from '../web/track-overlays.ts';
 
 const point=(id:string,text:string,x:number,y:number,family='owned/aircraft/friendly'):LabelPoint=>({id,text,x,y,family,rx:8,ry:8,priority:1});
 const measure=(text:string)=>text.length*6;
 const plan=(points:LabelPoint[],selected='')=>layoutTrackLabels(points,500,360,14,measure,selected);
+const fromPlots=(plots:Plot[],at:(p:Plot,index:number)=>[number,number]):LabelPoint[]=>plots.map((p,i)=>{
+  const [x,y]=at(p,i);
+  return {id:p.id,text:trackMarker(p).label,x,y,rx:8,ry:8,...trackLabelMeta(p),
+    family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1};
+});
 
 test('local counts keep exact names or strip only the numbered flight member; distant tracks stay separate',()=>{
   const missiles=Array.from({length:8},(_,i)=>point(`w${i}`,'RGM-109B',80+i,70,'weapon'));
@@ -54,4 +62,108 @@ test('edge reflow and incoming tracks do not dislodge a valid interior label',()
   assert.deepEqual(after.get('center'),before.get('center'));
   assert.ok(before.get('edge')!.dx>0&&after.get('edge')!.dx<0);
   assert.ok(after.has('new'));
+});
+
+test('opponent snapshot flights without radio callsigns group by unit type while keeping ships and unclassified contacts separate',()=>{
+  const plots=snapshotPlot({
+    own_units:[
+      // Squadron + member suffix (opponent carrier flight)
+      ...Array.from({length:4},(_,i)=>({actor_id:`frs-${i}`,kind:3,position:{latitude_deg:1,longitude_deg:1},
+        identity:{display_name:`FRS.1 809 NAS-${i+1}`,class_label:'FRS.1'}})),
+      // Duplicate leader names across two nearby opponent flights collapse to unit type, not "...-1 (2)"
+      {actor_id:'a4-1',kind:3,position:{latitude_deg:2,longitude_deg:2},identity:{display_name:'A-4Q EA33-1',class_label:'A-4Q'}},
+      {actor_id:'a4-2',kind:3,position:{latitude_deg:2,longitude_deg:2},identity:{display_name:'A-4Q EA33-1',class_label:'A-4Q'}},
+      // Missing display_name falls back to unit type when grouped
+      {actor_id:'anon-1',kind:3,position:{latitude_deg:3,longitude_deg:3},identity:{class_label:'MiG-23MLD'}},
+      {actor_id:'anon-2',kind:3,position:{latitude_deg:3,longitude_deg:3},identity:{class_label:'MiG-23MLD'}},
+      // Named surface ships and submarines of the same class stay separate
+      {actor_id:'bdk-1',kind:1,position:{latitude_deg:4,longitude_deg:4},identity:{display_name:'BDK-14',class_label:'Ropucha'}},
+      {actor_id:'bdk-2',kind:1,position:{latitude_deg:4,longitude_deg:4},identity:{display_name:'BDK-32',class_label:'Ropucha'}},
+      {actor_id:'sub-1',kind:2,position:{latitude_deg:5,longitude_deg:5},identity:{display_name:'K-454',class_label:'Victor 1'}},
+      {actor_id:'sub-2',kind:2,position:{latitude_deg:5,longitude_deg:5},identity:{display_name:'K-517',class_label:'Victor 1'}},
+    ],
+    contacts:[
+      {track_id:'track-7004',affiliation:3,location_kind:1,position_estimate:{latitude_deg:6,longitude_deg:6},details:{reported_type:'aircraft'}},
+      {track_id:'track-7010',affiliation:3,location_kind:1,position_estimate:{latitude_deg:6,longitude_deg:6},details:{reported_type:'aircraft'}},
+      {track_id:'track-7011',affiliation:3,location_kind:1,position_estimate:{latitude_deg:7,longitude_deg:7},details:{reported_type:'aircraft'},classification:{label:'F-14A'}},
+      {track_id:'track-7012',affiliation:3,location_kind:1,position_estimate:{latitude_deg:7,longitude_deg:7},details:{reported_type:'aircraft'},classification:{label:'F-14A'}},
+    ],
+  },undefined,'opponent');
+  const coords:Record<string,[number,number]>={
+    'frs-0':[80,60],'frs-1':[84,61],'frs-2':[88,62],'frs-3':[82,64],
+    'a4-1':[220,60],'a4-2':[224,62],
+    'anon-1':[360,60],'anon-2':[365,61],
+    'bdk-1':[80,150],'bdk-2':[85,152],
+    'sub-1':[220,150],'sub-2':[225,152],
+    'track-7004':[360,150],'track-7010':[365,152],
+    'track-7011':[80,250],'track-7012':[84,252],
+  };
+  const points=fromPlots(plots,p=>coords[p.id]);
+  const placed=plan(points);
+  assert.deepEqual([...placed.values()].map(l=>l.text).sort(),[
+    '7004','7010','A-4Q (2)','BDK-14','BDK-32','F-14A (2)','FRS.1 (4)','K-454','K-517','MiG-23MLD (2)',
+  ]);
+  const selected=plan(points,'frs-2');
+  assert.equal(selected.get('frs-2')?.text,'FRS.1 809 NAS-3');
+  assert.ok([...selected.values()].some(l=>l.text==='FRS.1 (3)'));
+});
+
+test('tacview groups callsign flights by callsign and non-callsign flights on either side by unit type',async()=>{
+  const recording=await readAcmi(new Blob([
+    'FileType=text/acmi/tacview\n#0\n',
+    // Blue radio-callsign flight
+    '1,T=1|1|1000,Color=Blue,Type=Air+FixedWing,Name=A-4Q,CallSign=Cola 3-1\n',
+    '2,T=1|1|1000,Color=Blue,Type=Air+FixedWing,Name=A-4Q,CallSign=Cola 3-2\n',
+    // Blue solo callsigns stay separate even with the same aircraft type
+    '3,T=2|2|1000,Color=Blue,Type=Air+FixedWing,Name=FRS.1,CallSign=Black 1\n',
+    '4,T=2|2|1000,Color=Blue,Type=Air+FixedWing,Name=FRS.1,CallSign=Black 2\n',
+    // Blue bort-numbered helicopters without radio callsigns group by unit type
+    '5,T=3|3|500,Color=Blue,Type=Air+Rotorcraft,Name=Lynx HAS.2,CallSign=336 (Lynx HAS.2 815 NAS)\n',
+    '6,T=3|3|500,Color=Blue,Type=Air+Rotorcraft,Name=Lynx HAS.2,CallSign=337 (Lynx HAS.2 815 NAS)\n',
+    // Red squadron flight with NATO reporting name in Name, including one detached member without -N
+    '7,T=4|4|1000,Color=Red,Type=Air+FixedWing,Name=Q-5 Fantan,CallSign=Q-5 50th Attack Division-1\n',
+    '8,T=4|4|1000,Color=Red,Type=Air+FixedWing,Name=Q-5 Fantan,CallSign=Q-5 50th Attack Division-2\n',
+    '9,T=4|4|1000,Color=Red,Type=Air+FixedWing,Name=Q-5 Fantan,CallSign=Q-5 50th Attack Division\n',
+    // Red flight with no CallSign uses Name
+    'A,T=5|5|1000,Color=Red,Type=Air+FixedWing,Name=Tu-22M2\n',
+    'B,T=5|5|1000,Color=Red,Type=Air+FixedWing,Name=Tu-22M2\n',
+    // Red flight with numeric bort numbers groups by unit type
+    'C,T=6|6|1000,Color=Red,Type=Air+FixedWing,Name=Su-27,CallSign=301\n',
+    'D,T=6|6|1000,Color=Red,Type=Air+FixedWing,Name=Su-27,CallSign=302\n',
+    // Neutral named airliners stay separate
+    'E,T=7|7|8000,Color=Green,Type=Air+FixedWing,Name=Tu-154 Airliner,CallSign=Aviaflot\n',
+    'F,T=7|7|8000,Color=Green,Type=Air+FixedWing,Name=Tu-154 Airliner,CallSign=Flughansa\n',
+  ]));
+  const plots=acmiPlot(recording,0);
+  assert.equal(plots.find(p=>p.id==='acmi:1')?.details?.classLabel,'A-4Q');
+  const coords:Record<string,[number,number]>={
+    'acmi:1':[80,60],'acmi:2':[84,61],
+    'acmi:3':[220,60],'acmi:4':[225,62],
+    'acmi:5':[360,60],'acmi:6':[365,61],
+    'acmi:7':[80,170],'acmi:8':[84,171],'acmi:9':[86,173],
+    'acmi:A':[220,170],'acmi:B':[224,171],
+    'acmi:C':[360,170],'acmi:D':[364,171],
+    'acmi:E':[80,270],'acmi:F':[85,272],
+  };
+  const placed=plan(fromPlots(plots,p=>coords[p.id]));
+  assert.deepEqual([...placed.values()].map(l=>l.text).sort(),[
+    'Aviaflot','Black 1','Black 2','Cola 3 (2)','Flughansa','Lynx HAS.2 (2)','Q-5 Fantan (3)','Su-27 (2)','Tu-22M2 (2)',
+  ]);
+});
+
+test('air units without class metadata still strip squadron member suffixes without stripping model numbers',()=>{
+  const points:LabelPoint[]=[
+    {...point('m1','MiG-25P-1',80,80,'Owned/aircraft/hostile'),air:true},
+    {...point('m2','MiG-25P-2',84,81,'Owned/aircraft/hostile'),air:true},
+    {...point('y1','Yak-38',220,80,'Owned/aircraft/hostile'),air:true},
+    {...point('p1','PS-1',225,82,'Owned/aircraft/hostile'),air:true},
+    {...point('s1','FRS.1 801 NAS-1',360,80,'Owned/aircraft/hostile'),air:true},
+    {...point('s2','FRS.1 801 NAS-2',364,81,'Owned/aircraft/hostile'),air:true},
+    // Callsign sharing only a prefix with unitType does not falsely collapse into unitType
+    {...point('h1','Hawkeye 1',80,200,'Owned/aircraft/friendly'),air:true,unitType:'Hawk'},
+    {...point('h2','Hawkeye 2',85,202,'Owned/aircraft/friendly'),air:true,unitType:'Hawk'},
+  ];
+  assert.deepEqual([...plan(points).values()].map(l=>l.text).sort(),[
+    'FRS.1 801 NAS (2)','Hawkeye 1','Hawkeye 2','MiG-25P (2)','PS-1','Yak-38',
+  ]);
 });
