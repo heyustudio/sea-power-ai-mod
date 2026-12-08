@@ -1,8 +1,8 @@
 import {batch,createEffect,createResource,createSignal,For,onCleanup,onMount,Show,untrack} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, HistoryIcon} from '@hugeicons/core-free-icons';
-import {assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleName,roles,sameSettings,sideName,sides,taskRoles,validSettings,type CommanderSide,type Library,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
-import {defaultProfileSettings} from '../shared/default-profile.ts';
+import {assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sideName,sides,taskRoles,validSettings,withRoleInstructions,type CommanderSide,type Library,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
+import {builtInPresetForProfile,builtInPresets,defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {ModalDialog} from './ModalDialog.tsx';
@@ -117,7 +117,12 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   const [busy,setBusy]=createSignal(false),[message,setMessage]=createSignal('');
   const targets=()=>sides.filter(s=>props.library.assigned[s]===draft().id);
   const [addingProviders,setAddingProviders]=createSignal(false);
-  let nameInput!:HTMLInputElement;
+  let nameInput:HTMLInputElement|undefined;
+  const builtInPreset=()=>builtInPresetForProfile(props.library,draft().id);
+  const instructionsModified=()=>{
+    const preset=builtInPreset();
+    return !!preset&&!sameRoleInstructions(roleInstructions(draft().settings),preset.instructions);
+  };
   const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameSettings(p.settings,draft().settings);};
   let timer:ReturnType<typeof setTimeout>|undefined,writing:Promise<boolean>|undefined;
   function schedule(){clearTimeout(timer);setMessage('Editing…');timer=setTimeout(()=>void flush(),500);}
@@ -171,7 +176,14 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     const copy=kind==='duplicate';
     const settings=copy?draft().settings:(defaultProfileSettings(props.providers)??defaults);
     const name=copy?availableName(draft().name,' copy'):availableName('New profile','');
-    load({id:crypto.randomUUID(),name,settings},false);schedule();nameInput.focus();nameInput.select();
+    load({id:crypto.randomUUID(),name,settings},false);schedule();nameInput?.focus();nameInput?.select();
+  }
+  async function resetInstructions(){
+    const preset=builtInPreset();
+    if(busy()||!preset||!instructionsModified())return;
+    if(!window.confirm(`Reset “${draft().name}” instructions to built-in defaults?`))return;
+    setDraft(p=>({...p,settings:withRoleInstructions(p.settings,preset.instructions)}));
+    if(await flush())setMessage(`Reset ${draft().name} instructions.`);
   }
   function change(role:Role,update:Partial<Profile>){
     setDraft(p=>{
@@ -214,12 +226,19 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   return <ModalDialog title="Commander Profiles" close={async()=>{if(await canLeave())props.onDismiss();}}>
     <div class="profile-picker"><nav aria-label="Profiles" class="profile-index inset-panel">
       <For each={props.library.profiles}>{item}</For>
-      <Show when={!base()}><button class="picker-choice" type="button" aria-pressed="true" onClick={()=>nameInput.focus()}>{draft().name||'Untitled'}</button></Show>
+      <Show when={!base()}><button class="picker-choice" type="button" aria-pressed="true" onClick={()=>nameInput?.focus()}>{draft().name||'Untitled'}</button></Show>
       <button type="button" class="label-button" disabled={busy()} onClick={()=>void create('new')}><HugeiconsIcon icon={PlusSignIcon} aria-hidden="true" size={15}/>New</button>
       </nav><form class="crt-screen" onSubmit={e=>{e.preventDefault();void flush();}}><fieldset disabled={busy()}>
-       <header class="profile-editor-heading"><input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>
-           <div class="commander-actions"><button type="button" class="label-button" onClick={()=>void create('duplicate')}><HugeiconsIcon icon={Copy01Icon} aria-hidden="true" size={15}/>Duplicate</button>
-            <Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show></div>
+       <header class="profile-editor-heading">
+        <Show when={builtInPreset()} fallback={<input class="profile-name" aria-label="Profile name" ref={nameInput} required maxLength={80} value={draft().name} onInput={e=>{setDraft({...draft(),name:e.currentTarget.value});schedule();}}/>}>
+          <div class="profile-name profile-name-fixed"><span>{draft().name}</span><small class="profile-builtin-tag">Built-in</small></div>
+        </Show>
+        <div class="commander-actions">
+          <button type="button" class="label-button" onClick={()=>void create('duplicate')}><HugeiconsIcon icon={Copy01Icon} aria-hidden="true" size={15}/>Duplicate</button>
+          <Show when={builtInPreset()} fallback={<Show when={props.library.profiles.length>1}><button type="button" onClick={()=>void remove()}>Delete</button></Show>}>
+            <button type="button" disabled={!instructionsModified()} onClick={()=>void resetInstructions()}>Reset instructions</button>
+          </Show>
+        </div>
       </header>
        <Show when={sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Duplicate it to change just one.</small></Show>
       <section class="profile-role" aria-labelledby="profile-role-theater">
@@ -280,7 +299,7 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
     <Show when={state()&&!providers.error&&providers()} fallback={<Show when={!teams.error&&!providers.error}><p role="status">Loading commanders…</p></Show>}>
       <Show when={profilesReady()} fallback={<article class="team-card bolted-panel"><Show when={connected().length} fallback={<><h2>Connect a model provider</h2><p>Connect an account or a local endpoint to enable AI play. Camera and replays work without one.</p><button type="button" class="primary" onClick={()=>open('providers')}>Connect a provider</button></>}>
         <Show when={state()?.warning} fallback={<><h2>No available chat model</h2><p>Load a chat model on your endpoint and reload its model list, or connect another provider.</p><button type="button" class="primary" onClick={()=>open('providers')}>Manage providers</button></>}>
-        <h2>Choose your starting model</h2><p>Three editable presets (Aggressive, Balanced, Cautious) for Player and Opponent, starting on Balanced.</p>
+        <h2>Choose your starting model</h2><p>Editable built-in profiles ({builtInPresets.map(p=>p.name).join(', ')}) for Player and Opponent, starting on Balanced.</p>
         <label>Provider <select value={provider()?.id} onChange={e=>{setPickedProvider(e.currentTarget.value);setPickedModel('');}}><For each={connected()}>{p=><option value={p.id}>{p.name}</option>}</For></select></label>
         <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
         <button type="button" disabled={!pickedModel()||saving()} onClick={initialize}>Create starter profiles</button></Show></Show></article>}>

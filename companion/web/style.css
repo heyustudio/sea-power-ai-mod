@@ -1506,6 +1506,11 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .profile-picker form{min-width:0;padding:1rem 1.15rem}
 .profile-picker fieldset{padding:0;margin:0;border:0}
 .profile-name{width:100%;font-size:1.05rem;font-weight:700;color:var(--led-green)}
+.profile-name-fixed{display:flex;align-items:center;gap:.55rem;min-height:var(--control-size);padding-inline:.2rem}
+.profile-builtin-tag{
+  padding:.1rem .45rem;border:1px solid var(--crt-line);border-radius:3px;
+  color:var(--crt-muted);font:600 .72rem/1.3 var(--font-panel);letter-spacing:.06em;text-transform:uppercase;
+}
 .profile-editor-heading{display:flex;align-items:center;flex-wrap:wrap;gap:.6rem}
 .profile-editor-heading .profile-name{flex:1 1 10rem;min-width:0}
 .profile-editor-heading .commander-actions{margin-left:auto;justify-content:flex-end}

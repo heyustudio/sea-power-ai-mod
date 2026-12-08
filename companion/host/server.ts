@@ -11,8 +11,8 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {nextMatchSettings,readiness,resolveProfile,roles,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
-import {starterProfiles} from '../shared/default-profile.ts';
+import {assignedProfile,nextMatchSettings,readiness,resolveProfile,roles,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
+import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {LiveSession,gamePath,type LiveState} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 import {browserEvents} from './browser-events.ts';
@@ -300,14 +300,21 @@ async function validateWorkshopTeam(side:CommanderSide){
   if(stopping||!captureEnabled||runtime.matchId!==match)throw new CommanderConfigError('Mission changed; review the current Commander settings.');
 }
 let catalogWrites=Promise.resolve();
+function syncBaseSettings(connected:ProviderChoice[],modelId?:string){
+  const current=library.value;
+  if(!current.profiles.length)return defaultProfileSettings(connected,modelId);
+  const existing=assignedProfile(current,'player')?.settings??assignedProfile(current,'opponent')?.settings??current.profiles[0]?.settings;
+  if(existing&&readiness(existing,catalogState)==='ready')return existing;
+  return defaultProfileSettings(connected)??defaultProfileSettings(catalogState.filter(p=>p.configured))??existing;
+}
 function refreshSetup(providerId?:string,modelId?:string){
   const task=catalogWrites.then(async()=>{
     catalogState=(await providerCatalog(models,hasSavedCredentials)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
-    if(library.value.profiles.length||library.warning&&!modelId)return;
+    if(library.warning&&!modelId)return;
     const connected=catalogState.filter(p=>p.configured&&(!providerId||p.id===providerId));
-    const seeded=starterProfiles(connected,modelId);
-    if(seeded){
-      await library.change({revision:library.value.revision,seedProfiles:seeded});return;
+    const base=syncBaseSettings(connected,modelId);
+    if(base||library.value.profiles.length){
+      await library.syncBuiltIns(base);return;
     }
     if(modelId)throw new ProfileError(connected.length?'Choose an available model.':'Connect the provider first.');
   }).then(restoreTeamsBeforeMission);catalogWrites=task.catch(()=>{});return task;
@@ -607,10 +614,7 @@ const listener=createServer(async(req,res)=>{
           if(input.action==='initialize'){
             if(typeof input.provider!=='string'||!input.provider||typeof input.model!=='string'||!input.model)throw new ProfileError('Choose a provider and an available model.');
             await refreshSetup(input.provider,input.model);json(library.value);
-          }else if('seedProfiles' in input){
-            throw new ProfileError('Starter profiles are managed automatically.');
-          }
-           else {const updated=await library.change(input);restoreTeamsBeforeMission();json(updated);}
+          }else {const updated=await library.change(input);restoreTeamsBeforeMission();json(updated);}
         }else if(input.action==='save_endpoint'){
           const result=await endpoints.save(input);await refreshSetup(result.provider);json(result);
         }else if(input.action==='azure_config'){

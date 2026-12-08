@@ -1,25 +1,56 @@
-import {defaults,type Choice,type NamedProfile,type Settings,type ProviderChoice} from './settings.ts';
+import {builtInKeyForProfile,defaults,withRoleInstructions,type Choice,type Library,type NamedProfile,type ProviderChoice,type RoleInstructions,type Settings} from './settings.ts';
+
+export type BuiltInPreset={
+  readonly key:string;
+  readonly name:string;
+  readonly instructions:RoleInstructions;
+  /** Hashes of earlier shipped instructions before built-in tracking existed, so unedited copies still update. */
+  readonly legacyInstructionHashes?:readonly string[];
+};
+
+const emptyInstructions:RoleInstructions={theater:'',fleet:'',strike:'',submarine:''};
+function presetInstructions(instructions:Partial<RoleInstructions>):RoleInstructions{
+  return {...emptyInstructions,...instructions};
+}
 
 /**
- * Starter doctrine presets for Theater commander, grounded in naval command theory:
+ * Built-in doctrine presets synced into the profile library, grounded in naval command theory:
  * - Aggressive: Wayne Hughes ("attack effectively first"), Halsey's offensive tempo, forward scouting & decisive salvo.
  * - Balanced: default mission-command equilibrium.
  * - Cautious: Nimitz/Spruance ("principle of calculated risk"), Corbett & Woodward (force preservation, layered defense, withdraw threatened/damaged units).
+ *
+ * Updating a preset's instructions here refreshes existing installations unless the user edited that profile's instructions.
  */
-export const starterPresets=[
+export const defaultBuiltInKey='balanced';
+export const builtInPresets:readonly BuiltInPreset[]=[
   {
+    key:'aggressive',
     name:'Aggressive',
-    theaterInstructions:"Command with an offensive, attack-effectively-first posture. Push reconnaissance forward early to locate the enemy's main strike force, then seize the initiative with prompt, concentrated strikes before the opponent can launch. Weight flight-deck sorties and task-group assignments toward offensive strike, forward intercept, and pursuit while keeping defensive screens lean. Accept higher tactical risk and unit attrition to destroy decisive enemy threats and press damaged forces, without abandoning binding mission objectives.",
+    instructions:presetInstructions({
+      theater:"Command with an offensive, attack-effectively-first posture. Push reconnaissance forward early to locate the enemy's main strike force, then seize the initiative with prompt, concentrated strikes before the opponent can launch. Weight flight-deck sorties and task-group assignments toward offensive strike, forward intercept, and pursuit while keeping defensive screens lean. Accept higher tactical risk and unit attrition to destroy decisive enemy threats and press damaged forces, without abandoning binding mission objectives.",
+    }),
+    legacyInstructionHashes:['c0a4384e566ad2fe9f7af0ba53ca8e4fee0301754b575080d2e74eaab230b7ee'],
   },
   {
+    key:'balanced',
     name:'Balanced',
-    theaterInstructions:'',
+    instructions:presetInstructions({}),
+    legacyInstructionHashes:['695e6e3a76cac61b0f75de2833be51173e4a6aec9dff8d19d10612772bd16b32'],
   },
   {
+    key:'cautious',
     name:'Cautious',
-    theaterInstructions:'Command by the principle of calculated risk: avoid exposing carriers, flagships, and mission-essential units without a clear prospect of inflicting decisively greater damage. Establish layered early warning, CAP, ASW screening, and disciplined EMCON before committing major forces. Favor standoff strikes, submarines, and favorable-range attrition over close engagements, keep a defensive reserve, and withdraw threatened or heavily damaged units rather than trading them. Never uncover a vital objective to chase uncertain targets of opportunity.',
+    instructions:presetInstructions({
+      theater:'Command by the principle of calculated risk: avoid exposing carriers, flagships, and mission-essential units without a clear prospect of inflicting decisively greater damage. Establish layered early warning, CAP, ASW screening, and disciplined EMCON before committing major forces. Favor standoff strikes, submarines, and favorable-range attrition over close engagements, keep a defensive reserve, and withdraw threatened or heavily damaged units rather than trading them. Never uncover a vital objective to chase uncertain targets of opportunity.',
+    }),
+    legacyInstructionHashes:['7487c72f1c3d8cc9478bd0fd650e4bfe8bf7ba72be012ceca9e262eb8cf4a3cc'],
   },
-] as const;
+];
+export const starterPresets=builtInPresets;
+export function builtInPresetForProfile(library:Library,id:string|undefined,presets:readonly BuiltInPreset[]=builtInPresets){
+  const key=builtInKeyForProfile(library,id);
+  return key?presets.find(p=>p.key===key):undefined;
+}
 
 /** Local /models lists can include services that don't accept chat completions. */
 export function suggestModel(models:Choice[]){
@@ -52,17 +83,11 @@ export function defaultProfileSettings(providers:ProviderChoice[],modelId?:strin
 export function starterProfiles(providers:ProviderChoice[],modelId?:string):{profiles:NamedProfile[];assignedId:string}|undefined{
   const base=defaultProfileSettings(providers,modelId);
   if(!base)return;
-  const profiles:NamedProfile[]=starterPresets.map(preset=>({
+  const profiles:NamedProfile[]=builtInPresets.map(preset=>({
     id:crypto.randomUUID(),
     name:preset.name,
-    settings:{
-      ...base,
-      theater:{...base.theater,instructions:preset.theaterInstructions},
-      fleet:{...base.fleet},
-      strike:{...base.strike},
-      submarine:{...base.submarine},
-    },
+    settings:withRoleInstructions(base,preset.instructions),
   }));
-  const balanced=profiles.find(p=>p.name==='Balanced')??profiles[0];
+  const balanced=profiles.find((_,index)=>builtInPresets[index].key===defaultBuiltInKey)??profiles[0];
   return {profiles,assignedId:balanced.id};
 }
