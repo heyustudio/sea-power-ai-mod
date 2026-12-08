@@ -56,6 +56,7 @@ public static class LoopbackTransportChecks
             catch (InvalidOperationException) {Check(true,"no automatic reconnect");}
         }
         LargeFrames();
+        CompressedWireDelta();
         Console.WriteLine("Managed transport invariants passed: "+assertions+" (no game/model/external network).");
     }
 
@@ -127,6 +128,88 @@ public static class LoopbackTransportChecks
         Check(head[4]==(byte)WireKind.Feedback && Read(BinaryPrimitives.ReadInt32BigEndian(head)-1).AsSpan().SequenceEqual(command),
             "managed sender preserves large receipt bytes");
         client.RequestStop();Check(client.WaitForStop(5000) && client.FailureReason==null,"large-frame loopback drains and stops");
+    }
+
+    private static void CompressedWireDelta()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var carrier=new SeaPower.Vessel();
+        var jet=new SeaPower.Aircraft {_isInFlight=true};
+        jet.Ap._presetAltitudes=new[]{300f,3000f};
+        side._taskforceUnits.Add(carrier);side._taskforceUnits.Add(jet);
+        var nativeDeck=new SeaPower.DeckQueueFixture();
+        var f14=new SeaPower.VehicleTypeOnBoard("usn_f-14a","F-14A",4);
+        nativeDeck._vehiclesOnBoard.Add(f14);
+        carrier._obp._flightDeck=nativeDeck;carrier._obp._unitRoles.Add(SeaPower.DeckRole.Carrier);
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"wire-delta",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+        var nav=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        var orders=new NativeCompanionOrders(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,orders.CanBootstrap),"arm compressed wire-delta fixture");
+        var broker=new SurfaceCommandBroker(nav);
+        using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+        var key=RandomNumberGenerator.GetBytes(32);
+        using var publisher=new SurfaceBridgePublisher(((IPEndPoint)listener.LocalEndpoint).Port,key,broker,()=>100,compressObservations:true);
+        using var deadline=new CancellationTokenSource(5000);
+        using var peer=listener.AcceptTcpClientAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
+        peer.ReceiveTimeout=5000;peer.SendTimeout=5000;
+        using var stream=peer.GetStream();
+        byte[] Read(int count){var bytes=new byte[count];stream.ReadExactly(bytes);return bytes;}
+        byte[] magic={83,80,65,73,0,1};var server=RandomNumberGenerator.GetBytes(32);
+        stream.Write(magic);stream.Write(server);
+        var proof=Read(64);
+        byte[] Mac(string role)
+        {
+            using var mac=IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256,key);
+            mac.AppendData(magic);mac.AppendData(Encoding.ASCII.GetBytes(role));mac.AppendData(server);mac.AppendData(proof.AsSpan(0,32));
+            return mac.GetHashAndReset();
+        }
+        Check(proof.AsSpan(32).SequenceEqual(Mac("adapter")),"compressed wire publisher authenticates");
+        stream.Write(Mac("service"));
+        var ev1=new BattlefieldEvent {Sequence=1,Kind="weapon_launched",SimulationSeconds=31,LauncherId="actor-1",WeaponName="RIM-7M"};
+        var ev2=new BattlefieldEvent {Sequence=2,Kind="own_unit_hit",SimulationSeconds=32,ActorId="actor-1"};
+        PlayerCapture Capture(long wall,double sim,BattlefieldEvent[] events)
+        {
+            SeaPower.GameTime.missionElapsedTime=sim;
+            var cap=source.Capture(wall);
+            orders.Project(cap.Observation!,nav);
+            cap.Observation!.BattlefieldEvents=events;
+            return cap;
+        }
+        ObservationEnvelope ReadObs()
+        {
+            while (true)
+            {
+                var head=Read(5);var body=Read(BinaryPrimitives.ReadInt32BigEndian(head)-1);
+                if (head[4]==(byte)WireKind.Profile) continue;
+                Check(head[4]==(byte)WireKind.CompressedObservation,"expected compressed observation frame");
+                using var gzip=new GZipStream(new MemoryStream(body),CompressionMode.Decompress);
+                using var expanded=new MemoryStream();gzip.CopyTo(expanded);
+                return ContractJson.Decode<ObservationEnvelope>(expanded.ToArray());
+            }
+        }
+        var c1=Capture(100,31,new[]{ev1});
+        publisher.Publish(c1);
+        var r1=ReadObs();
+        Check(r1.OwnUnits[0].TacticalState!.Aircraft is {Length:1} && !r1.OwnUnits[0].TacticalState!.AircraftUnchanged &&
+            r1.OwnUnits[1].TacticalState!.VerticalPresets is {Length:>0} && r1.BattlefieldEvents is {Length:1},"frame 1 sends full aircraft, presets, and events");
+
+        var c2=Capture(200,32,new[]{ev1,ev2});
+        publisher.Publish(c2);
+        var r2=ReadObs();
+        Check(r2.OwnUnits[0].TacticalState!.Aircraft==null && r2.OwnUnits[0].TacticalState!.AircraftUnchanged &&
+            r2.OwnUnits[1].TacticalState!.VerticalPresets==null && r2.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
+            r2.BattlefieldEvents is [{Sequence:2}],"frame 2 elides unchanged aircraft/presets and sends only new battlefield event");
+        Check(c2.Observation!.OwnUnits[0].TacticalState!.Aircraft!=null && c2.Observation.BattlefieldEvents!.Length==2,"original observation retained by broker is not mutated");
+
+        f14.Numbers=2;f14.Squadrons[0].Numbers=2;
+        var c3=Capture(300,33,new[]{ev1,ev2});
+        publisher.Publish(c3);
+        var r3=ReadObs();
+        Check(r3.OwnUnits[0].TacticalState!.Aircraft is [{Count:2}] && !r3.OwnUnits[0].TacticalState!.AircraftUnchanged &&
+            r3.OwnUnits[1].TacticalState!.VerticalPresets==null && r3.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
+            r3.BattlefieldEvents is {Length:0},"frame 3 re-emits changed aircraft stock and emits zero duplicate events");
+        publisher.Complete();
     }
 
     public static int Probe()

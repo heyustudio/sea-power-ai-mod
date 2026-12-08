@@ -609,8 +609,10 @@ public static class ContractValidation
                         if(fit==null || fit.MaxLaunchCount is int max && (max is <1 or >16 || max>type.Count ||
                             type.MaxLaunchCount==null || max>type.MaxLaunchCount || fit.Available!=true))return "invalid_loadout_launch_count";
                 }
-            if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>3 ||
-                Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire")))) return "invalid_critical_effects";
+            if (unit.TacticalState?.AircraftUnchanged==true && unit.TacticalState.Aircraft!=null) return "invalid_aircraft_unchanged";
+            if (unit.TacticalState?.VerticalPresetsUnchanged==true && unit.TacticalState.VerticalPresets!=null) return "invalid_vertical_presets_unchanged";
+            if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>4 ||
+                Array.Exists(effects,e=>e is not ("immobile" or "sinking" or "severe_fire" or "flight_deck_inoperable")))) return "invalid_critical_effects";
             if (unit.SurfaceWeapons!=null)
             {
                 var inventory=unit.SurfaceWeapons;

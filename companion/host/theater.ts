@@ -51,6 +51,52 @@ const theaterOpeningSimS=30;
 const theaterContactSettleSimS=15;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
+const readOnlyTools=new Set(['read_report','read_changes','contact_info','lookup_reference','read_fuel_range','preview_engagement_range','sample_terrain']);
+const staticEventUnitKeys=new Set([
+  'vertical_presets','available_actions','doctrine_choices','emcon_choices','snorkel_choices','sonobuoy_mode_choices',
+  'can_set_silent_running','can_set_doctrine','can_set_emcon','can_radio_identify','can_mark_contact','can_visual_identify',
+  'can_cancel_action','can_jam','can_tanker','can_receive_fuel','maximum_speed_knots','navigation_scope','speed_scope',
+  'engage_contact','resolved_auto_engagement','native_waypoint_options',
+]);
+const sensorMapKeys=['sensor_power','radar_roles','sonar_modes','towed_arrays'] as const;
+const weaponMetaKeys=['weapon_type','target_roles','accepts_point','reference_range_nmi','reference_aa_range_nmi','also_air_defense','gun_window_sim_s'] as const;
+function compactEventUnit(full:Row,baseline?:Row):Row{
+  if(!baseline)return full;
+  const out:Row={};
+  for(const [key,value] of Object.entries(full)){
+    if(staticEventUnitKeys.has(key)){
+      if(JSON.stringify(value)!==JSON.stringify(baseline[key]))out[key]=value;
+      continue;
+    }
+    if(key==='weapons'&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline.weapons&&typeof baseline.weapons==='object'){
+      const baseWeapons=baseline.weapons as Record<string,Row>;
+      const compact:Record<string,Row>={};
+      for(const [wid,w] of Object.entries(value as Record<string,Row>)){
+        const bw=baseWeapons[wid];
+        if(bw&&weaponMetaKeys.every(m=>JSON.stringify(w[m])===JSON.stringify(bw[m]))){
+          compact[wid]={label:w.label,available_rounds:w.available_rounds,...(w.ready_to_launch===false?{ready_to_launch:false}:{})};
+        }else compact[wid]=w;
+      }
+      if(Object.keys(compact).length)out.weapons=compact;
+      continue;
+    }
+    if((sensorMapKeys as readonly string[]).includes(key)&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
+      const baseMap=baseline[key] as Record<string,Row>;
+      const compact:Record<string,unknown>={};
+      for(const [sid,entry] of Object.entries(value as Record<string,Row>)){
+        const prev=baseMap[sid];
+        if(prev&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)&&
+          entry.minimum_deploy_knots===prev.minimum_deploy_knots&&entry.maximum_deploy_knots===prev.maximum_deploy_knots&&entry.maximum_depth_ft===prev.maximum_depth_ft){
+          compact[sid]=entry.observed_power??entry.observed_mode??entry.state??null;
+        }else compact[sid]=entry;
+      }
+      if(Object.keys(compact).length)out[key]=compact;
+      continue;
+    }
+    out[key]=value;
+  }
+  return out;
+}
 const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
 const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
 const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
@@ -209,7 +255,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const lastAnswer=new Map<ConversationId,EntryId>();
   const queuedWarnings=new Map<ConversationId,symbol>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
-  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void){
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,scheduled=false){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
     function finishPlacement(next:'placed'|'not placed'){
@@ -240,6 +286,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
+      if(c.id!==root.id&&playing(epoch)){
+        const acted=(answer?.model??[]).some(m=>m.role==='assistant'&&m.content.some(b=>b.type==='toolCall'&&!readOnlyTools.has(b.name)));
+        const base=reviewInterval(roleFor(c.id));
+        if(acted)clock.resetNoop(c.id,wallSeconds(),base);
+        else if(scheduled)clock.recordNoop(c.id,base);
+      }
       const report=answer?.model?.at(-1);
       if(playing(epoch)&&report?.role==='assistant'&&report.stopReason==='stop'){
         live.reportCommanderTraffic(session,thread,report.content.filter(b=>b.type==='text').map(b=>b.text).join('\n'));
@@ -260,6 +312,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const owner=c.id===root.id?undefined:thread;
       missionEvents.acknowledgeWarnings(warnings,owner);
       missionEvents.acknowledgeHits(hits,owner);
+      if(c.id!==root.id&&!details?.scheduled)clock.resetNoop(c.id,wallSeconds(),reviewInterval(roleFor(c.id)));
       release();details?.placed?.();
       if(details?.radioText!==undefined&&playing(epoch))live.reportCommanderTraffic(session,sender,details.radioText,thread);
     };
@@ -278,9 +331,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(duplicate){settleTurn(c.id);return receipt;}
       if(placement==='placed')placed();
       if(message?.replaces_submission!==undefined)record('agent_prompt_status','',{submission:message.replaces_submission,placement:'superseded',superseded_by:submitted.id},thread);
-      const assignedRole=roleFor(c.id),config=resolveProfile(settings,assignedRole);record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),role:assignedRole,model:config.model,effort:config.effort,
-        ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:config.reviewIntervalSeconds}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
-      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release);return receipt;
+      const assignedRole=roleFor(c.id),config=resolveProfile(settings,assignedRole);
+      const effectiveReviewInterval=c.id===root.id?config.reviewIntervalSeconds:clock.backoffInterval(c.id,config.reviewIntervalSeconds);
+      record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),role:assignedRole,model:config.model,effort:config.effort,
+        ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:effectiveReviewInterval}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
+      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release,details?.scheduled===true);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
   function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>){
@@ -346,7 +401,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous)cursors.set(id,c);}};
   }
-  function eventContext(s:Row,all:Assignment[],triggers:MissionEvent[],deferred:MissionEvent[],group?:Assignment){
+  function eventContext(recipientId:ConversationId,s:Row,all:Assignment[],triggers:MissionEvent[],deferred:MissionEvent[],group?:Assignment){
     const rawUnits=new Map<string,Row>((s.own_units??[]).map((u:Row)=>[u.actor_id,u]));
     const delegated=new Set(all.flatMap(g=>g.actors));
     const unitIds=new Set<string>(group?.actors??[]);
@@ -387,8 +442,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
     }
     const owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
-    // Event context keeps flight decks summarized so carrier takeoff/landing notices stay compact.
-    const units=Object.fromEntries(activeUnitList.map(raw=>[raw.actor_id,projectSharedUnit(raw,projectPlayerUnit(raw,false,true),owners)]));
+    const cursor=cursors.get(recipientId),scopeKey=readScopeKey(s);
+    // Event context keeps flight decks summarized and omits unchanged static schemas already in the conversation's baseline.
+    const units=Object.fromEntries(activeUnitList.map(raw=>{
+      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,true),owners);
+      return [raw.actor_id,compactEventUnit(full,cursor?.knownUnit(scopeKey,raw.actor_id))];
+    }));
     const relevantContacts=trackIds.size?(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id)):[];
     const contacts=relevantContacts.length?contactsByTrack(relevantContacts,s.simulation_s,c=>live.contactHistory.motion.read(s,c)):{};
     const actors=activeUnitList.length?[...unitIds]:[];
@@ -1062,8 +1121,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             // Full reports advance the cursor on scheduled reviews and recovery; event-only wakes carry only scoped event context.
             const includeReport=routine||gap||!cursors.has(id);
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;
-            const scoped=includeReport?undefined:eventContext(s,roster,eligible,deferred,group);
+            const scoped=includeReport?undefined:eventContext(id,s,roster,eligible,deferred,group);
             const packet=gap?{...missionEvents.recoveryFacts(cursor,group?.name),...update?.packet}:(update?.packet??scoped);
+            const effectiveInterval=isTheater?interval:clock.backoffInterval(id,interval);
             const receipt=await deliver(c,name,reviewPrompt(isTheater,routine,eligible,packet,deferred,reviewMode),eligible.length?`event-${id}-${s.snapshot_sequence}-${latest}`:`review-${id}-${s.snapshot_sequence}`,
               eligible.length?'Game events':'Review clock',epoch,{triggers:eligible.length?eligible:undefined,scheduled:routine,placed:()=>{
                 if(!playing(epoch))return;
@@ -1072,7 +1132,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
                 if(isTheater)missionEvents.theaterDigest.delivered(eligible,s.simulation_s);
                 eventCursors.set(id,latest);
                 const placedAt=wallSeconds();
-                if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,interval,s.simulation_s,baseReviewInterval,activeCount);
+                if(operational&&includeReport&&clock.generation===generation)clock.schedule(id,placedAt,effectiveInterval,s.simulation_s,baseReviewInterval,activeCount);
               }});
             if(!playing(epoch))break;
             if(routine&&clock.generation===generation&&(receipt.placement==='placed'||receipt.placement==='queued'))

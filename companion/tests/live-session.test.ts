@@ -7,7 +7,9 @@ import {dirname,join} from 'node:path';
 import {LiveSession,missionStarted} from '../host/live.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 import {compactRecording} from '../host/replay-files.ts';
-import {indexTrace} from '../shared/replay.ts';
+import {indexTrace,snapshotPlot} from '../shared/replay.ts';
+import {unitInventory} from '../shared/unit-inventory.ts';
+import {trackInspection} from '../shared/track-inspection.ts';
 
 test('a populated native observation at the stock briefing is not permission to start the commander',()=>{
   const preview={session_id:'match-a',scene_generation:4,simulation_s:0,simulation_rate:0,own_units:[{actor_id:'A'}]};
@@ -235,5 +237,82 @@ test('campaign missions sync staged title, description and XML briefing before r
     assert.equal(header?.title,'UK01 - Operation Paraquet');
     assert.equal(header?.description,'Retake South Georgia.');
     assert.match(header?.briefing??'',/OPERATION ORDER 2\/82/);
+  }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('wire delta rehydration restores unchanged aircraft/presets in memory and trims duplicate events/static bloat on disk',{timeout:5000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-wire-trim-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);
+  try{
+    const stock=[{aircraft_id:'usn_f-14a',name:'F-14A',count:4,max_launch_count:4,loadouts:[
+      {loadout_id:'loadout-0',name:'CAP',available:true,max_launch_count:4,stores:[{reference_id:'ammunition:usn_aim-54a',rounds_per_aircraft:4}]},
+    ]}];
+    const presets=[{preset_id:'height-0',feet:1000},{preset_id:'height-1',feet:30000}];
+    const carrierBase=(unchanged:boolean)=>({
+      actor_id:'actor-1',kind:1,identity:{display_name:'Nimitz CVN-68',class_label:'Nimitz'},
+      position:{latitude_deg:40,longitude_deg:170},speed_knots:20,maximum_speed_knots:32,
+      navigation:{availability:2},maximum_waypoints:8,speed:{availability:2},
+      surface_weapons:{known:true,reason_code:'ok',remaining_request_budget:7,entries:[
+        {weapon_id:'w-1',label:'RIM-7M',available_rounds:24,weapon_type:'Missile',target_roles:'AAW',accepts_point:false,reference_range_nmi:10},
+      ]},
+      platform_controls:{command_speed_knots:20,activity:'Navigate',settings:[
+        {setting_id:'emcon',label:'EMCON',value:'on',choices:['on','off']},
+        {setting_id:'radar-air-search',label:'Air',value:'off',choices:['on','off']},
+        {setting_id:'sensor-1',label:'SPS-48',value:'off',choices:['on','off'],covered_by_sensor_group:true},
+      ]},
+      tactical_state:{damage_state:'undamaged',critical_effects:[],doctrine:'tight',heading_deg:128,
+        native_actions:['launch_aircraft','set_doctrine'],
+        ...(unchanged?{aircraft_unchanged:true}:{aircraft:stock}),
+        flight_deck:{deck_kind:'carrier',pending_count:0,launch_task_count:0,landing_in_progress:false,owned_pending:[],pending_groups:[]}},
+    });
+    const jetBase=(unchanged:boolean)=>({
+      actor_id:'actor-2',kind:3,identity:{display_name:'Fast Eagle 1',class_label:'F-14A'},
+      position:{latitude_deg:40.2,longitude_deg:170.1},speed_knots:450,maximum_speed_knots:920,
+      tactical_state:{damage_state:'undamaged',critical_effects:[],height_m:9144,fuel_remaining_pct:80,
+        native_actions:['set_height','cancel_rtb'],
+        ...(unchanged?{vertical_presets_unchanged:true}:{vertical_presets:presets})},
+    });
+    const ev1={sequence:1,kind:'weapon_launched',launcher_id:'actor-1',weapon_name:'RIM-7M',simulation_s:1};
+    const ev2={sequence:2,kind:'own_unit_hit',actor_id:'actor-1',simulation_s:2};
+    await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
+      snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      own_units:[carrierBase(false),jetBase(false)],battlefield_events:[ev1]});
+    // Second frame sends delta events only + unchanged flags for aircraft & vertical_presets.
+    await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
+      snapshot_sequence:2,simulation_s:2,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      own_units:[carrierBase(true),jetBase(true)],battlefield_events:[ev2]});
+    // Live in-memory snapshot is fully rehydrated with rolling event window and full stock/presets!
+    assert.deepEqual(live.snapshot?.own_units[0].tactical_state.aircraft,stock);
+    assert.equal(live.snapshot?.own_units[0].tactical_state.aircraft_unchanged,undefined);
+    assert.deepEqual(live.snapshot?.own_units[1].tactical_state.vertical_presets,presets);
+    assert.deepEqual(live.snapshot?.battlefield_events,[ev1,ev2]);
+
+    const session=live.state.session!;
+    await live.close();
+    const raw=await readFile(join(dir,'matches',session+'.jsonl'),'utf8');
+    const snaps=raw.trim().split('\n').map(l=>JSON.parse(l)).filter(r=>Number.isFinite(r.snapshot_sequence));
+    assert.equal(snaps.length,2);
+    // Disk snapshots record only delta events, brief once per scene, and strip stores/static AI capability bloat.
+    assert.deepEqual(snaps[0].battlefield_events,[ev1]);
+    assert.deepEqual(snaps[1].battlefield_events,[ev2],'second disk snapshot records only new battlefield_events');
+    assert.ok(snaps[0].mission_briefing,'first snapshot keeps mission_briefing');
+    assert.equal(snaps[1].mission_briefing,undefined,'subsequent snapshots omit repeated mission_briefing');
+    assert.equal(snaps[1].own_units[0].navigation,undefined,'disk snapshot omits AI-only navigation envelope');
+    assert.equal(snaps[1].own_units[0].tactical_state.aircraft[0].loadouts[0].stores,undefined,'disk snapshot strips loadout stores[]');
+    assert.equal(snaps[1].own_units[1].tactical_state.vertical_presets,undefined,'disk snapshot omits vertical_presets');
+
+    // Replay readers (indexTrace, plotsFromSnapshot, unitInventory, trackInspection) work seamlessly on the trimmed disk snapshot!
+    const trace=await indexTrace(new Blob([raw]));
+    assert.equal(trace.snapshots.length,2);
+    const plots=snapshotPlot(snaps[1]);
+    assert.equal(plots.find(p=>p.id==='actor-1')?.label,'Nimitz CVN-68');
+    const inv=unitInventory(snaps[1],'actor-1');
+    assert.deepEqual(inv?.aircraft,[{name:'F-14A',count:4,loadouts:['CAP']}]);
+    assert.deepEqual(inv?.weapons,[{label:'RIM-7M',rounds:24,rangeNmi:10}]);
+    const insp1=trackInspection(snaps[1],'actor-1');
+    assert.equal(insp1?.kind==='unit'?insp1.emcon:undefined,'on');
+    assert.equal(insp1?.kind==='unit'?insp1.radars:undefined,'Air off');
+    const insp2=trackInspection(snaps[1],'actor-2');
+    assert.equal(insp2?.kind==='unit'?insp2.canCancelRtb:undefined,true);
   }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });

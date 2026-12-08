@@ -36,6 +36,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private WireMessage? blocked;
     private ObservationEnvelope? last;
     private string? profile;
+    private string? wireSession;
+    private long wireScene,lastSentEventSequence;
+    private readonly Dictionary<string,AircraftInventory[]> lastSentAircraft=new(StringComparer.Ordinal);
+    private readonly Dictionary<string,VerticalPreset[]> lastSentVerticalPresets=new(StringComparer.Ordinal);
+    private readonly HashSet<string> liveWireActors=new(StringComparer.Ordinal);
+    private readonly List<string> staleWireActors=new();
     private bool completed,disposed;
     public bool LinkFailed=>client.FailureReason!=null;
     public bool TransportStopped=>disposed;
@@ -155,11 +161,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
             if ((ContractValidation.Profile(declaration)??ContractValidation.Observation(row,true)) is string contractError)
                 throw new SurfaceBridgeContractException(contractError);
             WireMessage observation;
+            var wireRow=compressObservations ? PrepareCompressedWireRow(row) : row;
             try
             {
                 observation=compressObservations
                     ? WireMessage.FromWriter(WireKind.CompressedObservation,stream=>{
-                        using (var compressed=new GZipStream(stream,CompressionLevel.Fastest,true)) ContractJson.WriteValidated(compressed,row);
+                        using (var compressed=new GZipStream(stream,CompressionLevel.Fastest,true)) ContractJson.WriteValidated(compressed,wireRow);
                     },initialCapacity:32768)
                     : WireMessage.FromWriter(WireKind.Observation,stream=>ContractJson.WriteValidated(stream,row),initialCapacity:131072);
             }
@@ -188,6 +195,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                 profile=declaration.ProfileId;
             }
             if (!client.TryPublish(observation)) throw new InvalidDataException("surface_snapshot_closed");
+            if (compressObservations) CommitCompressedWireState(row);
             last=row;
         }
         else if (last!=null)
@@ -197,9 +205,124 @@ public sealed class SurfaceBridgePublisher : IDisposable
             if (ContractValidation.Invalidation(barrier) is string error) throw new SurfaceBridgeContractException(error);
             if (!client.TryPublish(WireMessage.FromWriter(WireKind.Invalidate,stream=>ContractJson.Write(stream,barrier))))
                 throw new InvalidDataException("surface_invalidation_backpressure");
+            ResetCompressedWireState();
             last=null;
         }
         Pump();
+    }
+    private void ResetCompressedWireState()
+    {
+        wireSession=null;wireScene=0;lastSentEventSequence=0;
+        lastSentAircraft.Clear();lastSentVerticalPresets.Clear();
+    }
+    private ObservationEnvelope PrepareCompressedWireRow(ObservationEnvelope row)
+    {
+        if (last==null || last.SimulationSeconds<=0 || row.SimulationSeconds<=0 ||
+            wireSession!=row.SessionId || wireScene!=row.SceneGeneration)
+            return row;
+        BattlefieldEvent[]? trimmedEvents=row.BattlefieldEvents;
+        bool eventsTrimmed=false;
+        if (trimmedEvents is {Length:>0})
+        {
+            int count=0;
+            for (int i=0;i<trimmedEvents.Length;i++) if (trimmedEvents[i].Sequence>lastSentEventSequence) count++;
+            if (count<trimmedEvents.Length)
+            {
+                eventsTrimmed=true;
+                if (count==0) trimmedEvents=Array.Empty<BattlefieldEvent>();
+                else
+                {
+                    var next=new BattlefieldEvent[count];int p=0;
+                    for (int i=0;i<trimmedEvents.Length;i++) if (trimmedEvents[i].Sequence>lastSentEventSequence) next[p++]=trimmedEvents[i];
+                    trimmedEvents=next;
+                }
+            }
+        }
+        OwnUnitObservation[]? trimmedUnits=null;
+        for (int i=0;i<row.OwnUnits.Length;i++)
+        {
+            var unit=row.OwnUnits[i];
+            var ts=unit.TacticalState;
+            if (ts==null) continue;
+            bool sameAir=ts.Aircraft!=null && lastSentAircraft.TryGetValue(unit.ActorId,out var prevAir) && SameAircraft(prevAir,ts.Aircraft);
+            bool sameVert=ts.VerticalPresets!=null && lastSentVerticalPresets.TryGetValue(unit.ActorId,out var prevVert) && SameVerticalPresets(prevVert,ts.VerticalPresets);
+            if (!sameAir && !sameVert) continue;
+            if (trimmedUnits==null) {trimmedUnits=new OwnUnitObservation[row.OwnUnits.Length];Array.Copy(row.OwnUnits,trimmedUnits,row.OwnUnits.Length);}
+            var copyUnit=unit.ShallowCopy();
+            var copyState=ts.ShallowCopy();
+            if (sameAir) {copyState.Aircraft=null;copyState.AircraftUnchanged=true;}
+            if (sameVert) {copyState.VerticalPresets=null;copyState.VerticalPresetsUnchanged=true;}
+            copyUnit.TacticalState=copyState;
+            trimmedUnits[i]=copyUnit;
+        }
+        if (!eventsTrimmed && trimmedUnits==null) return row;
+        var copy=row.ShallowCopy();
+        if (eventsTrimmed) copy.BattlefieldEvents=trimmedEvents;
+        if (trimmedUnits!=null) copy.OwnUnits=trimmedUnits;
+        return copy;
+    }
+    private void CommitCompressedWireState(ObservationEnvelope row)
+    {
+        if (row.SimulationSeconds<=0) return;
+        if (wireSession!=row.SessionId || wireScene!=row.SceneGeneration)
+        {
+            ResetCompressedWireState();
+            wireSession=row.SessionId;wireScene=row.SceneGeneration;
+        }
+        if (row.BattlefieldEvents is {Length:>0} evs)
+            for (int i=0;i<evs.Length;i++) if (evs[i].Sequence>lastSentEventSequence) lastSentEventSequence=evs[i].Sequence;
+        liveWireActors.Clear();
+        for (int i=0;i<row.OwnUnits.Length;i++)
+        {
+            var unit=row.OwnUnits[i];
+            liveWireActors.Add(unit.ActorId);
+            if (unit.TacticalState?.Aircraft is { } air) lastSentAircraft[unit.ActorId]=air;
+            else lastSentAircraft.Remove(unit.ActorId);
+            if (unit.TacticalState?.VerticalPresets is { } vert) lastSentVerticalPresets[unit.ActorId]=vert;
+            else lastSentVerticalPresets.Remove(unit.ActorId);
+        }
+        if (lastSentAircraft.Count>liveWireActors.Count)
+        {
+            staleWireActors.Clear();
+            foreach (string id in lastSentAircraft.Keys) if (!liveWireActors.Contains(id)) staleWireActors.Add(id);
+            for (int i=0;i<staleWireActors.Count;i++) lastSentAircraft.Remove(staleWireActors[i]);
+        }
+        if (lastSentVerticalPresets.Count>liveWireActors.Count)
+        {
+            staleWireActors.Clear();
+            foreach (string id in lastSentVerticalPresets.Keys) if (!liveWireActors.Contains(id)) staleWireActors.Add(id);
+            for (int i=0;i<staleWireActors.Count;i++) lastSentVerticalPresets.Remove(staleWireActors[i]);
+        }
+    }
+    private static bool SameAircraft(AircraftInventory[] a,AircraftInventory[] b)
+    {
+        if (ReferenceEquals(a,b)) return true;
+        if (a.Length!=b.Length) return false;
+        for (int i=0;i<a.Length;i++)
+        {
+            var x=a[i];var y=b[i];
+            if (x.AircraftId!=y.AircraftId || x.Name!=y.Name || x.Count!=y.Count || x.MaxLaunchCount!=y.MaxLaunchCount || x.Loadouts.Length!=y.Loadouts.Length) return false;
+            for (int j=0;j<x.Loadouts.Length;j++)
+            {
+                var lx=x.Loadouts[j];var ly=y.Loadouts[j];
+                if (lx.LoadoutId!=ly.LoadoutId || lx.Name!=ly.Name || lx.Available!=ly.Available || lx.MaxLaunchCount!=ly.MaxLaunchCount) return false;
+                if (!ReferenceEquals(lx.Stores,ly.Stores))
+                {
+                    if (lx.Stores==null || ly.Stores==null || lx.Stores.Length!=ly.Stores.Length) return false;
+                    for (int k=0;k<lx.Stores.Length;k++)
+                        if (lx.Stores[k].ReferenceId!=ly.Stores[k].ReferenceId || lx.Stores[k].RoundsPerAircraft!=ly.Stores[k].RoundsPerAircraft) return false;
+                }
+            }
+        }
+        return true;
+    }
+    private static bool SameVerticalPresets(VerticalPreset[] a,VerticalPreset[] b)
+    {
+        if (ReferenceEquals(a,b)) return true;
+        if (a.Length!=b.Length) return false;
+        for (int i=0;i<a.Length;i++)
+            if (a[i].PresetId!=b[i].PresetId || a[i].Feet!=b[i].Feet) return false;
+        return true;
     }
     public void Complete()
     {

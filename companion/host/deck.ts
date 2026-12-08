@@ -17,6 +17,8 @@ export function validateFlightDeckInput(a:Static<typeof flightDeckToolArgs>){
 }
 export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:string,count:number){
   const state=unit.tactical_state;
+  if(state?.flight_deck?.inoperable===true)throw Error('Flight deck is inoperable');
+  if(state?.flight_deck?.disabled_by_mission===true)throw Error('Flight deck is disabled by mission');
   if(!state?.native_actions?.includes('launch_aircraft'))throw Error('Standby launch is not currently available on this deck');
   const stock=state.aircraft?.find((a:Row)=>a.aircraft_id===aircraftId&&a.count>0);
   const fit=stock?.loadouts?.find((l:Row)=>l.loadout_id===loadoutId&&l.available===true);
@@ -39,17 +41,18 @@ export function forceRecoverableOnDeck(unit:Row,aircraftId:string):boolean {
   const aircraft=unit.tactical_state?.flight_deck?.force_recoverable_aircraft;
   return Array.isArray(aircraft)&&aircraft.includes(aircraftId);
 }
-export function deckReport(unit:Row,includeStores=false,summaryOnly=false){
+export function deckReport(unit:Row,includeStores=false,summaryOnly=false):{flight_deck?:Row}{
   const deck=unit.tactical_state?.flight_deck;if(!deck)return {};
+  const flags={...(deck.inoperable===true?{inoperable:true}:{}),...(deck.disabled_by_mission===true?{disabled_by_mission:true}:{}),...(deck.launches_disabled===true?{launches_disabled:true}:{})};
   if(summaryOnly){
     const stock=unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0);
     const standby_counts=stock?Object.fromEntries(stock.reduce((m:Map<string,number>,a:Row)=>{
       const label=String(a.name??a.aircraft_id);m.set(label,(m.get(label)??0)+a.count);return m;
     },new Map<string,number>())):null;
-    return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,
+    return {flight_deck:{deck_kind:deck.deck_kind??null,...flags,launch_task_count:deck.launch_task_count??null,
       landing_in_progress:deck.landing_in_progress??null,pending_group_count:deck.pending_groups?.length??0,standby_counts}};
   }
-  return {flight_deck:{deck_kind:deck.deck_kind??null,launch_task_count:deck.launch_task_count??null,landing_in_progress:deck.landing_in_progress??null,
+  return {flight_deck:{deck_kind:deck.deck_kind??null,...flags,launch_task_count:deck.launch_task_count??null,landing_in_progress:deck.landing_in_progress??null,
      can_authorize_prepared:unit.tactical_state.native_actions?.includes('launch_prepared_aircraft')===true,
     can_launch_standby:unit.tactical_state.native_actions?.includes('launch_aircraft')===true,
     standby_aircraft:unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0).map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,max_launch_count:a.max_launch_count??null,

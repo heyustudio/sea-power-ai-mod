@@ -216,6 +216,32 @@ namespace SeaPowerAi.Experiment.Tests
             cmd.SourceSnapshotSequence=Capture(1014).SnapshotSequence;cmd.CommandId="cancel-rtb";cmd.SettingId="cancel-rtb";
             ExpectCompletion(ContractJson.Encode(cmd),1015,"native_rtb_cancel_requested_check_observation");
             Check(blocker.CurrentOrder.Value.OrderType==SeaPower.Order.Type.None,"Cancel RTB clears the native order");
+
+            // Damaged/inoperable carrier flight deck reports critical effect and withdraws launch actions.
+            var jetType=new SeaPower.VehicleTypeOnBoard("f14","F-14A",2);
+            otherNativeDeck._vehiclesOnBoard.Add(jetType);
+            var healthyCarrier=Capture(1016).OwnUnits[2].TacticalState!;
+            Check(healthyCarrier.FlightDeck!.Inoperable==false &&
+                healthyCarrier.NativeActions!=null && Array.IndexOf(healthyCarrier.NativeActions,"launch_aircraft")>=0 &&
+                (healthyCarrier.CriticalEffects==null || Array.IndexOf(healthyCarrier.CriticalEffects,"flight_deck_inoperable")<0),
+                "healthy carrier deck advertises launch and no flight_deck_inoperable effect");
+            otherNativeDeck.Inoperable.Value=true;
+            var damagedObs=Capture(1017);
+            var damagedCarrier=damagedObs.OwnUnits[2].TacticalState!;
+            Check(ContractValidation.Observation(damagedObs,true)==null &&
+                damagedCarrier.FlightDeck!.Inoperable &&
+                damagedCarrier.CriticalEffects!=null && Array.IndexOf(damagedCarrier.CriticalEffects,"flight_deck_inoperable")>=0 &&
+                (damagedCarrier.NativeActions==null || Array.IndexOf(damagedCarrier.NativeActions,"launch_aircraft")<0),
+                "inoperable carrier deck emits flight_deck_inoperable critical effect and withdraws launch_aircraft");
+            otherNativeDeck.Inoperable.Value=false;
+            otherNativeDeck.DisabledByMission=true;
+            var missionDisabledObs=Capture(1018);
+            var missionDisabledCarrier=missionDisabledObs.OwnUnits[2].TacticalState!;
+            Check(ContractValidation.Observation(missionDisabledObs,true)==null &&
+                missionDisabledCarrier.FlightDeck!.DisabledByMission && !missionDisabledCarrier.FlightDeck.Inoperable &&
+                (missionDisabledCarrier.NativeActions==null || Array.IndexOf(missionDisabledCarrier.NativeActions,"launch_aircraft")<0),
+                "mission-disabled carrier deck sets disabled_by_mission and withdraws launch_aircraft");
+            otherNativeDeck.DisabledByMission=false;
         }
     }
 }
@@ -258,11 +284,15 @@ namespace SeaPower
         public VehicleTypeOnBoard(string id,string name,params int[] counts)
         {_fileName=id;DisplayName=name;foreach (int count in counts) {Numbers+=count;Squadrons.Add(new Squadron {Numbers=count});}}
     }
+    public sealed class DeckBoolProperty { public bool Value {get;set;} }
     public sealed class DeckQueueFixture
     {
         public List<object> FlightDeckTasks {get;}=new List<object>();
         public List<VehicleTypeOnBoard> _vehiclesOnBoard=new List<VehicleTypeOnBoard>();
         public bool LaunchesDisabled {get;set;}
+        public bool DisabledByMission {get;set;}
+        public DeckBoolProperty Inoperable {get;}=new DeckBoolProperty();
+        public bool IsDestroyed {get;set;}
         public List<object> _flightDeckTasksToRemove=new();
         public bool IgnoreAbort;
         public bool LandingInProgress {get;set;}

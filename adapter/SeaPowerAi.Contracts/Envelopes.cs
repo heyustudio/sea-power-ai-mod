@@ -211,6 +211,7 @@ public sealed class OwnUnitObservation : StrictMessage
     [DataMember(Name = "cancel_own_task", IsRequired = true)] public ActionCapability CancelOwnTask { get; set; } = new ActionCapability();
     [DataMember(Name = "owned_tasks_known", IsRequired = true)] public bool OwnedTasksKnown { get; set; }
     [DataMember(Name = "owned_tasks", IsRequired = true)] public OwnedTaskObservation[] OwnedTasks { get; set; } = Array.Empty<OwnedTaskObservation>();
+    public OwnUnitObservation ShallowCopy()=>(OwnUnitObservation)MemberwiseClone();
 }
 
 [DataContract]
@@ -401,6 +402,7 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name="own_weapons_in_flight",EmitDefaultValue=false)] public OwnWeaponInFlight[]? OwnWeaponsInFlight {get;set;}
     [DataMember(Name="battlefield_events",EmitDefaultValue=false)] public BattlefieldEvent[]? BattlefieldEvents {get;set;}
     [DataMember(Name="battlefield_events_degraded",EmitDefaultValue=false)] public bool BattlefieldEventsDegraded {get;set;}
+    public ObservationEnvelope ShallowCopy()=>(ObservationEnvelope)MemberwiseClone();
 }
 
 [DataContract]

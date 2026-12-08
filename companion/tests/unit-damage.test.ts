@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {MissionEvents} from '../host/mission-events.ts';
-import {reviewPrompt} from '../host/commander-prompts.ts';
+import {reviewPrompt,taskPolicy,theaterPolicy} from '../host/commander-prompts.ts';
+import {checkStandbySelection,deckReport} from '../host/deck.ts';
 import {playerReport} from '../host/theater.ts';
+import {unitInventory} from '../shared/unit-inventory.ts';
 import type {Row} from '../shared/replay.ts';
 
 test('pre-impact alerts follow their actor across handoffs until placed, including with Theater',()=>{
@@ -52,4 +54,44 @@ test('damage changes wake the owner and leader mobility loss reaches Theater',()
   assert.equal(report.damage_state,'light');assert.deepEqual(report.critical_effects,['immobile']);
   const unknown=playerReport({contacts:[],own_units:[{actor_id:'A'}]}).own_units[0];
   assert.equal(unknown.damage_state,'unknown');assert.equal(unknown.critical_effects,null);
+});
+
+test('flight_deck_inoperable wakes Theater even on a non-leader, alerts on repair, and blocks standby launch',()=>{
+  const events=new MissionEvents();
+  const carrier=(time:number,inoperable:boolean,band='undamaged'):Row=>({session_id:'link',scene_generation:1,
+    simulation_s:time,contacts:[],own_units:[{actor_id:'cvn',kind:1,formation_control:3,identity:{display_name:'USS Nimitz'},
+      tactical_state:{damage_state:band,critical_effects:inoperable?['flight_deck_inoperable']:[],is_leader:false,
+        native_actions:inoperable?[]:['launch_aircraft'],
+        aircraft:[{aircraft_id:'f14',name:'F-14A',count:4,max_launch_count:4,loadouts:[{loadout_id:'loadout-0',name:'CAP',available:true}]}],
+        flight_deck:{deck_kind:'carrier',inoperable,pending_count:0,launch_task_count:0,landing_in_progress:false,owned_pending:[],pending_groups:[]}}}]});
+  const owner=(id:string)=>id==='cvn',elsewhere=()=>false;
+  events.observe(carrier(1,false,'undamaged'),true);
+  const c1=events.cursor;
+  const hit=carrier(2,true,'moderate');
+  events.observe(hit,true);
+  const theaterHit=events.since(c1,elsewhere,true);
+  assert.equal(theaterHit.length,1);
+  assert.deepEqual(theaterHit[0].new_critical_effects,['flight_deck_inoperable']);
+  assert.deepEqual(events.since(c1,owner,false),theaterHit);
+
+  // Full and summary deck reports expose inoperable; standby launch selection rejects inoperable deck.
+  const unit=hit.own_units[0];
+  assert.equal(deckReport(unit,false,false).flight_deck?.inoperable,true);
+  assert.equal(deckReport(unit,false,true).flight_deck?.inoperable,true);
+  assert.equal(unitInventory(hit,'cvn')?.deck?.inoperable,true);
+  assert.throws(()=>checkStandbySelection(unit,'f14','loadout-0',2),/Flight deck is inoperable/);
+
+  // Repairing the flight deck clears flight_deck_inoperable and wakes Theater again even if damage band stays moderate.
+  const c2=events.cursor;
+  events.observe(carrier(3,false,'moderate'),true);
+  const restored=events.since(c2,elsewhere,true);
+  assert.equal(restored.length,1);
+  assert.deepEqual(restored[0].critical_effects,[]);
+  assert.deepEqual(restored[0].new_critical_effects,[]);
+  assert.equal(deckReport(carrier(3,false,'moderate').own_units[0],false,false).flight_deck?.inoperable,undefined);
+
+  // Prompts carry BDA discipline and inoperable flight deck guidance.
+  assert.match(theaterPolicy(),/contact_destroyed.*recent_contact_events.*weapon_hit/);
+  assert.match(taskPolicy('Strike','strike'),/contact_destroyed.*recent_contact_events.*weapon_hit/);
+  assert.match(theaterPolicy(),/flight_deck\.inoperable/);
 });

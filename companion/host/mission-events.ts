@@ -262,11 +262,12 @@ export class MissionEvents {
         const state=u.tactical_state,old=prior.tactical_state;
         const band=state?.damage_state,oldBand=old?.damage_state,effects=state?.critical_effects as string[]|undefined;
         const added=effects?.filter(e=>!old?.critical_effects?.includes(e))??[];
+        const deckRestored=old?.critical_effects?.includes('flight_deck_inoperable')===true&&!effects?.includes('flight_deck_inoperable');
         const changed=band!==undefined&&band!=='unknown'&&band!==oldBand&&
           (band!=='undamaged'||oldBand!==undefined&&oldBand!=='unknown');
-        if(!changed&&!added.length)continue;
+        if(!changed&&!added.length&&!deckRestored)continue;
         const leadership=state?.is_leader===true||u.formation_control===2||old?.is_leader===true||prior.formation_control===2;
-        const needsTheater=leadership&&added.some(e=>e==='immobile'||e==='sinking');
+        const needsTheater=(leadership&&added.some(e=>e==='immobile'||e==='sinking'))||added.includes('flight_deck_inoperable')||deckRestored;
         add({kind:'own_unit_damage_changed',simulation_s:at,actor_id:id,name,damage_state:band??'unknown',
           previous_damage_state:oldBand??'unknown',critical_effects:effects??null,new_critical_effects:added},{actors:[id],theater:needsTheater});
       }

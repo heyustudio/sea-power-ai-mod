@@ -35,6 +35,11 @@ function seedEvents(state:State){
 export class ReportCursor {
   private previous?:Previous;
   get sequence(){return this.previous?.sequence;}
+  knownUnit(scope:string,id:string):State|undefined{
+    if(!this.previous||this.previous.scope!==scope)return undefined;
+    const units=this.previous.state.units;
+    return object(units)&&object(units[id])?units[id]:undefined;
+  }
   fork(){const copy=new ReportCursor();copy.previous=this.previous;return copy;}
   next(scope:string,sequence:number,simulation_s:number,state:State,since?:number){
     // Exactly the same JSON representation that the recipient can reconstruct.

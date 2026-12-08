@@ -1,11 +1,14 @@
 export const defaultRoutineGapCapSeconds=20;
 export const defaultRoutineMinSimSeconds=30;
+export const maxNoopBackoffMultiplier=4;
+export const maxNoopBackoffIntervalSeconds=600;
 
-type Entry={nextWall:number;lastSim?:number};
+type Entry={nextWall:number;lastSim?:number;scheduledAt?:number;spacing?:number};
 
-/** Monotonic wall-time scheduler with staggered slots and a simulated-time progress floor. */
+/** Monotonic wall-time scheduler with staggered slots, simulated-time floor, and optional no-op backoff. */
 export class ReviewClock {
   private entries=new Map<number,Entry>();
+  private noopStreaks=new Map<number,number>();
   private firstEligibleWall?:number;
   private lastDispatchWall?:number;
   private resetCount=0;
@@ -23,6 +26,42 @@ export class ReviewClock {
   /** Minimum simulated time before another routine review fires (prevents spam when sim stalls). */
   minSimAdvance(interval:number){
     return Math.min(defaultRoutineMinSimSeconds,interval/2);
+  }
+
+  /** Effective review interval after consecutive no-op scheduled reviews (1x -> 1x -> 2x -> 4x, capped at 600s). */
+  backoffInterval(id:number,baseInterval:number){
+    const streak=this.noopStreaks.get(id)??0;
+    if(streak<2)return baseInterval;
+    const mult=streak===2?2:maxNoopBackoffMultiplier;
+    return Math.min(Math.max(baseInterval,maxNoopBackoffIntervalSeconds),baseInterval*mult);
+  }
+
+  recordNoop(id:number,baseInterval:number){
+    const streak=(this.noopStreaks.get(id)??0)+1;
+    this.noopStreaks.set(id,streak);
+    const effective=this.backoffInterval(id,baseInterval);
+    const entry=this.entries.get(id);
+    if(entry&&entry.scheduledAt!==undefined&&effective>baseInterval){
+      const spacing=entry.spacing??0;
+      let candidate=entry.scheduledAt+effective;
+      const others=[...this.entries.entries()]
+        .filter(([otherId])=>otherId!==id)
+        .map(([,e])=>e.nextWall)
+        .sort((a,b)=>a-b);
+      for(const wall of others){
+        if(candidate>wall-spacing&&candidate<wall+spacing)candidate=wall+spacing;
+      }
+      if(candidate>entry.nextWall)entry.nextWall=candidate;
+    }
+    return effective;
+  }
+
+  resetNoop(id:number,now?:number,baseInterval?:number){
+    const had=this.noopStreaks.delete(id);
+    if(had&&now!==undefined&&baseInterval!==undefined){
+      const entry=this.entries.get(id);
+      if(entry&&entry.nextWall>now+baseInterval)entry.nextWall=now+baseInterval;
+    }
   }
 
   due(id:number,now:number,simS:number,interval:number){
@@ -63,12 +102,13 @@ export class ReviewClock {
     for(const wall of others){
       if(candidate>wall-spacing&&candidate<wall+spacing)candidate=wall+spacing;
     }
-    this.entries.set(id,{nextWall:candidate,lastSim:simS});
+    this.entries.set(id,{nextWall:candidate,lastSim:simS,scheduledAt:now,spacing});
     return candidate;
   }
 
   reset(){
     this.entries.clear();
+    this.noopStreaks.clear();
     this.firstEligibleWall=undefined;
     this.lastDispatchWall=undefined;
     this.resetCount++;
@@ -80,5 +120,6 @@ export class ReviewClock {
 
   forget(id:number){
     this.entries.delete(id);
+    this.noopStreaks.delete(id);
   }
 }

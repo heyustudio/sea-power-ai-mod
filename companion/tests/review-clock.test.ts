@@ -208,3 +208,74 @@ test('task groups with zero operational units skip scheduled reviews while keepi
     assert.deepEqual(routineThreads(),['Theater','Theater','Alpha'],'Alpha resumes scheduled reviews once its interval elapses');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('ReviewClock backs off sub commanders after consecutive no-op reviews and resets immediately on action or event',{timeout:10000},async()=>{
+  // Unit check on ReviewClock backoff curve: 1x -> 1x -> 2x -> 4x (capped at 600s) and reset.
+  const clock=new ReviewClock(0);
+  clock.schedule(2,0,120,0,120,2);
+  assert.equal(clock.backoffInterval(2,120),120);
+  assert.equal(clock.recordNoop(2,120),120,'first no-op stays at 1x');
+  assert.equal(clock.overdueAt(2),120);
+  clock.schedule(2,120,120,120,120,2);
+  assert.equal(clock.recordNoop(2,120),240,'second consecutive no-op backs off to 2x');
+  assert.equal(clock.overdueAt(2),360);
+  clock.schedule(2,360,240,360,120,2);
+  assert.equal(clock.recordNoop(2,120),480,'third consecutive no-op backs off to 4x');
+  assert.equal(clock.overdueAt(2),840);
+  clock.resetNoop(2,400,120);
+  assert.equal(clock.backoffInterval(2,120),120);
+  assert.equal(clock.overdueAt(2),520,'reset clamps extended deadline down to now + baseInterval');
+
+  // Integration check via openTheater: quiet sub commander backs off on consecutive no-ops, then resets on an event.
+  const dir=await mkdtemp(join(tmpdir(),'sp-backoff-')),session='backoff';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Backoff fixture',briefing:'',description:'',session};
+  const advance=(t:number,battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:t,contacts:[],
+      own_units:[{actor_id:'sub-1',kind:2,speed:{availability:2},maximum_speed_knots:25}],battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };advance(10);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false;
+  fake.setResponses(Array.from({length:20},()=>(_,__,___,model)=>{
+    if(model.id===defaults.theater.model&&!assigned){
+      assigned=true;
+      return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Omaha',actors:['sub-1'],order:'Patrol quietly.'}),{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Holding course.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},4000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const settings={...defaults,theater:{...defaults.theater,reviewIntervalSeconds:3000},fleet:{...defaults.fleet,reviewIntervalSeconds:120}};
+  let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
+    live.playEnabled=true;
+    const opened=Promise.all([nextReply('Theater'),nextReply('Omaha')]);
+    advance(30);await opened;
+
+    const omahaRoutineCount=()=>live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.data?.sender==='Review clock').length;
+
+    // Review #1 at wall=120 -> no-op #1 -> stays at 1x (next due at 240).
+    const r1=nextReply('Omaha');wall=120;advance(120);await r1;
+    assert.equal(omahaRoutineCount(),1);
+
+    // Review #2 at wall=240 -> no-op #2 -> backs off to 2x (next due at 240 + 240 = 480).
+    const r2=nextReply('Omaha');wall=240;advance(240);await r2;
+    assert.equal(omahaRoutineCount(),2);
+
+    // At wall=360 (120s later), Omaha must NOT wake because it backed off to 240s.
+    wall=360;advance(360);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(omahaRoutineCount(),2,'second consecutive no-op pushes next review to 2x (wall=480)');
+
+    // Review #3 at wall=480 -> no-op #3 -> backs off to 4x (next due at 480 + 480 = 960).
+    const r3=nextReply('Omaha');wall=480;advance(480);await r3;
+    assert.equal(omahaRoutineCount(),3);
+    wall=720;advance(720);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(omahaRoutineCount(),3,'third consecutive no-op pushes next review to 4x (wall=960)');
+
+    // Event notice at wall=750 resets backoff and clamps next scheduled review to wall=750+120=870.
+    const evReply=nextReply('Omaha');wall=750;advance(750,[{sequence:1,kind:'own_unit_hit',actor_id:'sub-1',simulation_s:750}]);await evReply;
+    const r4=nextReply('Omaha');wall=870;advance(870);await r4;
+    assert.equal(omahaRoutineCount(),4,'event notice resets backoff back to base 120s interval');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

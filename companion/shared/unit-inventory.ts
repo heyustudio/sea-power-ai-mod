@@ -3,7 +3,7 @@ import type {Row} from './replay.ts';
 export type UnitInventory={
   weapons?:{label:string;rounds?:number;rangeNmi?:number}[];
   aircraft?:{name:string;count:number;loadouts:string[]}[];
-  deck?:{pending:number;launchTasks:number;recovering:boolean;groups:{name:string;loadout:string;count:number;phase:string}[]};
+  deck?:{pending:number;launchTasks:number;recovering:boolean;inoperable?:boolean;groups:{name:string;loadout:string;count:number;phase:string}[]};
 };
 
 /** Project only the selected player's unit, not entire inventories on every map marker. */
@@ -15,6 +15,7 @@ export function unitInventory(snapshot:Row,id:string):UnitInventory|undefined{
   const aircraft=Array.isArray(t?.aircraft)?t.aircraft.map((a:Row)=>({name:a.name,count:a.count,
     loadouts:(a.loadouts??[]).filter((l:Row)=>l.available!==false).map((l:Row)=>l.name).filter(Boolean)})):undefined;
   const deck=d&&{pending:d.pending_count,launchTasks:d.launch_task_count,recovering:d.landing_in_progress,
+    ...(d.inoperable===true?{inoperable:true}:{}),
     groups:(d.pending_groups??[]).map((g:Row)=>({name:g.name,loadout:g.loadout_name,count:g.count,phase:g.phase}))};
   if(weapons||aircraft||deck)return {weapons,aircraft,deck};
 }
