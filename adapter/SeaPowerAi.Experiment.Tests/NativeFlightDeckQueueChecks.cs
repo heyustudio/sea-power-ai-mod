@@ -47,8 +47,9 @@ namespace SeaPowerAi.Experiment.Tests
                 "per-loadout max_launch_count survives wire roundtrip");
             deck.MaxLaunchByLoadout.Clear();
             var groups=queue.Observe(deck,1,"actor-1")!.PendingGroups!;
-            Check(groups.Length==2 && groups[0].Phase=="ready" && groups[0].LoadoutName=="ASW" && groups[0].Count==2 && !groups[0].LaunchAllowed,
-                "prepared group exposes the preloaded fit and readiness separately from launch authorization");
+            Check(groups.Length==2 && groups[0].LaunchId=="launch-1" && groups[1].LaunchId=="launch-2" &&
+                groups[0].Phase=="ready" && groups[0].LoadoutName=="ASW" && groups[0].Count==2 && !groups[0].LaunchAllowed,
+                "prepared group exposes short sequential launch_id and preloaded fit separately from launch authorization");
             deck.LaunchesDisabled=true;Check(!queue.LaunchPrepared(deck,groups[0].LaunchId),"disabled deck cannot launch");deck.LaunchesDisabled=false;
             Check(!queue.LaunchPrepared(other,groups[0].LaunchId) && !queue.LaunchPrepared(deck,groups[1].LaunchId),"foreign or unready task rejected");
             Check(queue.LaunchPrepared(deck,groups[0].LaunchId) && !queue.LaunchPrepared(deck,groups[0].LaunchId) &&
@@ -78,10 +79,12 @@ namespace SeaPowerAi.Experiment.Tests
             deck.FlightDeckTasks.Remove(draining);deck._flightDeckTasksToRemove.Clear();
             var unknownFit=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_vehicleIndex=planeIndex,_loadoutIndex=-1};
             deck.FlightDeckTasks.Add(unknownFit);
-            command.SettingValue="deck-launch-"+unknownFit._uid.ToString("N");
-            Check(queue.Observe(deck,1,"actor-1")!.OwnedPending.Length==1&&!queue.Cancel(deck,command),"stock abort cannot index a missing fit");
+            var obsUnknown=queue.Observe(deck,1,"actor-1")!;
+            command.SettingValue="launch-4";
+            Check(obsUnknown.OwnedPending.Length==1&&!queue.Cancel(deck,command),"stock abort cannot index a missing fit");
             unknownFit._loadoutIndex=0;string savedLabel=plane.Loadouts[0].DisplayName;plane.Loadouts[0].DisplayName="";
             var missing=queue.Observe(deck,1,"actor-1")!;
+            command.SettingValue=missing.OwnedPending[1].LaunchId;
             Check(missing.PendingGroups!.Length==0&&missing.OwnedPending[1].LoadoutId==null&&queue.Cancel(deck,command),
                 "a missing label does not hide an exact cancellable pending task");
             plane.Loadouts[0].DisplayName=savedLabel;

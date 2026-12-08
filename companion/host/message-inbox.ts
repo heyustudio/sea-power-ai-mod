@@ -5,7 +5,7 @@ import type {MessageMode} from '../shared/chat.ts';
 const messageKind='commander.message';
 type Sender=ConversationId|'operator';
 export type MessageOptions={mode?:MessageMode;replaces_submission?:number};
-export type OutgoingMessage=MessageOptions & {senderId:Sender;mode:MessageMode};
+export type OutgoingMessage=MessageOptions & {senderId:Sender;mode:MessageMode;fallbackIfPlaced?:boolean};
 export class ReplacementError extends Error {
   readonly status:'already_placed'|'not_pending'|'invalid_replacement'|'request_id_conflict';
   constructor(status:ReplacementError['status'],message:string){super(message);this.status=status;}
@@ -19,10 +19,11 @@ function metadata(item:Readonly<InboxItem>){
 
 /** Pi's inbox, rather than a second delivery queue, owns placement and ordering. */
 export async function admitMessage(harness:Harness,c:Conversation,request:string,text:string,sender:string,at:number,options:OutgoingMessage,context:Context){
-  const {senderId,replaces_submission:original,mode}=options;
+  const {senderId,replaces_submission:original,mode,fallbackIfPlaced}=options;
   const prefix=`commander-message/${senderId}/`,requestId=prefix+request;
   const whenBusy=mode==='steer'?'steer':'followUp';
-  const entry={kind:messageKind,data:{sender,sender_id:senderId,sent_simulation_s:at,mode,...(original===undefined?{}:{replaces_submission:original})}};
+  const baseData={sender,sender_id:senderId,sent_simulation_s:at,mode};
+  const entry={kind:messageKind,data:{...baseData,...(original===undefined?{}:{replaces_submission:original})}};
   const ticket=await c.commit(async tx=>{
     const existing=await tx.submissionByRequest(c.id,requestId);
     if(existing){
@@ -32,20 +33,29 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
       const input=placed?.model?.[0];
       const content=input?.role==='user'?input.content:queued&&queued.mode!=='write'?queued.content:undefined;
       const data=placed?.data??(queued&&metadata(queued));
-      if(content!==text||!data||typeof data!=='object'||Array.isArray(data)||data.mode!==mode||data.replaces_submission!==original)
+      if(content!==text||!data||typeof data!=='object'||Array.isArray(data)||data.mode!==mode)
         throw new ReplacementError('request_id_conflict','This request ID already belongs to a different message.');
-      return {id:existing.id,duplicate:true};
+      const sameReplacement=data.replaces_submission===original||(fallbackIfPlaced&&data.replaces_submission===undefined&&data.fallback_from===original);
+      if(!sameReplacement)throw new ReplacementError('request_id_conflict','This request ID already belongs to a different message.');
+      return {id:existing.id,duplicate:true,replaced:data.replaces_submission!==undefined,fallback:data.fallback_reason as 'already_placed'|'not_pending'|undefined};
     }
     const draft={type:'input',requestId,content:text,entry,whenBusy} as const;
-    if(original===undefined)return {id:await c.admit(tx,draft),duplicate:false};
+    if(original===undefined)return {id:await c.admit(tx,draft),duplicate:false,replaced:false,fallback:undefined as 'already_placed'|'not_pending'|undefined};
 
     const old=await tx.submission(original as SubmissionId);
     if(!old||old.conversationId!==c.id||!old.requestId?.startsWith(prefix))throw new ReplacementError('invalid_replacement','Only your own pending message to this recipient can be replaced.');
-    if(old.entry!=null)throw new ReplacementError('already_placed','Already placed. Send a new message to correct it.');
-    if(old.status!=='queued')throw new ReplacementError('not_pending','That message is no longer pending.');
     const inbox=await tx.doc(InboxDoc,c.id);
-    const slot=inbox.items.findIndex(item=>item.id===old.id&&metadata(item)?.sender_id===senderId);
-    if(slot<0)throw new ReplacementError('not_pending','That message is no longer pending.');
+    const slot=old.entry==null&&old.status==='queued'?inbox.items.findIndex(item=>item.id===old.id&&metadata(item)?.sender_id===senderId):-1;
+    if(old.entry!=null||old.status!=='queued'||slot<0){
+      const reason=old.entry!=null?'already_placed' as const:'not_pending' as const;
+      if(!fallbackIfPlaced){
+        if(reason==='already_placed')throw new ReplacementError('already_placed','Already placed. Send a new message to correct it.');
+        throw new ReplacementError('not_pending','That message is no longer pending.');
+      }
+      const fallbackEntry={kind:messageKind,data:{...baseData,fallback_from:original,fallback_reason:reason}};
+      const id=await c.admit(tx,{type:'input',requestId,content:text,entry:fallbackEntry,whenBusy});
+      return {id,duplicate:false,replaced:false,fallback:reason};
+    }
     // Remove before admission so even an idle boundary cannot place the obsolete input.
     // Both the withdrawal and the replacement roll back if this commit fails.
     inbox.items.splice(slot,1);
@@ -56,11 +66,11 @@ export async function admitMessage(harness:Harness,c:Conversation,request:string
       inbox.items.splice(slot,0,{id,content:text,entry,mode:whenBusy});
     }
     tx.settleSubmission(old.id,{status:'unanswered',reason:'superseded',detail:{by:id}});
-    return {id,duplicate:false};
+    return {id,duplicate:false,replaced:true,fallback:undefined as 'already_placed'|'not_pending'|undefined};
   },context);
   const submitted=await harness.submission(ticket.id,context);
   if(!submitted)throw Error('Admitted message is unavailable');
-  return {submitted,duplicate:ticket.duplicate};
+  return {submitted,duplicate:ticket.duplicate,replaced:ticket.replaced,fallback:ticket.fallback};
 }
 
 export async function pendingMessages(harness:Harness,sender:Sender,recipients:readonly {id:ConversationId;name:string}[],context:Context){

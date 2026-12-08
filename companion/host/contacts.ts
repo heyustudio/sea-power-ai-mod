@@ -14,6 +14,12 @@ export const canMarkContact=(unit:Row)=>unit.platform_controls!=null;
 export const canVisualIdentify=(unit:Row)=>unit.platform_controls?.can_visual_identify===true;
 // Aggregate bridge hint. The native writer checks the requested action's ownership at apply time.
 export const canCancelAction=(unit:Row)=>unit.platform_controls?.can_cancel_action===true;
+export function activeVisualIdentifyReport(unit:Row){
+  const pc=unit.platform_controls;
+  if(pc?.visual_identify_active!==true)return {};
+  return {active_visual_identify:{active:true as const,
+    ...(typeof pc.visual_identify_track_id==='string'&&pc.visual_identify_track_id?{track_id:pc.visual_identify_track_id}:{})}};
+}
 const classificationBasis=['unknown','controlled_side_plot','released_intelligence','operator_designation'];
 const affiliationBasis=['unknown','sensor_assessment','released_intelligence','operator_designation','controlled_side_plot'];
 export const reportedAffiliationBasis=(c:Row)=>affiliationBasis[c.affiliation_basis]??'unknown';

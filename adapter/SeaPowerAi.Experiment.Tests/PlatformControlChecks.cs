@@ -558,8 +558,8 @@ public static class PlatformControlChecks
             var sam=new SeaPower.LandUnit();sam._obp._visualSensors.Add(new SeaPower.SensorSystem());
             var sub=new SeaPower.Submarine();sub.SP._snorkelMast=new SeaPower.SnorkelMastSystem {MaxForwardVelocity=10f};sub.IsSubmerged.Value=true;
             pSide._taskforceUnits.Add(ship);pSide._taskforceUnits.Add(sam);pSide._taskforceUnits.Add(sub);
-            var track=(SeaPower.Vehicle)pSide.PlottingTable.Vehicles[0]!;var enemy=new SeaPower.Vessel {Owned=false};
-            track.AllowExecutionTargetRead=true;track.ExecutionTarget=enemy;
+            var track=(SeaPower.Vehicle)pSide.PlottingTable.Vehicles[0]!;var enemy=new SeaPower.Vessel {Owned=false,PublishedVehicle=track};
+            track.AllowExecutionTargetRead=true;track.ExecutionTarget=enemy;track.ReportingSide=pSide;
             var pSource=new NativePlayerObservationSource(game,"parity-controls",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
             var pNav=new NativeSurfaceNavigation(game,pSource,true);var pCtrl=new NativePlatformControls(game,pSource);var pEng=new NativeSurfaceEngagement(game,pSource);
             Check(pNav.TrySelectOwnedPlatform(pSource.Capture().Observation!,(_,_)=>true),"parity profile selected");
@@ -580,6 +580,21 @@ public static class PlatformControlChecks
             Check(pBroker.Submit(ContractJson.Encode(jTrack),2003).Stage==FeedbackStage.Queued && pBroker.ApplyNext(2004) && pBroker.TryTakeFeedback(out var jtFb) && jtFb!.Stage==FeedbackStage.Completed &&
                 ReferenceEquals(ecm._associatedTarget,enemy) && !ecm._geoPositionTargeted,"jam-track targets contact handle via JamTask");
             Check(pCtrl.TryApply(jTrack,out _) && ReferenceEquals(ecm._associatedTarget,enemy),"re-issuing jam-track on the same contact does not toggle jamming off");
+            // Active jamming & visual-identify state are projected cleanly on PlatformControls using only admitted plot tracks.
+            var pRowActive=pSource.Capture(2005).Observation!;pCtrl.ProjectCapabilities(pRowActive);
+            var activeControls=pRowActive.OwnUnits[0].PlatformControls!;
+            Check(activeControls.JammingActive && activeControls.JammingTrackIds is ["track-7001"] && !activeControls.JammingPoint &&
+                activeControls.VisualIdentifyActive && activeControls.VisualIdentifyTrackId=="track-7001" &&
+                ContractValidation.Observation(pRowActive,true)==null,
+                "active jam-track and visual-identify expose admitted track_ids on PlatformControls");
+            var jPoint=SurfaceCommandBrokerChecks.Command(pRowActive,"jam-p1");jPoint.Kind=CommandKind.SetPlatformSetting;jPoint.NavigationPolicy=NavigationPolicy.Unspecified;
+            jPoint.SettingId="jam-point";jPoint.SettingValue="start";jPoint.Waypoints=new[]{new GeoPoint {LatitudeDegrees=32,LongitudeDegrees=18}};
+            Check(pCtrl.TryApply(jPoint,out _),"jam-point succeeds");
+            var pRowPoint=pSource.Capture(2006).Observation!;pCtrl.ProjectCapabilities(pRowPoint);
+            Check(pRowPoint.OwnUnits[0].PlatformControls!.JammingActive && pRowPoint.OwnUnits[0].PlatformControls!.JammingPoint &&
+                pRowPoint.OwnUnits[0].PlatformControls!.JammingTrackIds==null && ContractValidation.Observation(pRowPoint,true)==null,
+                "active jam-point sets jamming_point without stale track IDs");
+            ecm._ecm.ceaseOffensiveJam();
             // visual-identify rejects when native Order.setOrder reverts to None.
             ship.CurrentOrder.Value=new SeaPower.Order {RejectIdentify=true};
             Check(!pCtrl.TryApply(vid,out string vidReject) && vidReject=="native_visual_identification_unavailable","visual-identify verifies OrderType stayed Identify");

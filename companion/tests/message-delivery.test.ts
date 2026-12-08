@@ -127,3 +127,44 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
     await assert.rejects(theater.send('Rewrite the task request.','wrong-sender',{replaces_submission:receipts[2].data!.submission}),/own pending message/);
   }finally{hold.resolve();await theater.close();await live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('commander send_message with replaces_submission falls back to a new message when the prior message was already placed',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-msg-fallback-'));await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir),session='msg-fallback';
+  live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
+  live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:12,simulation_s:12,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model}))});models.setProvider(fake.provider);
+  const lines:ChatLine[]=[];live.on('chat',line=>lines.push(line));
+  let firstSub:number|undefined,fallbackResult:Row|undefined;
+  fake.setResponses(Array.from({length:16},()=>async(request,_,__,model)=>{
+    const last=request.messages.at(-1),inputs=request.messages.filter(m=>m.role==='user').map(m=>String(m.content)),text=inputs.at(-1);
+    if(model.id===defaults.theater.model){
+      if(last?.role==='toolResult'&&text==='Revise placed.'){
+        const txt=last.content.find(b=>b.type==='text');if(txt)fallbackResult=JSON.parse(txt.text);
+        return fauxAssistantMessage('Done.');
+      }
+      if(last?.role==='toolResult'&&text==='Send first.'){
+        const txt=last.content.find(b=>b.type==='text');if(txt)firstSub=JSON.parse(txt.text).submission;
+        return fauxAssistantMessage('Sent.');
+      }
+      if(last?.role==='user'&&text==='Delegate.')return call('assign_task_group',{name:'Survey',actors:['A'],order:'Patrol.'});
+      if(last?.role==='user'&&text==='Send first.')return call('send_message',{to:'Survey',text:'Initial directive.'});
+      if(last?.role==='user'&&text==='Revise placed.')return call('send_message',{to:'Survey',text:'Corrected directive.',replaces_submission:firstSub});
+    }
+    return fauxAssistantMessage('Done.');
+  }));
+  const theater=await openTheater(live,dir,models,defaults,session);
+  async function until(predicate:(l:ChatLine)=>boolean){while(!lines.some(predicate))await once(live,'chat');}
+  async function send(text:string){const {submission}=await theater.send(text,text);await until(l=>l.event==='agent_reply'&&l.thread==='Theater'&&l.data?.submission===submission);}
+  try{
+    await send('Delegate.');
+    await send('Send first.');
+    await until(l=>l.event==='agent_reply'&&l.thread==='Survey'&&l.data?.submission===firstSub);
+    await send('Revise placed.');
+    await until(l=>l.event==='agent_reply'&&l.thread==='Survey'&&l.data?.submission===fallbackResult?.submission);
+    assert.equal(fallbackResult?.replaced,false);
+    assert.equal(fallbackResult?.replacement_status,'already_placed');
+    assert.equal(lines.filter(l=>l.event==='agent_tool_refused').length,0,'already-placed replacement delivers as new without refusal');
+    assert.ok(lines.some(l=>l.event==='agent_prompt'&&l.thread==='Survey'&&l.text==='From Theater: Corrected directive.'));
+  }finally{await theater.close();await live.close();await rm(dir,{recursive:true,force:true});}
+});

@@ -62,7 +62,7 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     assert.deepEqual([force.actor_id,force.kind,force.setting_id,force.setting_value,force.target_actor_id,force.source_snapshot_sequence],
       [deck,7,'force-recover-launch','start',grounded,6]);
     await ack(force,'native_force_recover_requested_check_observation');await done;
-    assert.equal(refused.length,8);assert.ok(refused.slice(0,3).every(r=>/No cancellable owned pending/.test(r)));assert.match(refused[3],/Cancellation already sent/);assert.match(refused[4],/No cancellable owned pending/);
+    assert.equal(refused.length,8);assert.match(refused[0],/Unknown launch_id/);assert.match(refused[1],/Unknown launch_id/);assert.match(refused[2],/No cancellable owned pending/);assert.match(refused[3],/Cancellation already sent/);assert.match(refused[4],/Cancellation already requested/);
     assert.match(refused[5],/not currently eligible/);assert.match(refused[6],/Force Recover already sent/);assert.match(refused[7],/not currently eligible/);
     const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='flight_deck'&&l.data?.requested.op==='cancel_launch');
     assert.deepEqual(receipts.map(r=>r.data?.native_receipt.command_id),[abort.command_id,force.command_id]);

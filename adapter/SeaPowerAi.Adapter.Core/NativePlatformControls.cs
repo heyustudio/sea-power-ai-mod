@@ -25,9 +25,9 @@ public sealed class NativePlatformControls
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
     private readonly Type landUnit,aircraft,helicopter,submarine;
     private readonly Member aircraftInFlight,helicopterInFlight;
-    private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,contactTarget;
+    private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,orderTarget,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
-    private readonly MethodInfo setOrderValue;
+    private readonly MethodInfo setOrderValue,mapVehicle;
     private readonly MethodInfo? setOrder;
     private readonly object identify;
     private readonly Member ecm,inoperable,ecmParams,ecmType;
@@ -88,8 +88,9 @@ public sealed class NativePlatformControls
         Type jammer=ecmSystems.ValueType.GetGenericArguments()[0];inoperable=Bind(system,"Inoperable");
         ecm=Bind(jammer,"_ecm");ecmParams=Bind(ecm.ValueType,"_ep");ecmType=Bind(ecmParams.ValueType,"_type");
         pointTargeted=Bind(jammer,"_geoPositionTargeted");jamTarget=Bind(jammer,"_associatedTarget");
-        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
-        Type plot=game.GetType("SeaPower.Vehicle",true)!;
+        currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
+        Type plot=game.GetType("SeaPower.Vehicle",true)!,side=game.GetType("SeaPower.Taskforce",true)!;
+        mapVehicle=actor.GetMethod("GetMapVehicle",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{side},null) ?? throw new MissingMethodException("native_map_vehicle");
         contactTarget=Bind(plot,"Object");identify=Enum.Parse(orderType.ValueType,"Identify");
         noOrder=Enum.Parse(orderType.ValueType,"None");
         readRelation=plot.GetMethod("CurrentRelationship",Type.EmptyTypes) ?? throw new MissingMethodException("native_plot_relationship");
@@ -306,9 +307,42 @@ public sealed class NativePlatformControls
         jamAtPoint.Invoke(new[]{actor,target,point,(object)false,true});
         return CheckActiveJams(actor);
     }
+    private string? Track(object? target,object? side)=>target!=null && side!=null ? source.AdmittedTrackId(mapVehicle.Invoke(target,new[]{side})) : null;
+    private bool ActiveVisualIdentify(object actor,object? side,out string? trackId)
+    {
+        trackId=null;
+        if (Order(actor) is not object order || !Equals(orderType.Read(order),identify)) return false;
+        trackId=Track(orderTarget.Read(order),side);
+        return true;
+    }
+    private bool ActiveJamming(object actor,object? side,out bool point,out string[]? trackIds)
+    {
+        point=false;trackIds=null;
+        if (Emitters(actor) is not IList emitters) return false;
+        bool active=false;
+        List<string>? tracks=null;
+        void AddTrack(object? target)
+        {
+            if (Track(target,side) is not string id) return;
+            tracks??=new List<string>();
+            if (tracks.Count<16 && !tracks.Contains(id)) tracks.Add(id);
+        }
+        foreach (object? emitter in emitters)
+        {
+            if (emitter==null || !IsJamming(emitter) || OffensiveController(emitter)==null) continue;
+            active=true;
+            if ((bool)pointTargeted.Read(emitter)!) point=true;
+            AddTrack(jamTarget.Read(emitter));
+            if (associatedTargets?.Read(emitter) is IList extra)
+                for (int i=0;i<extra.Count;i++) AddTrack(extra[i]);
+        }
+        if (tracks is {Count:>0}) trackIds=tracks.ToArray();
+        return active;
+    }
     private object Position(GeoPoint p)=>makePoint.Invoke(new object[]{p.LatitudeDegrees,p.LongitudeDegrees,0d});
     public void ProjectCapabilities(ObservationEnvelope row)
     {
+        object? side=source.ControlledSide;
         foreach (var unit in row.OwnUnits)
         {
             object? actor=Actor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
@@ -318,8 +352,12 @@ public sealed class NativePlatformControls
             settings.AddRange(radarRoles.Settings(parameters.Read(actor),Powered,Operable));
             if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
             ProjectSensorSettings(actor,settings);
+            bool visualActive=ActiveVisualIdentify(actor,side,out string? visualTrack);
+            bool jamActive=ActiveJamming(actor,side,out bool jamPoint,out string[]? jamTracks);
             unit.PlatformControls=new PlatformControls {CommandSpeedKnots=speed.Read(actor) is object state ? NativePlayerObservationSource.FiniteNumber(commandSpeed.Read(state)) : null,Settings=settings.ToArray(),
-                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=HasVisualOrder(actor) || CheckActiveJams(actor)};
+                CanVisualIdentify=CanIdentify(actor,Order(actor)),CanJam=CanJam(actor),CanCancelAction=visualActive || jamActive,
+                JammingActive=jamActive,JammingTrackIds=jamTracks,JammingPoint=jamPoint,
+                VisualIdentifyActive=visualActive,VisualIdentifyTrackId=visualTrack};
             if (unit.Kind==UnitKind.Surface)
             {
                 unit.MaximumSpeedKnots=Convert.ToDouble(maximumSpeed.Read(actor),CultureInfo.InvariantCulture);

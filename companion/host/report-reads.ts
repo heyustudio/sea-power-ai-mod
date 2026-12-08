@@ -1,4 +1,3 @@
-import {randomUUID} from 'node:crypto';
 import {arr,num,obj,oneOf,opt,type Static} from '@earendil-works/pi-schema';
 import {actorId,reportedId} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
@@ -53,13 +52,15 @@ type Page={entries:Iterator<SizedEntry>;pending:IteratorResult<SizedEntry>;token
 /** One pinned read per conversation. Tokens are sequential and never cross a side or projection scope. */
 export class ReportReads<K>{
   private pages=new Map<K,Page>();
+  private nextToken=0;
+  private mintToken(){return `page-${++this.nextToken}`;}
   forget(id:K){this.pages.delete(id);}
   clear(){this.pages.clear();}
   start(id:K,scope:string,s:Row,value:Row,placed?:()=>void){
     const text=JSON.stringify(value);this.forget(id);
     if(Buffer.byteLength(text)<=byteLimit){placed?.();return value;}
     const entries=reportEntries(JSON.parse(text));
-    const page={entries,pending:entries.next(),token:randomUUID(),sequence:s.snapshot_sequence,time:s.simulation_s,
+    const page={entries,pending:entries.next(),token:this.mintToken(),sequence:s.snapshot_sequence,time:s.simulation_s,
       base:value.battlefield_delta?.base_snapshot_sequence,scope,placed};
     this.pages.set(id,page);return this.next(id,scope,page.token);
   }
@@ -70,7 +71,7 @@ export class ReportReads<K>{
       const {entry,bytes:entryBytes}=p.pending.value;entries.push(entry);bytes+=entryBytes;
       p.pending=p.entries.next();
     }
-    const done=p.pending.done===true;p.token=randomUUID();
+    const done=p.pending.done===true;p.token=this.mintToken();
     if(done){this.forget(id);p.placed?.();}
     return {status:'report_page',snapshot_sequence:p.sequence,simulation_s:p.time,base_snapshot_sequence:p.base,entries,next_page:done?null:p.token};
   }
