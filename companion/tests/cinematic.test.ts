@@ -587,6 +587,11 @@ test('stock under-fire warning can frame the threatened unit via fast cue or sna
     s.battlefield_events=[warning];assert.equal(e.observe(s,9),undefined);
     assert.equal(e.native('air','under-fire',10,2),undefined);assert.equal(e.expire(10),undefined);
   }
+  const samEditor=new FilmEditor(),s=frame();
+  samEditor.applied(samEditor.observe(s,0)!.id,0);
+  s.battlefield_events=[{sequence:3,kind:'own_unit_sam_inbound',actor_id:'air'}];
+  const samCut=samEditor.observe(s,4)!;
+  assert.deepEqual([samCut.reason,samCut.subject],['warning','air'],'SAM inbound cues cinematic warning beat');
 });
 test('an untyped legacy lock follows the exact release and cannot pin or reclaim the camera',()=>{
   const e=new FilmEditor(),s=frame(),first=e.observe(s,0)!;e.applied(first.id,0);const a={shot:'shot--31',launcher:'ship'},b={shot:'shot-8',launcher:'air'};

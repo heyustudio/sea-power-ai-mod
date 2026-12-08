@@ -567,3 +567,80 @@ test('Theater filters single unknown air blips, digests close task-group fights,
   digest.capture(e2,c2,{own_units:[farGroup,nearGroup],contacts:[c1,c2]},{strike:'Strike',escort:'Screen'},['Screen','Strike']);
   assert.equal(digest.shouldWake([e2]),false,'nearest bubble owner keeps the sector anchor stable across group order');
 });
+
+test('own_unit_sam_inbound wakes its owner and keeps a separate cooldown bucket from own_unit_missile_inbound',()=>{
+  const events=new MissionEvents();
+  const f1a={actor_id:'a1',kind:3,position:point(0),tactical_state:{formation_id:'formation-5',following_formation:true}};
+  const f1b={actor_id:'a2',kind:3,position:point(0),tactical_state:{formation_id:'formation-5',following_formation:true}};
+  const owner='Strike';
+  events.setOwners({a1:owner,a2:owner});
+  const base={session_id:'link',scene_generation:1,simulation_s:1,own_units:[f1a,f1b],contacts:[]};
+  events.observe(base,true);
+  const sam1={sequence:1,kind:'own_unit_sam_inbound',actor_id:'a1',simulation_s:100};
+  const c0=events.cursor;
+  events.observe({...base,simulation_s:100,battlefield_events:[sam1]},true);
+  const p1=events.pending(c0,()=>true,false,undefined,owner);
+  assert.deepEqual(p1,{immediate:[sam1],deferred:[]});
+  events.acknowledgeWarnings(p1.immediate,owner);
+  const c1=events.cursor;
+  // Repeat SAM warning on same formation within 45s is deferred, while an air-launched missile warning wakes immediately.
+  const sam2={sequence:2,kind:'own_unit_sam_inbound',actor_id:'a2',simulation_s:115};
+  const aam={sequence:3,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:116};
+  events.observe({...base,simulation_s:116,battlefield_events:[sam2,aam]},true);
+  assert.deepEqual(events.pending(c1,()=>true,false,undefined,owner),{immediate:[aam],deferred:[sam2]});
+  events.acknowledgeWarnings([aam],owner);
+  const c2=events.cursor;
+  // After 45s SAM cooldown, a fresh SAM warning wakes immediately again.
+  const sam3={sequence:4,kind:'own_unit_sam_inbound',actor_id:'a2',simulation_s:146};
+  events.observe({...base,simulation_s:146,battlefield_events:[sam3]},true);
+  assert.deepEqual(events.pending(c2,()=>true,false,undefined,owner),{immediate:[sam3],deferred:[]});
+});
+
+test('target_fix_lost and target_fix_regained collapse within-batch flicker and respect per-track cooldown',()=>{
+  const events=new MissionEvents();
+  const sub={actor_id:'sub-1',kind:2,position:point(0),native_route:[{attack:{track_id:'cv'}}]};
+  const cvFixed=contact('cv',1,3,3);
+  const cvDormant={...cvFixed,details:{...cvFixed.details,track_state:2}};
+  const fixed=(t:number)=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:t,own_units:[sub],contacts:[cvFixed]});
+  const dormant=(t:number)=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:t,own_units:[sub],contacts:[cvDormant]});
+  events.setOwners({'sub-1':'Sub'});
+  events.observe(fixed(10),true);
+  // First fix loss wakes immediately.
+  const c0=events.cursor;
+  events.observe(dormant(20),true);
+  const p0=events.pending(c0,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p0.immediate.map(e=>e.kind),['target_fix_lost']);
+  events.acknowledgeTargetFixChanges(p0.immediate,'Sub');
+  // Production keeps cursor unadvanced while only deferred events exist.
+  const c1=events.cursor;
+  events.observe(fixed(35),true);
+  const p1=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p1.immediate,[],'quick regain within 30s flip cooldown is deferred');
+  assert.deepEqual(p1.deferred.map(e=>e.kind),['target_fix_regained']);
+  // Flicker back to lost at t=40 cancels the unadvanced regained@35 into net-zero change, even later at t=52.
+  events.observe(dormant(40),true);
+  events.observe(dormant(52),true);
+  const p2=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p2.immediate,[],'even flip pair stays suppressed even after flip cooldown passes');
+  assert.deepEqual(p2.deferred.map(e=>e.kind),['target_fix_regained','target_fix_lost']);
+  // Regain after 30s flip cooldown (20 -> 55) delivers only the final net event immediately.
+  events.observe(fixed(55),true);
+  const p3=events.pending(c1,id=>id==='sub-1',false,new Set(['cv']),'Sub');
+  assert.deepEqual(p3.immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_regained',55]]);
+  assert.equal(p3.deferred.length,2);
+  events.acknowledgeTargetFixChanges(p3.immediate,'Sub');
+  // A stable transition that starts inside the 30s flip cooldown matures and wakes once cooldown expires.
+  const c2=events.cursor;
+  events.observe(dormant(70),true);
+  assert.deepEqual(events.pending(c2,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate,[],'loss 15s after regain is deferred');
+  events.observe(dormant(86),true);
+  assert.deepEqual(events.pending(c2,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_lost',70]],
+    'stable fix loss matures and wakes once 30s flip cooldown passes');
+  // Within-batch even flip (lost -> regained) cancels out; odd flips deliver only the final net event.
+  const c3=events.cursor;
+  events.observe(fixed(160),true);
+  events.observe(dormant(162),true);
+  assert.deepEqual(events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate,[]);
+  events.observe(fixed(164),true);
+  assert.deepEqual(events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_regained',164]]);
+});

@@ -19,13 +19,17 @@ const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_landed']);
 const bufferSize=128;
 const warningCooldownSimS=45;
 const hitCooldownSimS=30;
+const targetFixSameKindCooldownSimS=60;
+const targetFixFlipCooldownSimS=30;
 const landWakeMaxNmi=5;
 const landUrgentNmi=2;
 const landCooldownSimS=60;
 const landWaypointMarginNmi=0.5;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
-export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_under_fire';
+export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_sam_inbound'||e.kind==='own_unit_under_fire';
+export const isTargetFixEvent=(e:MissionEvent)=>e.kind==='target_fix_lost'||e.kind==='target_fix_regained';
+export const isGroundedAircraft=(u:Row)=>(u.kind===3||u.kind===4)&&(u.tactical_state?.in_flight===false||(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController');
 
 function waypointStopsBeforeLand(unit:Row,landDistanceNmi:number){
   if(landDistanceNmi<=landUrgentNmi||!validPoint(unit.position))return false;
@@ -65,6 +69,7 @@ export class MissionEvents {
     for(const id of new Set([...Object.keys(next),...Object.keys(this.owners)]))if(this.owners[id]!==next[id]){
       this.lastWarningAt.delete(this.owners[id]);this.lastWarningAt.delete(next[id]);
       this.lastHitAt.delete(this.owners[id]);this.lastHitAt.delete(next[id]);
+      this.lastFixChange.delete(this.owners[id]);this.lastFixChange.delete(next[id]);
       this.landWarnings.delete(id);
       if(this.owners[id])changed.add(this.owners[id]);if(next[id])changed.add(next[id]);
     }
@@ -100,6 +105,7 @@ export class MissionEvents {
   private warnings=new WeakMap<MissionEvent,Warning>();
   private lastWarningAt=new Map<string|undefined,Map<string,number>>();
   private lastHitAt=new Map<string|undefined,Map<string,number>>();
+  private lastFixChange=new Map<string|undefined,Map<string,{kind:string;at:number}>>();
   private warningThrottled(event:MissionEvent,owner?:string){
     const warning=this.warnings.get(event);if(!warning)return false;
     if(warning.deferredFor===(owner??null))return true;
@@ -112,6 +118,14 @@ export class MissionEvents {
     if(event.kind!=='own_unit_hit'||typeof event.actor_id!=='string'||!event.actor_id)return false;
     const last=batchHits?.get(event.actor_id)??this.lastHitAt.get(owner)?.get(event.actor_id);
     return last!==undefined&&event.simulation_s>=last&&event.simulation_s-last<hitCooldownSimS;
+  }
+  private targetFixThrottled(event:MissionEvent,owner?:string,now?:number){
+    if(!isTargetFixEvent(event)||typeof event.track_id!=='string'||!event.track_id)return false;
+    const prev=this.lastFixChange.get(owner)?.get(event.track_id);
+    const at=now!==undefined&&now>event.simulation_s?now:event.simulation_s;
+    if(!prev||at<prev.at)return false;
+    const cooldown=prev.kind===event.kind?targetFixSameKindCooldownSimS:targetFixFlipCooldownSimS;
+    return at-prev.at<cooldown;
   }
   warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner;}
   acknowledgeWarnings(events:MissionEvent[],owner?:string){
@@ -134,6 +148,14 @@ export class MissionEvents {
       if(prev===undefined||e.simulation_s>prev)last.set(e.actor_id,e.simulation_s);
     }
   }
+  acknowledgeTargetFixChanges(events:MissionEvent[],owner?:string){
+    for(const e of events)if(isTargetFixEvent(e)&&typeof e.track_id==='string'&&e.track_id){
+      let last=this.lastFixChange.get(owner);
+      if(!last){last=new Map();this.lastFixChange.set(owner,last);}
+      const prev=last.get(e.track_id);
+      if(!prev||e.simulation_s>=prev.at)last.set(e.track_id,{kind:e.kind,at:e.simulation_s});
+    }
+  }
   private losses:MissionEvent[]=[];
   private theaterEviction=0;
   private allTasksEviction=0;
@@ -150,7 +172,7 @@ export class MissionEvents {
       if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
       if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
-      else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner)this.taskEvictions.set(owner,a.id);}}
+      else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
       else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}}
       else this.allTasksEviction=a.id;
     }
@@ -168,7 +190,7 @@ export class MissionEvents {
       this.bubbles.clear();this.theaterDigest.clear();
     }
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
-    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.landWarnings.clear();}
+    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -254,8 +276,8 @@ export class MissionEvents {
           prevLand.active=false;
         }
         if(!prior){
-          // Aircraft/helicopters spotting on deck emit own_aircraft_took_off once airborne.
-          if((u.kind===3||u.kind===4)&&u.tactical_state?.activity==='NoMotionController')continue;
+          // Aircraft/helicopters spotting or taxiing on deck emit own_aircraft_took_off once airborne.
+          if(isGroundedAircraft(u))continue;
           if(u.player_controlled===true)continue;
           add({kind:'owned_unit_added',simulation_s:at,actor_id:id,name},{actors:[id],theater:true});continue;
         }
@@ -347,6 +369,33 @@ export class MissionEvents {
           batchHits.set(e.actor_id,e.simulation_s);
         }
         (throttled||repeatHit||a.salvoRepeat||deferredWaypoint(a)?deferred:immediate).push(e);
+      }
+    }
+    // Collapse within-batch target_fix flicker and apply per-track cooldown.
+    if(immediate.some(isTargetFixEvent)){
+      const byTrack=new Map<string,MissionEvent[]>();
+      for(const e of immediate)if(isTargetFixEvent(e)&&typeof e.track_id==='string'&&e.track_id){
+        const list=byTrack.get(e.track_id)??[];list.push(e);byTrack.set(e.track_id,list);
+      }
+      const now=this.previous?.simulation_s;
+      const keep=new Set<MissionEvent>(),demoted=new Set<MissionEvent>();
+      for(const list of byTrack.values()){
+        const first=list[0],last=list[list.length-1];
+        // Even number of flips (lost->regained or regained->lost) returns to the prior state.
+        if(first.kind!==last.kind||this.targetFixThrottled(last,owner,now)){
+          for(const e of list)demoted.add(e);
+        }else{
+          keep.add(last);
+          for(let i=0;i<list.length-1;i++)demoted.add(list[i]);
+        }
+      }
+      if(demoted.size){
+        const nextImmediate:MissionEvent[]=[];
+        for(const e of immediate){
+          if(demoted.has(e))deferred.push(e);
+          else if(!isTargetFixEvent(e)||keep.has(e))nextImmediate.push(e);
+        }
+        immediate.length=0;immediate.push(...nextImmediate);
       }
     }
     // An entry already includes the same observation's identification and plot facts.

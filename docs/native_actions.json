@@ -544,10 +544,17 @@
     },
     {
       "id": "own_unit_missile_inbound", "title": "Missile inbound",
-      "trigger": "Sea Power raises its stock missile warning for a controlled unit, before any confirmed hit. The event names the threatened unit, not the launcher or missile track.",
+      "trigger": "Sea Power raises its stock missile warning for a controlled unit (vessel, non-fixed-wing unit, or aircraft targeted by an air-launched or unattributed missile), before any confirmed hit. The event names the threatened unit, not the launcher or missile track.",
       "source": "ObjectBase.RaiseMissileAlert and its Aircraft and Vessel overrides",
-      "routing": "Wakes only the task commander that owns the threatened unit. If none owns it, there is no wake-up.",
-      "camera": "Not a camera cue."
+      "routing": "Wakes only the commander that owns the threatened unit (its task commander when delegated, or Theater when Theater-owned).",
+      "camera": "Can cue the threatened unit in Cinematic mode, subject to the normal shot hold and priority."
+    },
+    {
+      "id": "own_unit_sam_inbound", "title": "SAM inbound",
+      "trigger": "Sea Power raises its stock aircraft missile warning for a surface- or subsurface-launched SAM (matching the player's MissileIncoming_Sam voice warning), before any confirmed hit. The event names the threatened aircraft, not the launcher or missile track.",
+      "source": "Aircraft.RaiseMissileAlert inspecting ThreateningMissile._launchPlatform.IsAirUnit",
+      "routing": "Wakes only the commander that owns the threatened aircraft (with a separate cooldown bucket from air-launched missile warnings).",
+      "camera": "Can cue the threatened aircraft in Cinematic mode, subject to the normal shot hold and priority."
     },
     {
       "id": "own_unit_under_fire", "title": "Under fire",

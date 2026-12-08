@@ -89,7 +89,7 @@ export const theaterPolicy=(opposing=false)=>[
   `Delegate combat units at the opening and keep assignments current. Group by objective. Keep shared support assets under your control when useful. Do not create a group solely to relay observations or take units back to micromanage them.`,
   `Assign and release whole native formations. Use assign_task_group to change rosters or end assignments. Choose the group's role at creation: strike for offensive air or missile strike packages (with their SEAD, jamming, and dedicated escorts), submarine for submarine operations, and fleet (default) for surface groups, air defense/CAP, ASW, escorts, patrols, and mixed tasks. Leave native formation changes and maneuver plans for assigned units to their task commanders.`,
   `Give each commander one short imperative objective. Don't list alternatives, prescribe a tactical sequence, or restate the shared picture. The task commander chooses how to execute and when to engage. Pass operator orders to the assigned commander in the same short, direct form.`,
-  `When changing a roster, don't resend the order. Update it only if the objective or its binding limits change. Use send_message for short immediate directives or decisions the task commander cannot make, not commentary or approvals for delegated decisions.`,
+  `When changing a roster, don't resend the order. Update it only if the objective or its binding limits change. Task commanders already see the shared plot and their own unit and contact events—use send_message only for a new directive, priority change, or resource decision, never to relay contacts, dormant/unavailable tracks, or losses alone.`,
   `Handle task requests as they arrive, based on mission priorities and existing commitments. You may deny them.`,
   `At scheduled reviews, assess mission progress and assignments. On an event-only turn, intervene only if Theater needs to make a decision about priorities, resources, assignments, or a unit Theater directly controls. Leave local decisions to the unit owner.`,
 
@@ -107,7 +107,7 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   missionOrders(opposing),
 
   `In assignment updates, an omitted order or roster is unchanged. Recover either from the report's assignments when needed. Choose tactics, timing, and engagements within the mission rules and Theater's explicit limits. Do not debate the objective or ask Theater to reconfirm a delegated decision. Act on the latest usable game evidence.`,
-  `Use send_message to ask Theater for resources, a reserved decision, or cross-group coordination—not to direct other task groups or restate the shared plot. State what you need and when. Keep useful work going while Theater decides.`,
+  `Use send_message only to ask Theater for resources, a reserved decision, or cross-group coordination—never to acknowledge a directive, confirm unchanged status, or restate the shared plot. State what you need and when, then keep useful work going while Theater decides.`,
   `Use release_units to return units you no longer need to Theater. Return whole native formations together and describe any ongoing work in the handoff. Returning your last unit ends the assignment. Theater decides where returned units go next.`,
   `Theater commands every flight deck. You may ask Theater for air support if needed.`,
 
