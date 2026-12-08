@@ -8,7 +8,7 @@ type Group={anchor:LabelPoint;text:string;count:number};
 const radius=32,cell=32;
 
 export function trackLabelMeta(p:Pick<Plot,'kind'|'domain'|'details'>):Pick<LabelPoint,'air'|'unitType'>{
-  if(p.kind==='Contact'||(p.domain!=='aircraft'&&p.domain!=='helicopter'))return {};
+  if(p.kind==='Contact'||p.kind==='Destroyed'||(p.domain!=='aircraft'&&p.domain!=='helicopter'))return {};
   const unitType=p.details?.classLabel?.trim()||undefined;
   return unitType?{air:true,unitType}:{air:true};
 }
@@ -26,28 +26,34 @@ function memberStem(text:string,unitType?:string){
 
 function startsWithType(text:string,prefix:string){
   return text===prefix||text.startsWith(`${prefix} `)||text.startsWith(`${prefix}-`)||text.startsWith(`${prefix}/`)||text.startsWith(`${prefix})`)||
-    (/\d/.test(prefix)&&text.startsWith(prefix)&&/^[a-z0-9]+(?:[\s/)-]|$)/.test(text.slice(prefix.length)));
+    (/\d/.test(prefix)&&text.startsWith(prefix)&&/^[\p{L}\p{N}]+(?:[\s/)-]|$)/u.test(text.slice(prefix.length)));
+}
+
+function matchesType(text:string,type:string,designation?:string){
+  return startsWithType(text,type)||(designation!==undefined&&startsWithType(text,designation));
 }
 
 function hasTypeLabel(text:string,unitType:string){
   const lower=text.toLowerCase(),type=unitType.toLowerCase();
-  if(startsWithType(lower,type))return true;
+  const first=type.split(/\s+/,1)[0];
+  const designation=first!==type&&/\d/.test(first)?first:undefined;
+  if(matchesType(lower,type,designation))return true;
   const paren=lower.indexOf('(');
-  if(paren>=0&&startsWithType(lower.slice(paren+1),type))return true;
-  const designation=type.split(/\s+/,1)[0];
-  return designation!==type&&/\d/.test(designation)&&startsWithType(lower,designation);
+  return paren>=0&&matchesType(lower.slice(paren+1),type,designation);
 }
 
 function groupStem(p:LabelPoint){
+  const unitType=p.unitType?.trim();
+  // Exact aircraft model designations (e.g. "Mirage 2000-5", "Boeing 747-200") keep their full type name.
+  if(unitType&&p.text.toLowerCase()===unitType.toLowerCase())return unitType;
   // Strip a flight *member* number, not a hull, model or flight number (e.g. FF-1074, Gunfighter 2).
   const callsignFlight=p.text.match(/^(.+\s+\d+)[-./ ]\d+$/)?.[1];
   if(callsignFlight)return callsignFlight;
-  const unitType=p.unitType?.trim();
-  const member=p.air||unitType?memberStem(p.text,unitType):undefined;
   if(unitType){
     // Flights without a radio callsign (opponent, pre-placed, bort-numbered, or unnamed aircraft) group by unit type.
-    if(p.text===p.id||/^\d+$/.test(p.text)||member!==undefined||hasTypeLabel(p.text,unitType))return unitType;
+    if(p.text===p.id||/^\d+$/.test(p.text)||hasTypeLabel(p.text,unitType))return unitType;
   }
+  const member=p.air||unitType?memberStem(p.text,unitType):undefined;
   return member??p.text;
 }
 
@@ -66,7 +72,7 @@ function groups(points:LabelPoint[],selected:string){
         }
       }
     }
-    if(nearest){nearest.count++;nearest.text=stem;continue;}
+    if(nearest){nearest.count++;if(p.text!==nearest.text||(p.unitType&&stem===p.unitType))nearest.text=stem;continue;}
     const g={anchor:p,text:p.text,count:1};result.push(g);
     if(p.id!==selected){const k=`${key}${gx},${gy}`,list=buckets.get(k);if(list)list.push(g);else buckets.set(k,[g]);}
   }

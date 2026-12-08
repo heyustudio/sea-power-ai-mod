@@ -162,8 +162,43 @@ test('air units without class metadata still strip squadron member suffixes with
     // Callsign sharing only a prefix with unitType does not falsely collapse into unitType
     {...point('h1','Hawkeye 1',80,200,'Owned/aircraft/friendly'),air:true,unitType:'Hawk'},
     {...point('h2','Hawkeye 2',85,202,'Owned/aircraft/friendly'),air:true,unitType:'Hawk'},
+    // Multi-word callsigns and squadron names without the aircraft type keep their own stems
+    {...point('fe1','Fast Eagle-1',220,200,'Owned/aircraft/friendly'),air:true,unitType:'F-14A'},
+    {...point('fe2','Fast Eagle-2',224,201,'Owned/aircraft/friendly'),air:true,unitType:'F-14A'},
+    {...point('rc1','Red Crown-1',226,203,'Owned/aircraft/friendly'),air:true,unitType:'F-14A'},
+    {...point('sq1','809 NAS-1',360,200,'Owned/aircraft/hostile'),air:true,unitType:'FRS.1'},
+    {...point('sq2','809 NAS',364,201,'Owned/aircraft/hostile'),air:true,unitType:'FRS.1'},
+    // Exact model designations and weapon marks matching "<name> <num>-<num>" keep their variant suffix
+    {...point('mg1','Mirage 2000-5',80,300,'Owned/aircraft/friendly'),air:true,unitType:'Mirage 2000-5'},
+    {...point('mg2','Mirage 2000-5',84,301,'Owned/aircraft/friendly'),air:true,unitType:'Mirage 2000-5'},
+    {...point('t1','Mk 46-5',220,300,'Owned weapon/torpedo/friendly')},
+    {...point('t2','Mk 46-5',224,301,'Owned weapon/torpedo/friendly')},
+    // Non-ASCII variant suffixes still match unitType
+    {...point('ru1','МиГ-23МЛД 1',360,300,'Owned/aircraft/hostile'),air:true,unitType:'МиГ-23'},
+    {...point('ru2','МиГ-23МЛД 2',364,301,'Owned/aircraft/hostile'),air:true,unitType:'МиГ-23'},
   ];
   assert.deepEqual([...plan(points).values()].map(l=>l.text).sort(),[
-    'FRS.1 801 NAS (2)','Hawkeye 1','Hawkeye 2','MiG-25P (2)','PS-1','Yak-38',
+    '809 NAS (2)','FRS.1 801 NAS (2)','Fast Eagle (2)','Hawkeye 1','Hawkeye 2','MiG-25P (2)','Mirage 2000-5 (2)','Mk 46-5 (2)','PS-1','Red Crown-1','Yak-38','МиГ-23 (2)',
   ]);
+});
+
+test('parenthesized NATO-named bort callsigns group in Tacview and destroyed contacts keep their short class caption',async()=>{
+  const recording=await readAcmi(new Blob([
+    'FileType=text/acmi/tacview\n#0\n',
+    '1,T=1|1|500,Color=Red,Type=Air+Rotorcraft,Name=Ka-25PL Hormone-A,CallSign=04 (Ka-25PL)\n',
+    '2,T=1|1|500,Color=Red,Type=Air+Rotorcraft,Name=Ka-25PL Hormone-A,CallSign=05 (Ka-25PL)\n',
+    '3,T=2|2|500,Color=Blue,Type=Air+FixedWing,Name=   ,CallSign=Solo 1\n',
+  ]));
+  const plots=acmiPlot(recording,0);
+  assert.equal(plots.find(p=>p.id==='acmi:3')?.details?.classLabel,undefined);
+  const coords:Record<string,[number,number]>={'acmi:1':[80,80],'acmi:2':[84,81],'acmi:3':[220,80]};
+  assert.deepEqual([...plan(fromPlots(plots,p=>coords[p.id])).values()].map(l=>l.text).sort(),[
+    'Ka-25PL Hormone-A (2)','Solo 1',
+  ]);
+  // Destroyed contacts carry detail_label in details.classLabel and must keep their map caption when grouped.
+  const destroyed:Plot[]=[
+    {id:'track-1',label:'F-14A',position:[1,1],color:'#a0a4ad',kind:'Destroyed',domain:'aircraft',affiliation:'hostile',destroyedAt:10,details:{classLabel:'F-14A Tomcat'}},
+    {id:'track-2',label:'F-14A',position:[1,1],color:'#a0a4ad',kind:'Destroyed',domain:'aircraft',affiliation:'hostile',destroyedAt:10,details:{classLabel:'F-14A Tomcat'}},
+  ];
+  assert.deepEqual([...plan(fromPlots(destroyed,(_,i)=>[80+i*4,80])).values()].map(l=>l.text),['F-14A (2)']);
 });

@@ -32,7 +32,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
   let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true,hadLines=false;
-  type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement};
+  type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement;air?:boolean;unitType?:string};
   const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
   const textWidths=new Map<string,number>();
   let cachedFont='',cachedLineHeight=0;
@@ -61,9 +61,9 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const height=cachedLineHeight;
     // Batch geometry reads before any DOM writes. Markers supply the actual wrapped
     // world copy, icon dimensions and screen center used by MapLibre.
-    const points:LabelPoint[]=captions.map(({plot:p,marker,text})=>{
+    const points:LabelPoint[]=captions.map(({plot:p,marker,text,air,unitType})=>{
       const r=marker.getElement().getBoundingClientRect(),rx=r.width/2,ry=r.height/2;
-      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,...trackLabelMeta(p),
+      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,air,unitType,
         family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1};
     });
     const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{
@@ -115,7 +115,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
     if(el.firstElementChild!.textContent!==glyph)el.firstElementChild!.textContent=glyph;
     const span=el.lastElementChild as HTMLElement;
-    if(p.position)captions.push({plot:p,text:label,marker,span});else span.hidden=true;
+    if(p.position){const {air,unitType}=trackLabelMeta(p);captions.push({plot:p,text:label,marker,span,air,unitType});}else span.hidden=true;
     return marker;
   },(p,wp,prevPos,activeRoute,marker)=>{
     if(!marker){
