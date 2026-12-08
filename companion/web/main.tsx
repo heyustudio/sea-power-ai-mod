@@ -10,7 +10,7 @@ import type {CommanderSide} from '../shared/settings.ts';
 import './style.css';
 import {ntdsGlyph,sideAffiliation,sideColors,symbolLabel} from '../shared/ntds.ts';
 import {at,colors,replayOwnersAt,snapshotPlot} from '../shared/replay.ts';
-import {destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
+import {destroyedAirRetentionS,destroyedColor,snapshotWithLosses,type SnapshotLoss} from '../shared/snapshot-losses.ts';
 import {focusPlots,focusSelection,type Ownership} from '../shared/ownership.ts';
 import type {LiveState} from '../host/live.ts';
 import {mergeChatHistory,updateChat,type ChatLine} from '../shared/chat.ts';
@@ -44,6 +44,7 @@ const playerPages=[['live','Play'],['replays','Replays'],['commanders','Commande
 const pages=development?[...playerPages,['catalog','Catalog']] as const:playerPages;
 const clockKey='sea-power.clock-mode';
 const technicalKey='sea-power.technical-details';
+const hideDestroyedAirKey='sea-power.hide-destroyed-air';
 type Page=typeof pages[number][0];
 const phaseLabel={waiting:'Waiting for game',menu:'Game menu',selected:'Scenario selected',briefing:'Briefing',live:'Live',paused:'Paused',disconnected:'Disconnected'};
 const disconnectReason=(code?:string)=>{
@@ -59,7 +60,7 @@ const disconnectReason=(code?:string)=>{
   }
 };
 const speeds=[1,2,3,5,10];
-function SymbolKey(props:{side:CommanderSide;truth:boolean}){
+function SymbolKey(props:{side:CommanderSide;truth:boolean;hideDestroyedAir:boolean;onToggleHideDestroyedAir:(hide:boolean)=>void}){
   const examples=[['surface','friendly'],['surface','hostile'],['aircraft','hostile'],['helicopter','friendly'],['submarine','unknown'],['land','neutral'],['missile','hostile'],['torpedo','friendly'],['unknown','unknown']] as const;
   const own=()=>sideAffiliation(props.side);
   return <details class="symbol-key"><summary class="icon-button" aria-label="NTDS symbols" title="NTDS symbols"><HugeiconsIcon icon={HelpCircleIcon} aria-hidden="true"/></summary>
@@ -68,7 +69,8 @@ function SymbolKey(props:{side:CommanderSide;truth:boolean}){
         <div><i aria-hidden="true" style={{color:destroyedColor}}>{ntdsGlyph('surface',own())}</i>Confirmed destroyed</div>
         <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-current" aria-hidden="true"/>Current attack target</div>
         <div class="symbol-legend-line"><span class="legend-swatch swatch-engage-planned" aria-hidden="true"/>Planned attack target</div>
-        <div class="symbol-legend-line"><span class="legend-swatch swatch-route" style={{color:colors[own()]}} aria-hidden="true"/>Waypoint route (click nodes)</div></Show>
+        <div class="symbol-legend-line"><span class="legend-swatch swatch-route" style={{color:colors[own()]}} aria-hidden="true"/>Waypoint route (click nodes)</div>
+        <label class="symbol-option" title={`Auto-hide destroyed air units after ${Math.round(destroyedAirRetentionS/60)} min`}><input type="checkbox" checked={props.hideDestroyedAir} onChange={e=>props.onToggleHideDestroyedAir(e.currentTarget.checked)}/>Hide destroyed air</label></Show>
     </div></details>;
 }
 function ClockButton(props:{text:string;mode:ClockMode;modes:readonly ClockMode[];onChange:(mode:ClockMode)=>void}){
@@ -122,6 +124,9 @@ function Workspace(props:{onStop:()=>void}){
   let savedTechnical:string|null=null;try{savedTechnical=localStorage.getItem(technicalKey);}catch{/* Browser storage is optional. */}
   const [showTechnical,setShowTechnical]=createSignal(savedTechnical==='true');
   function toggleTechnical(){const next=!showTechnical();setShowTechnical(next);try{localStorage.setItem(technicalKey,String(next));}catch{/* Applies for this page. */}}
+  let savedHideDestroyedAir:string|null=null;try{savedHideDestroyedAir=localStorage.getItem(hideDestroyedAirKey);}catch{/* Browser storage is optional. */}
+  const [hideDestroyedAir,setHideDestroyedAir]=createSignal(savedHideDestroyedAir!=='false');
+  function toggleHideDestroyedAir(next:boolean){setHideDestroyedAir(next);try{localStorage.setItem(hideDestroyedAirKey,String(next));}catch{/* Applies for this page. */}}
   const [replayClocks,setReplayClocks]=createSignal<Record<number,ClockChange[]>>({}),[tacviewClock,setTacviewClock]=createSignal<MissionClock>();
   const [replayMissions,setReplayMissions]=createSignal<Trace['missions']>({});
   const replayMission=()=>replayMissions()[scene()];
@@ -243,7 +248,7 @@ function Workspace(props:{onStop:()=>void}){
   const livePicture=createMemo(()=>{
     const snapshot=viewSnapshot();if(!snapshot)return [];
     const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
-    return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side);
+    return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side,hideDestroyedAir());
   });
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
     .map((u:Row)=>[u.actor_id,u.identity.display_name])),undefined,{equals:sameStringMap});
@@ -286,7 +291,7 @@ function Workspace(props:{onStop:()=>void}){
   }
   function closeReplay(){if(!match())return;cancelScrub();id++;worker?.terminate();worker=undefined;setIndexed(false);setPlaying(false);setSelected();setDetail();setCounts([0,0]);setScenes([]);setReplayMissions({});setReplayOwnership([]);setTime(0);setEnd(0);setSource('snapshot');setObject('');map?.reset();setMatch();setRecordingGroup();}
   function navigate(next:Page){if(page()===next)return;setNotice('');if(next==='live')closeReplay();if(next==='replays')void updateRecordings();else setPlaying(false);setPage(next);}
-  function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object()});}
+  function seek(){if(indexed())worker?.postMessage({type:'seek',id:++id,source:source(),scene:scene(),time:time(),object:object(),hideDestroyedAir:hideDestroyedAir()});}
   createEffect(seek);
   createEffect(()=>{
     if(!showMap())return;
@@ -520,7 +525,7 @@ function Workspace(props:{onStop:()=>void}){
       </div></Show><IconButton label="Fit tracks" disabled={!mapRows().length} onClick={()=>map?.fit()}><HugeiconsIcon icon={FocusIcon} aria-hidden="true"/></IconButton>
         <IconButton label={mapFull()?'Exit fullscreen map':'Fullscreen map'} onClick={()=>setMapFull(v=>!v)}><Show when={mapFull()} fallback={<HugeiconsIcon icon={FullScreenIcon} aria-hidden="true"/>}><HugeiconsIcon icon={SquareArrowShrink01Icon} aria-hidden="true"/></Show></IconButton>
       </div>
-       <SymbolKey side={activeSide()} truth={truth()}/>
+       <SymbolKey side={activeSide()} truth={truth()} hideDestroyedAir={hideDestroyedAir()} onToggleHideDestroyedAir={toggleHideDestroyedAir}/>
        <Show when={selectedTrack()}>{p=><TrackCard track={p()} inspection={inspection()} inventory={inventory()} commander={commander(p())} truth={truth()} timeLabel={trackTime()} onSelect={setObject} onClose={()=>setObject('')}/>}</Show>
        <Show when={selectedWaypoint()}>{item=><WaypointCard plot={item().plot} waypoint={item().waypoint} commander={commander(item().plot)} targetPositions={targetPositions()} onSelect={setObject} onClose={()=>setObject('')}/>}</Show>
     </Show></Show>
