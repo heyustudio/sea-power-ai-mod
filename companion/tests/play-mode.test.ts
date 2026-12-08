@@ -198,18 +198,25 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     assert.deepEqual(profile.settings.strike,{inheritFleet:true,instructions:''});
     assert.deepEqual(profile.settings.submarine,{inheritFleet:true,instructions:''});
     assert.deepEqual(created.assigned,{player:profile.id,opponent:profile.id});
-    const edit={...profile,name:'My team',settings:structuredClone(profile.settings)};
+    assert.equal((await post(origin,'/api/commanders',{revision:created.revision,profile:{...profile,name:'My team'}})).status,409);
+    assert.equal((await post(origin,'/api/commanders',{revision:created.revision,deleteId:profile.id})).status,409);
+    const edit={...profile,settings:structuredClone(profile.settings)};
     for(const role of Object.values(edit.settings) as Row[])role.instructions='界'.repeat(4000);
     // Clients may serialize non-ASCII instructions as six-byte JSON escapes.
     const body=JSON.stringify({revision:created.revision,profile:edit}).replaceAll('界','\\u754c');
     assert.ok(Buffer.byteLength(body)>65536);
     const save=await fetch(origin+'/api/commanders',{method:'POST',headers:{origin,'Content-Type':'application/json'},body});
     assert.equal(save.status,200);
+    const savedLib=await save.json();
+    const custom={id:crypto.randomUUID(),name:'My team',settings:structuredClone(profile.settings)};
+    const createdCustom=await post(origin,'/api/commanders',{revision:savedLib.revision,profile:custom,side:'player'});
+    assert.equal(createdCustom.status,200);
     const reloaded=await post(origin,'/api/providers',{action:'save_endpoint',provider,url:`http://127.0.0.1:${addr.port}`,contextWindow:32000,reasoning:'server'});
     assert.equal(reloaded.status,200);
     const afterReload=(await (await fetch(origin+'/api/commanders')).json()).library.profiles;
-    assert.equal(afterReload.length,3);
+    assert.equal(afterReload.length,4);
     assert.deepEqual(afterReload.find((p:Row)=>p.id===edit.id),edit);
+    assert.deepEqual(afterReload.find((p:Row)=>p.id===custom.id),custom);
     const removed=await post(origin,'/api/providers',{action:'clear_provider',provider});assert.equal(removed.status,200);assert.deepEqual(await removed.json(),{configured:false});
     removedProvider=provider;
   });
@@ -218,6 +225,30 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
     const library=(await (await fetch(origin+'/api/commanders')).json()).library;
     const edited=library.profiles.find((p:Row)=>p.id===library.assigned.player);
     assert.equal(edited?.name,'My team');assert.equal(edited?.settings.theater.provider,removedProvider);
+  });
+});
+
+test('existing installation with only Default gains built-in profiles using its model while keeping Default assigned',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-upgrade-builtins-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const config=join(dir,'config');await mkdir(config,{recursive:true});
+  await writeFile(join(config,'provider-anthropic.json'),await encodePrivate({type:'api_key',key:'fixture-key'}));
+  const defaultId=crypto.randomUUID();
+  const role={provider:'anthropic',model:'claude-sonnet-4-6',effort:'medium',reviewIntervalSeconds:240,instructions:''};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify({
+    version:3,revision:2,
+    profiles:[{id:defaultId,name:'Default',settings:{theater:{...role,instructions:'Keep existing instructions.'},fleet:role,strike:{inheritFleet:true,instructions:''},submarine:{inheritFleet:true,instructions:''}}}],
+    assigned:{player:defaultId,opponent:defaultId},
+  }));
+  await withHost(dir,async origin=>{
+    const {library}=await (await fetch(origin+'/api/commanders')).json();
+    assert.deepEqual(library.profiles.map((p:Row)=>p.name),['Default','Aggressive','Balanced','Cautious']);
+    assert.deepEqual(library.assigned,{player:defaultId,opponent:defaultId});
+    const aggressive=library.profiles.find((p:Row)=>p.name==='Aggressive');
+    assert.equal(aggressive.settings.theater.provider,'anthropic');
+    assert.equal(aggressive.settings.theater.reviewIntervalSeconds,240);
+    assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
+    const savedDefault=library.profiles.find((p:Row)=>p.id===defaultId);
+    assert.equal(savedDefault.settings.theater.instructions,'Keep existing instructions.');
   });
 });
 

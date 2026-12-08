@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';import {tmpdir} from 'node:os';
-import {profileLibrary} from '../host/profile-library.ts';
+import {instructionsHash,profileLibrary} from '../host/profile-library.ts';
 import {freezeProfiles} from '../host/match-files.ts';
-import {assignedProfile as assigned,defaults,findProfile,formatReviewMinutes,minutesToSeconds,nextMatchSettings,readiness,resolveProfile,sameSettings,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
-import {starterProfiles,suggestModel} from '../shared/default-profile.ts';
+import {assignedProfile as assigned,defaults,findProfile,formatReviewMinutes,minutesToSeconds,nextMatchSettings,readiness,resolveProfile,roleInstructions,sameSettings,withRoleInstructions,type Library,type CommanderSide,type NamedProfile} from '../shared/settings.ts';
+import {builtInPresetForProfile,builtInPresets,defaultProfileSettings,starterProfiles,suggestModel,type BuiltInPreset} from '../shared/default-profile.ts';
 function assignedProfile(l:Library,s:CommanderSide){const p=assigned(l,s);assert.ok(p);return p;}
 
 test('starter choice ranks low-tier stable families then falls back to mid-tier or an available chat model',()=>{
@@ -141,10 +141,173 @@ test('review interval minute conversion rounds decimals to whole seconds and sta
   assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
   assert.equal(balanced.settings.theater.instructions,'');
   assert.ok(cautious.settings.theater.instructions.includes('calculated risk'));
+  for(const preset of builtInPresets){
+    assert.ok(preset.legacyInstructionHashes?.includes(instructionsHash(preset.instructions)),`${preset.key} legacy hash covers v1 instructions`);
+  }
+  const base=defaultProfileSettings(providers);assert.ok(base);
   const store=await profileLibrary(dir);
-  await store.change({revision:0,seedProfiles:seeded});
+  const first=await store.syncBuiltIns(base);
+  assert.equal(first.changed,true);
   assert.equal(store.value.profiles.length,3);
   assert.equal(assignedProfile(store.value,'player').name,'Balanced');
   assert.equal(assignedProfile(store.value,'opponent').name,'Balanced');
-  await assert.rejects(store.change({revision:1,seedProfiles:seeded}),/empty library/);
+  const second=await store.syncBuiltIns(base);
+  assert.equal(second.changed,false);
+  assert.equal(store.value.revision,1);
+});
+
+test('built-in profiles sync into existing libraries, forbid rename/delete, update untouched instructions, and resume updates after reset',async t=>{
+  // 1. Existing pre-preset installation with only Default: adds built-ins using Default's model/cadence while keeping Default assigned.
+  const dir=await mkdtemp(join(tmpdir(),'commander-builtin-sync-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const defaultId=crypto.randomUUID();
+  const existingSettings={
+    theater:{provider:'anthropic',model:'claude-sonnet-5',effort:'high',reviewIntervalSeconds:240,instructions:'My custom default theater.'},
+    fleet:{provider:'anthropic',model:'claude-sonnet-5',effort:'medium',reviewIntervalSeconds:90,instructions:'My custom default fleet.'},
+    strike:{inheritFleet:true as const,instructions:'My custom strike.'},
+    submarine:{provider:'anthropic',model:'claude-sonnet-5',effort:'low',reviewIntervalSeconds:150,instructions:'Stay deep.'},
+  };
+  await writeFile(join(dir,'profiles.json'),JSON.stringify({
+    version:3,revision:4,
+    profiles:[{id:defaultId,name:'Default',settings:existingSettings}],
+    assigned:{player:defaultId,opponent:defaultId},
+  }));
+  let store=await profileLibrary(dir);
+  const synced=await store.syncBuiltIns(existingSettings);
+  assert.equal(synced.changed,true);
+  assert.deepEqual(store.value.profiles.map(p=>p.name),['Default','Aggressive','Balanced','Cautious']);
+  assert.deepEqual(store.value.assigned,{player:defaultId,opponent:defaultId});
+  const agg=store.value.profiles.find(p=>p.name==='Aggressive')!;
+  const bal=store.value.profiles.find(p=>p.name==='Balanced')!;
+  const cau=store.value.profiles.find(p=>p.name==='Cautious')!;
+  assert.equal(agg.settings.theater.provider,'anthropic');
+  assert.equal(agg.settings.theater.model,'claude-sonnet-5');
+  assert.equal(agg.settings.theater.reviewIntervalSeconds,240);
+  assert.equal(agg.settings.fleet.instructions,'');
+  assert.equal(agg.settings.strike.instructions,'');
+  assert.equal(agg.settings.submarine.instructions,'');
+  assert.equal(resolveProfile(agg.settings,'submarine').reviewIntervalSeconds,150);
+  assert.equal(agg.settings.theater.instructions,builtInPresets[0].instructions.theater);
+  assert.deepEqual(store.value.profiles[0].settings,existingSettings);
+  assert.equal(builtInPresetForProfile(store.value,defaultId),undefined);
+  assert.equal(builtInPresetForProfile(store.value,agg.id)?.key,'aggressive');
+
+  // 2. Built-in profiles cannot be deleted or renamed; duplicated and legacy custom profiles can.
+  await assert.rejects(store.change({revision:store.value.revision,deleteId:bal.id}),/Built-in profiles cannot be deleted/);
+  await assert.rejects(store.change({revision:store.value.revision,profile:{...agg,name:'Renamed Aggressive'}}),/Built-in profiles cannot be renamed/);
+  const dup:NamedProfile={id:crypto.randomUUID(),name:'Aggressive copy',settings:structuredClone(agg.settings)};
+  await store.change({revision:store.value.revision,profile:dup});
+  await store.change({revision:store.value.revision,profile:{...dup,name:'My Aggressive Variant'}});
+  assert.equal(findProfile(store.value,dup.id)?.name,'My Aggressive Variant');
+  await store.change({revision:store.value.revision,deleteId:dup.id});
+  assert.equal(findProfile(store.value,dup.id),undefined);
+  // Legacy Default profile stays a custom profile (renamable & deletable).
+  await store.change({revision:store.value.revision,profile:{...store.value.profiles[0],name:'Old Default'}});
+  assert.equal(findProfile(store.value,defaultId)?.name,'Old Default');
+
+  // 3. Customize model/interval on Aggressive (without changing instructions); customize Cautious's fleet instructions; customize then reset Balanced instructions.
+  const aggEdited:NamedProfile={
+    ...agg,
+    settings:{...agg.settings,theater:{...agg.settings.theater,model:'gpt-6.2-sol',reviewIntervalSeconds:180}},
+  };
+  await store.change({revision:store.value.revision,profile:aggEdited});
+  const cauEdited:NamedProfile={
+    ...cau,
+    settings:{...cau.settings,fleet:{...cau.settings.fleet,instructions:'User edited fleet doctrine.'}},
+  };
+  await store.change({revision:store.value.revision,profile:cauEdited});
+  const balCustomized:NamedProfile={
+    ...bal,
+    settings:{...bal.settings,theater:{...bal.settings.theater,instructions:'Temporary custom balanced.'}},
+  };
+  await store.change({revision:store.value.revision,profile:balCustomized});
+  // Reset Balanced back to built-in instructions.
+  await store.change({revision:store.value.revision,profile:{...balCustomized,settings:withRoleInstructions(balCustomized.settings,builtInPresets[1].instructions)}});
+
+  // 4. Future release updates Aggressive, Balanced & Cautious instructions, and adds a 4th built-in preset.
+  const v2Presets:readonly BuiltInPreset[]=[
+    {key:'aggressive',name:'Aggressive',instructions:{theater:'Aggressive v2 theater.',fleet:'Aggressive v2 fleet.',strike:'Aggressive v2 strike.',submarine:''}},
+    {key:'balanced',name:'Balanced',instructions:{theater:'Balanced v2 theater.',fleet:'',strike:'',submarine:''}},
+    {key:'cautious',name:'Cautious',instructions:{theater:'Cautious v2 theater.',fleet:'',strike:'',submarine:''}},
+    {key:'stealth',name:'Stealth',instructions:{theater:'Minimize emissions.',fleet:'',strike:'',submarine:'Favor passive sonar.'}},
+  ];
+  store=await profileLibrary(dir);
+  const updated=await store.syncBuiltIns(existingSettings,{presets:v2Presets});
+  assert.equal(updated.changed,true);
+  const reloaded=(await profileLibrary(dir)).value;
+  // Aggressive had its model changed, NOT instructions -> receives v2 instructions, keeps custom model & interval.
+  const aggV2=findProfile(reloaded,agg.id)!;
+  assert.equal(aggV2.name,'Aggressive');
+  assert.equal(aggV2.settings.theater.model,'gpt-6.2-sol');
+  assert.equal(aggV2.settings.theater.reviewIntervalSeconds,180);
+  assert.deepEqual(roleInstructions(aggV2.settings),v2Presets[0].instructions);
+  // Balanced was reset back to built-in instructions -> receives v2 instructions.
+  assert.deepEqual(roleInstructions(findProfile(reloaded,bal.id)!.settings),v2Presets[1].instructions);
+  // Cautious had fleet instructions edited by user -> untouched!
+  const cauV2=findProfile(reloaded,cau.id)!;
+  assert.deepEqual(roleInstructions(cauV2.settings),roleInstructions(cauEdited.settings));
+  // Stealth was added; assignments stay on Default.
+  const stealth=reloaded.profiles.find(p=>p.name==='Stealth')!;
+  assert.deepEqual(roleInstructions(stealth.settings),v2Presets[3].instructions);
+  assert.deepEqual(reloaded.assigned,{player:defaultId,opponent:defaultId});
+
+  // Re-running with same v2 presets is a no-op.
+  store=await profileLibrary(dir);
+  assert.equal((await store.syncBuiltIns(existingSettings,{presets:v2Presets})).changed,false);
+});
+
+test('pre-tracking starter profiles adopt seamlessly, update via legacy hash, and preserve user-edited instructions while linking Reset',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-legacy-builtin-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const aggId=crypto.randomUUID(),balId=crypto.randomUUID(),cauId=crypto.randomUUID();
+  const makeSettings=(theater:string)=>({
+    theater:{...defaults.theater,instructions:theater},
+    fleet:{...defaults.fleet},
+    strike:{inheritFleet:true as const,instructions:''},
+    submarine:{inheritFleet:true as const,instructions:''},
+  });
+  // Simulate a v0.16.11 profiles.json (no builtIns field): Aggressive is unedited v1, Balanced is unedited v1, Cautious was edited by user.
+  await writeFile(join(dir,'profiles.json'),JSON.stringify({
+    version:3,revision:2,
+    profiles:[
+      {id:aggId,name:'Aggressive',settings:makeSettings(builtInPresets[0].instructions.theater)},
+      {id:balId,name:'Balanced',settings:makeSettings('')},
+      {id:cauId,name:'Cautious',settings:makeSettings('My own cautious instructions.')},
+    ],
+    assigned:{player:balId,opponent:aggId},
+  }));
+  const v2Presets:readonly BuiltInPreset[]=[
+    {...builtInPresets[0],instructions:{...builtInPresets[0].instructions,theater:'Tuned aggressive v2.'}},
+    builtInPresets[1],
+    {...builtInPresets[2],instructions:{...builtInPresets[2].instructions,theater:'Tuned cautious v2.'}},
+  ];
+  const store=await profileLibrary(dir);
+  const res=await store.syncBuiltIns(defaults,{presets:v2Presets});
+  assert.equal(res.changed,true);
+  assert.equal(store.value.profiles.length,3);
+  // Unedited v1 Aggressive matched legacyInstructionHashes and updated to v2 without duplication.
+  assert.equal(findProfile(store.value,aggId)!.settings.theater.instructions,'Tuned aggressive v2.');
+  // Unedited Balanced adopted cleanly.
+  assert.equal(store.value.builtIns?.balanced?.profileId,balId);
+  // User-edited Cautious keeps its custom instructions AND is linked so UI offers Reset instructions without overwriting on future syncs.
+  assert.equal(findProfile(store.value,cauId)!.settings.theater.instructions,'My own cautious instructions.');
+  assert.equal(store.value.builtIns?.cautious?.profileId,cauId);
+  const v3Presets:readonly BuiltInPreset[]=[
+    v2Presets[0],
+    v2Presets[1],
+    {...builtInPresets[2],instructions:{...builtInPresets[2].instructions,theater:'Tuned cautious v3.'}},
+  ];
+  const v3Res=await store.syncBuiltIns(defaults,{presets:v3Presets});
+  assert.equal(v3Res.changed,false);
+  assert.equal(findProfile(store.value,cauId)!.settings.theater.instructions,'My own cautious instructions.');
+
+  // Dangling builtIns entries are pruned cleanly on reload; malformed builtIns produce a recoverable warning.
+  const persisted=JSON.parse(await readFile(join(dir,'profiles.json'),'utf8'));
+  persisted.builtIns.dangling={profileId:crypto.randomUUID(),instructionsHash:'0'.repeat(64)};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify(persisted));
+  const pruned=await profileLibrary(dir);
+  assert.equal(pruned.warning,undefined);
+  assert.equal(pruned.value.builtIns?.dangling,undefined);
+  persisted.builtIns.constructor={profileId:aggId,instructionsHash:'0'.repeat(64)};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify(persisted));
+  const bad=await profileLibrary(dir);
+  assert.ok(bad.warning);
 });

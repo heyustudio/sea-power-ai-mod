@@ -22,8 +22,10 @@ export type Profile={provider:string;model:string;effort:string;reviewIntervalSe
 export type InheritedProfile={inheritFleet:true;instructions:string};
 export type SpecialtyProfile=InheritedProfile|Profile;
 export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile};
+export type RoleInstructions=Record<Role,string>;
 export type NamedProfile={id:string;name:string;settings:Settings};
-export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>};
+export type BuiltInState={profileId:string;instructionsHash:string};
+export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;builtIns?:Record<string,BuiltInState>};
 export type Choice={id:string;name:string;efforts:string[];maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
@@ -42,6 +44,26 @@ export function isInheritedProfile(profile:SpecialtyProfile):profile is Inherite
 export function resolveProfile(settings:Settings,role:Role):Profile{
   const entry=settings[role];
   return isInheritedProfile(entry)?{...settings.fleet,instructions:entry.instructions}:entry;
+}
+export function roleInstructions(settings:Settings):RoleInstructions{
+  return {theater:settings.theater.instructions,fleet:settings.fleet.instructions,strike:settings.strike.instructions,submarine:settings.submarine.instructions};
+}
+export function sameRoleInstructions(a:RoleInstructions,b:RoleInstructions){
+  return roles.every(role=>a[role]===b[role]);
+}
+export function withRoleInstructions(settings:Settings,instructions:RoleInstructions):Settings{
+  return {
+    theater:{...settings.theater,instructions:instructions.theater},
+    fleet:{...settings.fleet,instructions:instructions.fleet},
+    strike:isInheritedProfile(settings.strike)?{inheritFleet:true,instructions:instructions.strike}:{...settings.strike,instructions:instructions.strike},
+    submarine:isInheritedProfile(settings.submarine)?{inheritFleet:true,instructions:instructions.submarine}:{...settings.submarine,instructions:instructions.submarine},
+  };
+}
+export function builtInKeyForProfile(library:Library,id:string|undefined){
+  if(!id||!library.builtIns)return undefined;
+  for(const [key,entry] of Object.entries(library.builtIns)){
+    if(entry.profileId===id)return key;
+  }
 }
 export function findProfile(library:Library,id:string|undefined){return library.profiles.find(p=>p.id===id);}
 export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side]);}
