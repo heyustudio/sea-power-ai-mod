@@ -1,6 +1,15 @@
 import type {Row} from '../shared/replay.ts';
 
 export const canJam=(unit:Row)=>unit.platform_controls?.can_jam===true;
+export function activeJammingReport(unit:Row){
+  const pc=unit.platform_controls;
+  if(pc?.jamming_active===true){
+    return {active_jamming:{active:true as const,
+      ...(Array.isArray(pc.jamming_track_ids)&&pc.jamming_track_ids.length?{track_ids:pc.jamming_track_ids}:{}),
+      ...(pc.jamming_point===true?{point:true as const}:{})}};
+  }
+  return canJam(unit)?{active_jamming:null}:{};
+}
 
 export const emconStates=['on','off'] as const;
 export type EmconState=typeof emconStates[number];

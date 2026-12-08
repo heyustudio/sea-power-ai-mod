@@ -92,7 +92,7 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
                 if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || mvid!=NativePlayerObservationSource.SupportedModuleVersionId)
                 {writer.Complete(ObserverStopReason.UnsupportedAssembly);failed=true;return;}
                 NativePlayerObservationSource reader;
-                try {reader=new NativePlayerObservationSource(game,Guid.NewGuid().ToString("N"));}
+                try {reader=new NativePlayerObservationSource(game,"link-"+Guid.NewGuid().ToString("N").Substring(0,8));}
                 catch (Exception) {writer.Complete(ObserverStopReason.BindingFailed);failed=true;return;}
                 source=reader;
                 ReadOnlyBridgePublisher? bridge=null;

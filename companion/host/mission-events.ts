@@ -20,6 +20,8 @@ const bufferSize=128;
 const markWindowSimS=30;
 const warningCooldownSimS=45;
 const hitCooldownSimS=30;
+const interceptBundleMaxSimS=30;
+const interceptCooldownSimS=45;
 const targetFixSameKindCooldownSimS=60;
 const targetFixFlipCooldownSimS=30;
 const landWakeMaxNmi=5;
@@ -108,6 +110,9 @@ export class MissionEvents {
   private lastHitAt=new Map<string|undefined,Map<string,number>>();
   private lastFixChange=new Map<string|undefined,Map<string,{kind:string;at:number}>>();
   private pendingMarks=new Map<string,{affiliation:string;at:number;owner?:string}>();
+  private shotInfo=new Map<string,{weapon_name?:string;target_track_id?:string;target_is_missile:boolean}>();
+  private pendingIntercepts=new Map<string,{owner?:string;weapon_name:string;count:number;launcher_ids:string[];track_ids:string[];first_s:number;last_s:number}>();
+  private lastInterceptAt=new Map<string,number>();
   seedGroupBubbles(owner:string,s:Row){this.bubbles.seedOwner(s,owner,this.owners);}
   recordContactMark(trackId:string,affiliation:string,at:number,owner?:string){this.pendingMarks.set(trackId,{affiliation,at,owner});}
   clearContactMark(trackId:string,affiliation:string){
@@ -198,15 +203,15 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();}
     const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
     const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
       this.bubbles.clear();this.theaterDigest.clear();
     }
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
-    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();this.pendingMarks.clear();}
-    if(!enabled){this.alerts=[];this.landWarnings.clear();}
+    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();this.pendingMarks.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();}
+    if(!enabled){this.alerts=[];this.landWarnings.clear();this.shotInfo.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
     };
@@ -317,10 +322,23 @@ export class MissionEvents {
         for(const id of this.landWarnings.keys())if(!present.has(id))this.landWarnings.delete(id);
       }
     }else for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
+    const contactTypes=new Map<string,string|undefined>();
+    for(const c of s.contacts??[])contactTypes.set(c.track_id,c.details?.reported_type);
+    const rememberShot=(shotId:unknown,weaponName:unknown,targetTrack:unknown)=>{
+      if(typeof shotId!=='string'||!shotId)return;
+      const tid=typeof targetTrack==='string'&&targetTrack?targetTrack:undefined;
+      const prev=this.shotInfo.get(shotId);
+      const targetIsMissile=tid?contactTypes.get(tid)==='missile'||(prev?.target_is_missile===true):prev?.target_is_missile===true;
+      this.shotInfo.set(shotId,{weapon_name:typeof weaponName==='string'&&weaponName?weaponName:prev?.weapon_name,
+        target_track_id:tid??prev?.target_track_id,target_is_missile:targetIsMissile});
+      if(this.shotInfo.size>512){const oldest=this.shotInfo.keys().next().value;if(oldest!==undefined)this.shotInfo.delete(oldest);}
+    };
+    for(const w of s.own_weapons_in_flight??[])rememberShot(w.shot_id,w.name,w.target_track_id);
     const last=this.nativeSequence;
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
+      if(event.kind==='weapon_launched')rememberShot(event.shot_id,event.weapon_name,event.track_id);
       if(event.kind==='contact_destroyed'||event.kind==='own_unit_destroyed'){
         this.losses.push(event);if(this.losses.length>bufferSize)this.losses.shift();
         if(event.kind==='own_unit_destroyed'&&typeof event.actor_id==='string'&&event.actor_id)this.destroyedActors.add(event.actor_id);
@@ -332,6 +350,22 @@ export class MissionEvents {
         for(const frame of [before,s])for(const unit of frame?.own_units??[])
           if(activeTargetTracks(unit).includes(event.track_id))relevant.add(unit.actor_id);
         add(event,{actors:[...relevant]});
+      }
+      else if(event.kind==='own_weapon_intercepted'&&typeof event.launcher_id==='string'&&event.launcher_id){
+        const info=typeof event.shot_id==='string'?this.shotInfo.get(event.shot_id):undefined;
+        if(typeof event.shot_id==='string')this.shotInfo.delete(event.shot_id);
+        if(same&&enabled&&!info?.target_is_missile){
+          const owner=this.owners[event.launcher_id];
+          const weapon=typeof event.weapon_name==='string'&&event.weapon_name?event.weapon_name:(info?.weapon_name??'weapon');
+          const key=`${owner??''}:${weapon}`;
+          const entry=this.pendingIntercepts.get(key)??{owner,weapon_name:weapon,count:0,launcher_ids:[] as string[],track_ids:[] as string[],first_s:event.simulation_s,last_s:event.simulation_s};
+          entry.count++;
+          if(!entry.launcher_ids.includes(event.launcher_id))entry.launcher_ids.push(event.launcher_id);
+          const tid=typeof event.track_id==='string'&&event.track_id?event.track_id:info?.target_track_id;
+          if(tid&&!entry.track_ids.includes(tid))entry.track_ids.push(tid);
+          if(event.simulation_s>entry.last_s)entry.last_s=event.simulation_s;
+          this.pendingIntercepts.set(key,entry);
+        }
       }
       else if(isThreatWarning(event)){
         if(typeof event.actor_id==='string'&&event.actor_id&&!this.destroyedActors.has(event.actor_id)){
@@ -353,6 +387,24 @@ export class MissionEvents {
         const name=event.kind==='own_aircraft_landed'?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??
           before?.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name):undefined;
         add(name?{...event,name}:event,{actors:[event.actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
+      }
+    }
+    if(same&&enabled&&this.pendingIntercepts.size){
+      const inFlightKeys=new Set<string>();
+      for(const w of s.own_weapons_in_flight??[]){
+        if(typeof w.launcher_id==='string'&&typeof w.name==='string')inFlightKeys.add(`${this.owners[w.launcher_id]??''}:${w.name}`);
+      }
+      for(const [key,entry] of [...this.pendingIntercepts]){
+        if(inFlightKeys.has(key)&&at-entry.first_s<interceptBundleMaxSimS)continue;
+        this.pendingIntercepts.delete(key);
+        const lastAt=this.lastInterceptAt.get(key);
+        const repeat=lastAt!==undefined&&entry.last_s>=lastAt&&entry.last_s-lastAt<interceptCooldownSimS;
+        if(!repeat)this.lastInterceptAt.set(key,entry.last_s);
+        const bundled:MissionEvent={kind:'own_weapon_intercepted',simulation_s:entry.last_s,weapon_name:entry.weapon_name,
+          count:entry.count,launcher_id:entry.launcher_ids[0],
+          ...(entry.launcher_ids.length>1?{launcher_ids:entry.launcher_ids}:{}),
+          ...(entry.track_ids.length?{track_id:entry.track_ids[0],...(entry.track_ids.length>1?{track_ids:entry.track_ids}:{})}:{})};
+        add(bundled,{actors:entry.launcher_ids,...(repeat?{salvoRepeat:true}:{})});
       }
     }
     this.trim();

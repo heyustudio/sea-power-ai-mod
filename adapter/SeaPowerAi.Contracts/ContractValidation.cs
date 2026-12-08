@@ -633,6 +633,14 @@ public static class ContractValidation
                 if (controls.ExtensionData!=null || (controls.CommandSpeedKnots is double setpoint && !Finite(setpoint)) || controls.Settings==null || controls.Settings.Length>66) return "invalid_platform_controls";
                 if ((controls.Activity!=null && !DisplayText(controls.Activity)) || (controls.ActiveWaypoint!=null && !Point(controls.ActiveWaypoint)) ||
                     (controls.Waypoints!=null && (controls.Waypoints.Length>64 || Array.Exists(controls.Waypoints,p=>!Point(p))))) return "invalid_platform_route";
+                if (controls.JammingPoint && !controls.JammingActive) return "invalid_platform_controls";
+                if (controls.JammingTrackIds!=null)
+                {
+                    if (!controls.JammingActive || controls.JammingTrackIds.Length is <1 or >16) return "invalid_platform_controls";
+                    var jammed=new HashSet<string>(StringComparer.Ordinal);
+                    foreach (var tid in controls.JammingTrackIds) if (!Token(tid) || !jammed.Add(tid)) return "invalid_platform_controls";
+                }
+                if (controls.VisualIdentifyTrackId!=null && (!controls.VisualIdentifyActive || !Token(controls.VisualIdentifyTrackId))) return "invalid_platform_controls";
                 var ids=new HashSet<string>(StringComparer.Ordinal);
                 foreach (var s in controls.Settings)
                     if (s==null || s.ExtensionData!=null || !Token(s.SettingId) || !ids.Add(s.SettingId) || !DisplayText(s.Label) || !Token(s.Value) || s.Choices==null || s.Choices.Length>8 ||

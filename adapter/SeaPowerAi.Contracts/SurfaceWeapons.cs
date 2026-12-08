@@ -56,4 +56,9 @@ public sealed class PlatformControls : StrictMessage
     [DataMember(Name="can_visual_identify",EmitDefaultValue=false)] public bool CanVisualIdentify {get;set;}
     [DataMember(Name="can_jam",EmitDefaultValue=false)] public bool CanJam {get;set;}
     [DataMember(Name="can_cancel_action",EmitDefaultValue=false)] public bool CanCancelAction {get;set;}
+    [DataMember(Name="jamming_active",EmitDefaultValue=false)] public bool JammingActive {get;set;}
+    [DataMember(Name="jamming_track_ids",EmitDefaultValue=false)] public string[]? JammingTrackIds {get;set;}
+    [DataMember(Name="jamming_point",EmitDefaultValue=false)] public bool JammingPoint {get;set;}
+    [DataMember(Name="visual_identify_active",EmitDefaultValue=false)] public bool VisualIdentifyActive {get;set;}
+    [DataMember(Name="visual_identify_track_id",EmitDefaultValue=false)] public string? VisualIdentifyTrackId {get;set;}
 }

@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-41";
+    private const string CompanionBridgeRevision="companion-42";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -660,7 +660,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             bool objectives=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_OBJECTIVES")==PlayerMissionObjectivesReader.CapabilityCode;
             bool briefing=companionRoot!=null || Environment.GetEnvironmentVariable("SPAI_SURFACE_MISSION_BRIEFING")==NativeMissionBriefingReader.CapabilityCode;
-            string wireSession=Guid.NewGuid().ToString("N");
+            string wireSession="link-"+Guid.NewGuid().ToString("N").Substring(0,8);
             link.Source=new NativePlayerObservationSource(game,wireSession,allowSurfaceCommands:true,capturePlayerObjectives:objectives,
                 captureMissionBriefing:briefing,surfaceEngagementMode:engagementMode,enableRadioIdentification:radioEnabled,
                   companionIdentity:companionRoot!=null?channel.Identity:null,maximumCommandRate:maximumSimulationRate,opposing:channel.Opposing)

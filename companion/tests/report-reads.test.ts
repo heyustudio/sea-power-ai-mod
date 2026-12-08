@@ -63,7 +63,7 @@ test('direct and nested scoped reads survive a large side picture; only a comple
       if(input==='Delta')assert.equal(value.battlefield_delta.base_snapshot_sequence,1);
       if(input==='Complete'){
          assert.equal(value.snapshot_sequence,4);assert.equal(value.status,'report_page');applyEntries(joined,value.entries);
-         frame(5,true);if(value.next_page)return action('read_report',{page_token:value.next_page});
+         frame(5,true);if(value.next_page){assert.match(value.next_page,/^page-\d+$/);return action('read_report',{page_token:value.next_page});}
          assert.equal(joined.own_units.at(-1).name,lastName);assert.equal(joined.mission_reports[0].text,longText);
        }
        if(input==='Last delta'){assert.equal(value.battlefield_delta.base_snapshot_sequence,4);assert.deepEqual(value.battlefield_delta.state_changes,{});}
@@ -138,5 +138,33 @@ test('read_report poll guard blocks same-snapshot repeats and runaway polling st
     assert.equal(results[3].snapshot_sequence,3);assert.equal(results[3].status,undefined);
     assert.equal(results[4].status,'already_current');
     assert.equal(results[4].snapshot_sequence,4);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('ReportReads issues short sequential page tokens and duplicate auxiliary lookups are guarded on the same snapshot',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-aux-guard-'));await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Aux guard',briefing:'',description:'',session:'aux-guard'};live.playEnabled=true;
+  live.snapshot={session_id:'aux-link',scene_generation:1,execution_profile_id:'p',snapshot_sequence:1,simulation_s:5,simulation_rate:1,
+    contacts:[{track_id:'track-1',affiliation:3,location_kind:1,position_estimate:{latitude_deg:32,longitude_deg:18},age_sim_s:1}],
+    own_units:[{actor_id:'air-1',kind:3,tactical_state:{fuel_range:{basis:'remaining_range',estimate_nmi:120,command_mach:0.8}}}]};
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const results:Row[]=[];let step=0;
+  fake.setResponses(Array.from({length:6},()=>async context=>{
+    const last=context.messages.at(-1);
+    if(last?.role==='toolResult'){const txt=last.content.find(b=>b.type==='text');if(txt)results.push(JSON.parse(txt.text));}
+    switch(step++){
+      case 0:return fauxAssistantMessage(fauxToolCall('contact_info',{track_id:'track-1'}),{stopReason:'toolUse'});
+      case 1:return fauxAssistantMessage(fauxToolCall('contact_info',{track_id:'track-1'}),{stopReason:'toolUse'});
+      case 2:return fauxAssistantMessage(fauxToolCall('read_fuel_range',{actor_ids:['air-1']}),{stopReason:'toolUse'});
+      case 3:return fauxAssistantMessage(fauxToolCall('read_fuel_range',{actor_ids:['air-1']}),{stopReason:'toolUse'});
+      default:return fauxAssistantMessage('Done.');
+    }
+  }));
+  const theater=await openTheater(live,dir,models,defaults,'aux-guard');
+  const done=new Promise<void>(ok=>{const listen=(l:ChatLine)=>{if(l.event==='agent_reply'){live.off('chat',listen);ok();}};live.on('chat',listen);});
+  try{
+    await theater.send('Check track and fuel.','aux-1');await done;
+    assert.equal(results[0].status,'ok');assert.equal(results[1].status,'already_current');
+    assert.equal(results[2].results[0].status,'ok');assert.equal(results[3].status,'already_current');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

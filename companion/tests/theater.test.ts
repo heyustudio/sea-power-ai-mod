@@ -1021,3 +1021,58 @@ test('assign_task_group seeds ContactBubbles, opening delay is relative to resta
     assert.deepEqual(thirdPrompt.event_context.recent_unit_events,[hit2]);
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
+
+test('destroyed or departed actors are pruned from surviving rosters and do not block release_units from closing the group',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-prune-roster-')),session='prune-roster';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Prune fixture',briefing:'',description:'',session};live.playEnabled=true;
+  let ownUnits:Row[]=[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}];
+  const advance=(seq:number,events:Row[]=[])=>{
+    live.snapshot={session_id:'prune-link',scene_generation:1,simulation_s:seq,simulation_rate:1,snapshot_sequence:seq,contacts:[],own_units:ownUnits,battlefield_events:events};
+    live.emit('snapshot',live.snapshot);
+  };advance(40);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false,releaseTriggered=false,releaseResult:Row|undefined;
+  fake.setResponses(Array.from({length:16},()=>(context,_,__,model)=>{
+    const last=context.messages.at(-1);
+    if(model.id===defaults.theater.model){
+      if(!assigned){assigned=true;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Strike',actors:['A','B','C'],order:'Attack.'}),{stopReason:'toolUse'});}
+      return fauxAssistantMessage('Noted.');
+    }
+    if(last?.role==='toolResult'&&releaseTriggered){
+      const txt=last.content.find(b=>b.type==='text');if(txt)releaseResult=JSON.parse(txt.text);
+      return fauxAssistantMessage('Released.');
+    }
+    if(releaseTriggered&&last?.role==='user'){
+      return fauxAssistantMessage(fauxToolCall('release_units',{actors:['A'],handoff:'Only A survives.'}),{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Standing by.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const opened=Promise.all([nextReply('Theater'),nextReply('Strike')]);
+    await theater.send('Assign Strike.','assign-prune');await opened;
+    assert.deepEqual(live.owners,{A:'Strike',B:'Strike',C:'Strike'});
+
+    // B is destroyed (removed from own_units); C has damage_state: destroyed.
+    // On the next tick, Strike receives the loss notice, then B and C are pruned automatically from the surviving roster.
+    ownUnits=[{actor_id:'A'},{actor_id:'C',tactical_state:{damage_state:'destroyed'}}];
+    const lost=Promise.all([nextReply('Theater'),nextReply('Strike')]);
+    advance(50,[{sequence:1,kind:'own_unit_destroyed',actor_id:'B',label:'Ship B',simulation_s:50}]);
+    await lost;
+    // Wait a microtask for pruneDepartedActors at the end of tick() to settle.
+    await new Promise(r=>setTimeout(r,30));
+    assert.deepEqual(live.owners,{A:'Strike'},'dead B and C pruned automatically while survivor A stays assigned');
+
+    // Releasing surviving A ends the assignment cleanly (remaining: []).
+    releaseTriggered=true;
+    const closed=nextReply('Strike');
+    advance(55,[{sequence:2,kind:'own_unit_hit',actor_id:'A',simulation_s:55}]);
+    await closed;
+    assert.deepEqual(releaseResult?.remaining,[],'release_units ends assignment with empty remaining');
+    assert.deepEqual(live.owners,{});
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

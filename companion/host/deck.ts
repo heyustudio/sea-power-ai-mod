@@ -29,13 +29,21 @@ export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:strin
     throw Error(`Count exceeds available stores for ${fit.name??loadoutId} (max ${fit.max_launch_count})`);
 }
 
+export function pendingGroupOnDeck(unit:Row,launchId:string):Row|undefined {
+  return unit.tactical_state?.flight_deck?.pending_groups?.find((g:Row)=>g.launch_id===launchId);
+}
+export function ownedPendingOnDeck(unit:Row,launchId:string):Row|undefined {
+  return unit.tactical_state?.flight_deck?.owned_pending?.find((request:Row)=>request.launch_id===launchId);
+}
 export function readyOnDeck(unit:Row,launchId:string):boolean {
+  const group=pendingGroupOnDeck(unit,launchId);
   return unit.tactical_state?.native_actions?.includes('launch_prepared_aircraft')===true &&
-    unit.tactical_state?.flight_deck?.pending_groups?.some((g:Row)=>g.launch_id===launchId&&g.phase==='ready'&&g.launch_allowed===false)===true;
+    group?.phase==='ready'&&group.launch_allowed===false;
 }
 export function cancellableOnDeck(unit:Row,launchId:string):boolean {
+  const request=ownedPendingOnDeck(unit,launchId);
   return unit.tactical_state?.native_actions?.includes('cancel_launch')===true &&
-    unit.tactical_state?.flight_deck?.owned_pending?.some((request:Row)=>request.launch_id===launchId&&request.cancel_requested===false)===true;
+    request?.cancel_requested===false;
 }
 export function forceRecoverableOnDeck(unit:Row,aircraftId:string):boolean {
   const aircraft=unit.tactical_state?.flight_deck?.force_recoverable_aircraft;

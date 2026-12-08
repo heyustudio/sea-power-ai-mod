@@ -22,7 +22,7 @@ import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type Power
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
-import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,readyOnDeck} from './deck.ts';
+import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,ownedPendingOnDeck,pendingGroupOnDeck,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
@@ -36,7 +36,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-41';
+export const bridgeRevision='companion-42';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^sensor-(?:tow-)?\d+$/.test(String(s.setting_id??''))&&
@@ -505,10 +505,16 @@ export class LiveSession extends EventEmitter{
         const force=body.setting_id==='force-recover-launch',cancel=body.setting_id==='cancel-launch';
         const target=force?body.target_actor_id:body.setting_value;
         if(force&&(!forceRecoverableOnDeck(unit,target)||!row.own_units.some((u:Row)=>u.actor_id===target)))throw Error('Aircraft is not currently eligible for Force Recover on this deck');
-        if(cancel&&!cancellableOnDeck(unit,target))throw Error('No cancellable owned pending request with this ID on this deck');
+        if(cancel&&!cancellableOnDeck(unit,target)){
+          const existing=ownedPendingOnDeck(unit,target);
+          if(existing?.cancel_requested===true)throw Error('Cancellation already requested for this launch_id');
+          if(!existing)throw Error('Unknown launch_id on this deck; check flight_deck.owned_pending');
+          throw Error('No cancellable owned pending request with this ID on this deck');
+        }
         if(!force&&!cancel){
           if(unit.tactical_state?.flight_deck?.inoperable===true)throw Error('Flight deck is inoperable');
           if(unit.tactical_state?.flight_deck?.disabled_by_mission===true)throw Error('Flight deck is disabled by mission');
+          if(!pendingGroupOnDeck(unit,target))throw Error('Unknown launch_id on this deck; check flight_deck.pending_groups');
           if(!readyOnDeck(unit,target))throw Error('Group is not ready and awaiting authorization on this deck');
         }
         deckKey=JSON.stringify([actor,body.setting_id,target]);

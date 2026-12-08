@@ -644,3 +644,48 @@ test('target_fix_lost and target_fix_regained collapse within-batch flicker and 
   events.observe(fixed(164),true);
   assert.deepEqual(events.pending(c3,id=>id==='sub-1',false,new Set(['cv']),'Sub').immediate.map(e=>[e.kind,e.simulation_s]),[['target_fix_regained',164]]);
 });
+
+test('own_weapon_intercepted bundles offensive salvo losses per owner, suppresses AAW missile self-intercepts, and throttles repeats',()=>{
+  const events=new MissionEvents();
+  const ship=(actor_id:string)=>({actor_id,kind:1,position:point(0)});
+  const surfaceTarget={track_id:'track-ship',affiliation:3,location_kind:1,position_estimate:point(0.5),age_sim_s:0.5,details:{identification:3,track_state:1,reported_type:'surface'}};
+  const missileTarget={track_id:'track-msl',affiliation:3,location_kind:1,position_estimate:point(0.1),age_sim_s:0.5,details:{identification:3,track_state:1,reported_type:'missile'}};
+  const frame=(seq:number,inFlight:Row[],bfEvents:Row[]=[])=>({session_id:'link',scene_generation:1,simulation_s:seq,snapshot_sequence:seq,
+    own_units:[ship('a'),ship('b')],contacts:[surfaceTarget,missileTarget],own_weapons_in_flight:inFlight,battlefield_events:bfEvents});
+  events.setOwners({a:'SAG',b:'SAG'});
+  events.observe(frame(1,[]),true);
+
+  // 1) Single offensive Harpoon intercepted -> wakes SAG immediately with target track_id; does not wake Theater.
+  const c0=events.cursor;
+  events.observe(frame(2,[{shot_id:'s1',launcher_id:'a',name:'RGM-84A',target_track_id:'track-ship'}]),true);
+  events.observe(frame(3,[],[{sequence:1,kind:'own_weapon_intercepted',simulation_s:3,launcher_id:'a',shot_id:'s1',weapon_name:'RGM-84A'}]),true);
+  const sag1=events.pending(c0,id=>id==='a'||id==='b',false,new Set(),'SAG');
+  assert.deepEqual(sag1.immediate,[{kind:'own_weapon_intercepted',simulation_s:3,weapon_name:'RGM-84A',count:1,launcher_id:'a',track_id:'track-ship'}]);
+  assert.deepEqual(events.pending(c0,()=>false,true).immediate.filter(e=>e.kind==='own_weapon_intercepted'),[],'delegated offensive intercept does not wake Theater');
+
+  // 2) Repeat offensive intercept within 45s cooldown is deferred instead of waking again.
+  const c1=events.cursor;
+  events.observe(frame(20,[{shot_id:'s2',launcher_id:'a',name:'RGM-84A',target_track_id:'track-ship'}]),true);
+  events.observe(frame(21,[],[{sequence:2,kind:'own_weapon_intercepted',simulation_s:21,launcher_id:'a',shot_id:'s2',weapon_name:'RGM-84A'}]),true);
+  const sagCooldown=events.pending(c1,id=>id==='a'||id==='b',false,new Set(),'SAG');
+  assert.deepEqual(sagCooldown.immediate,[],'repeat intercept within 45s cooldown stays deferred');
+  assert.equal(sagCooldown.deferred.filter(e=>e.kind==='own_weapon_intercepted').length,1);
+
+  // 3) Multi-missile salvo (SS-N-9) holds while sibling shots remain in flight, then emits ONE bundled alert.
+  const c2=events.cursor;
+  const ssn=(shot_id:string,launcher_id:string)=>({shot_id,launcher_id,name:'SS-N-9',target_track_id:'track-ship'});
+  events.observe(frame(100,[ssn('m1','a'),ssn('m2','a'),ssn('m3','b')]),true);
+  events.observe(frame(105,[ssn('m2','a'),ssn('m3','b')],[{sequence:3,kind:'own_weapon_intercepted',simulation_s:105,launcher_id:'a',shot_id:'m1',weapon_name:'SS-N-9'}]),true);
+  assert.deepEqual(events.pending(c2,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[],'held while sibling SS-N-9s are still in flight');
+  events.observe(frame(110,[ssn('m3','b')],[{sequence:4,kind:'own_weapon_intercepted',simulation_s:110,launcher_id:'a',shot_id:'m2',weapon_name:'SS-N-9'}]),true);
+  assert.deepEqual(events.pending(c2,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[],'still held while final SS-N-9 is in flight');
+  events.observe(frame(115,[],[{sequence:5,kind:'own_weapon_intercepted',simulation_s:115,launcher_id:'b',shot_id:'m3',weapon_name:'SS-N-9'}]),true);
+  assert.deepEqual(events.pending(c2,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,
+    [{kind:'own_weapon_intercepted',simulation_s:115,weapon_name:'SS-N-9',count:3,launcher_id:'a',launcher_ids:['a','b'],track_id:'track-ship'}]);
+
+  // 4) Defensive AAW missile-on-missile self-intercept is ignored.
+  const c3=events.cursor;
+  events.observe(frame(200,[{shot_id:'sam1',launcher_id:'a',name:'RIM-66C',target_track_id:'track-msl'}]),true);
+  events.observe(frame(202,[],[{sequence:6,kind:'own_weapon_intercepted',simulation_s:202,launcher_id:'a',shot_id:'sam1',weapon_name:'RIM-66C'}]),true);
+  assert.deepEqual(events.pending(c3,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[],'AAW interceptor targeting missile does not trigger wake');
+});

@@ -26,6 +26,9 @@ public sealed class NativeFlightDeckQueue
     private readonly Func<object,object,int,bool> canLaunch;
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
     private readonly ConditionalWeakTable<object,StandbyCache> standbyByDeck=new();
+    private readonly Dictionary<Guid,string> launchIds=new();
+    private long launchIdScene=-1;
+    private int nextLaunchId;
 
     private sealed class StandbyCache
     {
@@ -82,7 +85,16 @@ public sealed class NativeFlightDeckQueue
     public bool LaunchEnabled(object deck)=>Operational(deck) && !IsLaunchesDisabled(deck);
     private static bool ValidId(string? value)=>value!=null && AircraftIdPattern.IsMatch(value);
     private string? Callsign(object group)=>callsigns.Read(group) is IList calls && calls.Count>0 ? calls[0] as string : null;
-    private string? Id(object task)=>uid.Read(task) is Guid guid && guid!=Guid.Empty ? "deck-launch-"+guid.ToString("N") : null;
+    private string? Id(object task)
+    {
+        if (uid.Read(task) is not Guid guid || guid==Guid.Empty) return null;
+        if (!launchIds.TryGetValue(guid,out string? id))
+        {
+            id="launch-"+(++nextLaunchId).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            launchIds[guid]=id;
+        }
+        return id;
+    }
     private static object? EntryAt(object? entries,object? index)=>entries is IList list && index is int i && i>=0 && i<list.Count ? list[i] : null;
     // Stock abort refunds the indexed squadron before accessing the loadout. Check both before calling it.
     private bool HasAbortOperands(object deck,object task)=>EntryAt(inventory.Read(deck),pendingVehicleIndex.Read(task)) is object type &&
@@ -244,6 +256,7 @@ public sealed class NativeFlightDeckQueue
 
     public FlightDeckStatus? Observe(object deck,long scene,string actorId,Func<object,string?>? recoverableActorId=null,Action<string,string>? onLaunchingAircraft=null)
     {
+        if (scene!=launchIdScene) {launchIdScene=scene;launchIds.Clear();nextLaunchId=0;}
         if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!,
             Inoperable=IsInoperable(deck),DisabledByMission=IsDisabledByMission(deck),LaunchesDisabled=IsLaunchesDisabled(deck)};

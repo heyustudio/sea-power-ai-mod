@@ -31,6 +31,7 @@ const flightRegroup=`When a flight is still launching, plan to regroup or wait f
 const strikeDelivery=`Place standoff attack legs at standoff range, cruise at altitude outside SAM range, check read_fuel_range before long low-altitude high-speed legs, and refresh moving target fixes rather than bombing stale points. Aim point strikes at a tight contact fix rather than an area center when available, and check recent_store_events for weapon release—re-engage or divert if a pass completes without firing. Keep strike ingress and egress on Weapons Hold so bombers ignore interceptors (cease_fire resets to Tight); egress clear of SAM envelopes before climbing to RTB.`;
 const saturationStrike=`Plan coordinated saturation strikes against multiple units in a formation to overcome strong air defense, by synchronizing the time for missiles of different speed to arrive at the same time, preferably from different directions with SEAD & Jamming support.`;
 const airDefense=`Air defense: on Weapons Tight, rely on native defenses against incoming missiles by default. Only order an explicit missile intercept for a high-threat incoming contact when the latest native_engagements for that exact track show no response or the observed response looks insufficient.`;
+const fleetSalvo=`Against SAM-defended warships (especially after own_weapon_intercepted), fire coordinated multi-missile salvos rather than trickling single missiles.`;
 const airPosture=`Against nearby hostile aircraft, prefer Weapons Free vs Air (free_air) where advertised; keep fighters on Tight during takeoff, transit, and return_to_station so they do not detach toward distant contacts. Use free_air_surface when you also want automatic surface engagements. Let the game auto-engage the threat, then return units to Tight when the threat passes. Use an available direct engagement if native engagement is unavailable or not responding.`;
 const disengagement=`Use cease_fire + waypoints to force disengage but keep the unit ready for tasking.`;
 const recoveryOrder=`Use return_to_base only when recovery is needed.`;
@@ -62,6 +63,7 @@ const taskRoleLabel:Record<TaskRole,string>={
 const specialtyGuidance:Record<TaskRole,string[]>={
   fleet:[
     `${flightRegroup} Check read_fuel_range before long low-altitude high-speed legs. ${disengagement} ${recoveryOrder}`,
+    fleetSalvo,
     airDefense,
     airPosture,
     visualIdRisk,
@@ -131,11 +133,11 @@ export const openingMarker='\nOpening scenario: ';
 
 // Compact subjects for notices that don't need the whole report.
 function subject(e:MissionEvent){
-  const {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
+  const {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
-  return {kind,simulation_s,track_id,actor_id,launcher_id,deck_actor_id,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
+  return {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander};
 }
