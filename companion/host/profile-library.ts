@@ -6,7 +6,7 @@ import {defaults,findProfile,normalizeSavedSettings,roleInstructions,roles,sideN
 
 export class ProfileError extends Error{}
 const customId=(id:unknown)=>typeof id==='string'&&/^(?:imported-(?:player|opponent|balanced|economy)|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.test(id);
-const builtInKey=(key:unknown)=>typeof key==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(key);
+const builtInKey=(key:unknown)=>typeof key==='string'&&/^[a-z0-9][a-z0-9_-]{0,63}$/.test(key)&&!(key in Object.prototype);
 const sha256Hex=(hash:unknown)=>typeof hash==='string'&&/^[a-f0-9]{64}$/.test(hash);
 export function instructionsHash(instructions:RoleInstructions){
   return createHash('sha256').update(JSON.stringify(roles.map(role=>instructions[role]))).digest('hex');
@@ -139,15 +139,18 @@ export async function profileLibrary(directory:string){
         if(findProfile(next,entry.profileId))claimed.add(entry.profileId);
         else {delete builtIns[key];changed=true;}
       }
-      const seenKeys=new Set<string>();
+      const seenKeys=new Set<string>(),seenNames=new Set<string>();
       for(const preset of presets){
-        if(!builtInKey(preset.key)||seenKeys.has(preset.key)||typeof preset.name!=='string'||!preset.name.trim()||preset.name.length>80
+        const presetName=typeof preset.name==='string'?preset.name.trim():'';
+        const nameKey=presetName.toLowerCase();
+        if(!builtInKey(preset.key)||seenKeys.has(preset.key)||!presetName||presetName.length>80||seenNames.has(nameKey)
           ||roles.some(role=>typeof preset.instructions[role]!=='string'||preset.instructions[role].length>4000)){
           throw new ProfileError('Invalid built-in presets.');
         }
         seenKeys.add(preset.key);
+        seenNames.add(nameKey);
         const targetHash=instructionsHash(preset.instructions);
-        const tracked=builtIns[preset.key];
+        const tracked=Object.hasOwn(builtIns,preset.key)?builtIns[preset.key]:undefined;
         if(tracked){
           const profile=findProfile(next,tracked.profileId);
           if(profile){
@@ -167,7 +170,6 @@ export async function profileLibrary(directory:string){
           delete builtIns[preset.key];
           changed=true;
         }
-        const nameKey=preset.name.trim().toLowerCase();
         const matched=next.profiles.find(p=>!claimed.has(p.id)&&p.name.trim().toLowerCase()===nameKey);
         if(matched){
           const currentHash=instructionsHash(roleInstructions(matched.settings));
@@ -180,10 +182,10 @@ export async function profileLibrary(directory:string){
           changed=true;
           continue;
         }
-        if(!normalizedBase)continue;
+        if(!normalizedBase||next.profiles.some(p=>p.name.trim().toLowerCase()===nameKey))continue;
         const created:NamedProfile={
           id:crypto.randomUUID(),
-          name:preset.name.trim(),
+          name:presetName,
           settings:normalizeSavedSettings(withRoleInstructions(normalizedBase,preset.instructions)),
         };
         next.profiles.push(created);

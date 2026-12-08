@@ -298,4 +298,16 @@ test('pre-tracking starter profiles adopt seamlessly, update via legacy hash, an
   const v3Res=await store.syncBuiltIns(defaults,{presets:v3Presets});
   assert.equal(v3Res.changed,false);
   assert.equal(findProfile(store.value,cauId)!.settings.theater.instructions,'My own cautious instructions.');
+
+  // Dangling builtIns entries are pruned cleanly on reload; malformed builtIns produce a recoverable warning.
+  const persisted=JSON.parse(await readFile(join(dir,'profiles.json'),'utf8'));
+  persisted.builtIns.dangling={profileId:crypto.randomUUID(),instructionsHash:'0'.repeat(64)};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify(persisted));
+  const pruned=await profileLibrary(dir);
+  assert.equal(pruned.warning,undefined);
+  assert.equal(pruned.value.builtIns?.dangling,undefined);
+  persisted.builtIns.constructor={profileId:aggId,instructionsHash:'0'.repeat(64)};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify(persisted));
+  const bad=await profileLibrary(dir);
+  assert.ok(bad.warning);
 });
