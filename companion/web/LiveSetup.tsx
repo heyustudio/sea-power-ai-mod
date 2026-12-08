@@ -1,5 +1,8 @@
-import {createEffect,createMemo,createResource,createSignal,For,Show,type JSX} from 'solid-js';
+import {createEffect,createMemo,createResource,createSignal,createUniqueId,For,Show,type JSX} from 'solid-js';
+import {HugeiconsIcon} from '@hugeicons/solid-js';
+import {CheckmarkSquare02Icon,MoreHorizontalIcon,SquareIcon} from '@hugeicons/core-free-icons';
 import type {Scenario,ScenarioBriefing,ScenarioLaunchState} from '../shared/scenarios.ts';
+import {IconButton} from './IconButton.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
 import {PageHeading} from './PageHeading.tsx';
 import seaTexture from './textures/north-atlantic-sea.jpg';
@@ -8,7 +11,8 @@ async function get<T>(path:string):Promise<T>{const r=await fetch(path);if(!r.ok
 const scenarioKey='sea-power.scenario';
 const briefingLayout=(text:string)=>text.trim().replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n)+/g,'\n\n')
   .replace(/^(FROM|TO|SUBJ|SUBJECT):[\t ]*\n+[\t ]*/gm,'$1: ').replace(/\n\n(?=(?:FROM|TO|SUBJ|SUBJECT): )/g,'\n');
-export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Element;snapshotsControl:JSX.Element;optionError?:string;canLaunch:boolean;busy:boolean;inGame:boolean;launch?:ScenarioLaunchState;feedback?:{text:string;error?:boolean};onLaunch:(scenario?:string,opponent?:boolean)=>void}){
+export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Element;cinemaBothSides?:boolean;cinemaMenuDisabled?:boolean;onToggleCinemaBothSides:(both:boolean)=>void;snapshotsControl:JSX.Element;optionError?:string;canLaunch:boolean;busy:boolean;inGame:boolean;launch?:ScenarioLaunchState;feedback?:{text:string;error?:boolean};onLaunch:(scenario?:string,opponent?:boolean)=>void}){
+  const cinemaMenuId=createUniqueId();
   const [opponent,setOpponent]=createSignal(false);
   const querySuffix=()=>opponent()?'?opponent=1':'';
   const [catalog,{refetch}]=createResource(()=>'/api/scenarios'+querySuffix(),path=>get<Scenario[]>(path));
@@ -65,7 +69,17 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
       <footer class="setup-controls inset-panel" aria-label="Launch options">
         <div class="setup-toolbar">
           <div class="live-toggles">{props.playerControl}
-            <LiveToggle control="opponent" pressed={opponent()} disabled={props.busy||pending()} onToggle={setOpponent}/>{props.cinemaControl}{props.snapshotsControl}</div>
+            <LiveToggle control="opponent" pressed={opponent()} disabled={props.busy||pending()} onToggle={setOpponent}/>
+            <span class="cinema-control-group">{props.cinemaControl}
+              <IconButton label="Cinematic camera options" popoverTarget={cinemaMenuId} disabled={props.cinemaMenuDisabled||pending()}><HugeiconsIcon icon={MoreHorizontalIcon} aria-hidden="true"/></IconButton>
+              <div id={cinemaMenuId} class="replay-menu" popover="auto">
+                <button type="button" aria-pressed={props.cinemaBothSides===true} disabled={props.cinemaBothSides===undefined||props.cinemaMenuDisabled||props.busy||pending()}
+                  title="Shows friendly and opposing units in 3D." onClick={()=>props.onToggleCinemaBothSides(!props.cinemaBothSides)}>
+                  <HugeiconsIcon icon={props.cinemaBothSides?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Follow both sides
+                </button>
+              </div>
+            </span>
+            {props.snapshotsControl}</div>
           <div class="setup-actions"><button type="button" class="setup-secondary" disabled={!props.canLaunch||props.busy||pending()} onClick={()=>props.onLaunch()}>Open game menu</button>
             <button type="button" class="primary" disabled={!selected()||!props.canLaunch||props.busy||pending()} onClick={()=>props.onLaunch(selected()?.id,opponent())}>Launch scenario</button></div>
         </div>

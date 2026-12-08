@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-38";
+    private const string CompanionBridgeRevision="companion-39";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -76,6 +76,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public NativeSurfaceEngagement? Engagement;
         public NativeRadioIdentification? Radio;
         public NativePlatformControls? Controls;
+        public NativeBattlefieldTelemetry? Telemetry;
         public NativeBattlefieldHooks? Hooks;
         public PlayerUnitControl? PlayerControl;
         public Action<string,string>? RecordDeckLaunchAircraft;
@@ -372,7 +373,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                             link.RangeProjectionFailed=true;Logger.LogWarning("contact_reference_ranges_unavailable");
                         }
                     }
-                    link.Cinema?.Observe(capture.Observation!);
+                    if(link.Cinema!=null)link.Cinema.Observe(capture.Observation!);
+                    else if(ReferenceEquals(link,opponent.Active))player.Active?.Cinema?.ObserveOpponent(capture.Observation!);
                 }
                 link.ReplayMission??=tacviewReplay?.Mission;
                 link.Mailbox.Publish(capture);
@@ -673,10 +675,17 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             link.Controls=ownedPlatform ? new NativePlatformControls(game,link.Source) : null;
             if (link.Controls!=null) link.Controls.Companion=new NativeCompanionOrders(game,link.Source);
             var battlefield=link.Controls==null ? null : new NativeBattlefieldTelemetry(game,link.Source);
+            link.Telemetry=battlefield;
             if(!channel.Opposing&&companionRoot!=null&&linkDirectory!=null&&battlefield!=null){try{
-                link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source,battlefield);battlefield.PresentationCue=link.Cinema.Offer;
+                link.Cinema=new CinemaCamera(new CinemaLink(linkDirectory,wireSession),link.Source,battlefield,
+                    ()=>opponent.Active is {Selected:true,Drained:false,StopReason:null,WorkerStopReason:null,Source:{} s,Telemetry:{} t} opp?(s,t,opp.SelectedScene):null);
+                battlefield.PresentationCue=link.Cinema.Offer;
                 battlefield.PresentationIntercept=(actor,track)=>link.Cinema.Detail("intercept",actor,track);
             }catch(Exception e) when(!(e is OutOfMemoryException)){Logger.LogWarning("cinematic_bindings_unavailable");}}
+            else if(channel.Opposing&&companionRoot!=null&&battlefield!=null){
+                battlefield.PresentationCue=e=>player.Active?.Cinema?.OfferOpponent(e);
+                battlefield.PresentationIntercept=(actor,track)=>player.Active?.Cinema?.DetailOpponent("intercept",actor,track);
+            }
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
                  companionRoot==null&&Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                   companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing,openings:preview?.Openings,engagement:link.Engagement);

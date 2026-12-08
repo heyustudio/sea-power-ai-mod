@@ -75,7 +75,11 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   await post('/api/commanders',{revision:state.revision,profile,side:'opponent'});
   do{state=await next();}while(state.assigned.opponent!==profile.id);
   send({action:'opponent',enabled:true});assert.equal((await next()).opponent,true);
-  assert.equal((await put('/api/cinematic',{enabled:true})).status,200);assert.equal((await next()).cinematic,true);
+  assert.equal((await put('/api/cinematic',{scope:'invalid'})).status,400);
+  assert.equal((await put('/api/cinematic',{enabled:true})).status,200);state=await next();assert.equal(state.cinematic,true);assert.equal(state.cinematicScope,'player');
+  send({action:'cinematicScope',scope:'both'});state=await next();assert.equal(state.cinematicScope,'both');assert.equal(state.cinematic,true);
+  assert.equal((await put('/api/cinematic',{scope:'player'})).status,200);state=await next();assert.equal(state.cinematicScope,'player');assert.equal(state.cinematic,true);
+  assert.equal((await put('/api/cinematic',{scope:'both'})).status,200);state=await next();assert.equal(state.cinematicScope,'both');assert.equal(state.cinematic,true);
   send({action:'snapshots',enabled:true});assert.equal((await next()).snapshots,true);
   send({action:'startAllUnits',enabled:false});assert.equal((await next()).startAllUnits,false);
   send({action:'profile',revision:state.revision,side:'player',id:profile.id});state=await next();assert.equal(state.assigned.player,profile.id);
@@ -88,7 +92,7 @@ test('Workshop: replay-only startup, native and browser controls, private origin
     for await(const line of createInterface({input:again.stdout})){
       if(!line.startsWith('{'))continue;
       const restored=JSON.parse(line);assert.equal(restored.master,true);assert.equal(restored.player,false);
-      assert.equal(restored.opponent,true);assert.equal(restored.cinematic,true);assert.equal(restored.snapshots,true);
+      assert.equal(restored.opponent,true);assert.equal(restored.cinematic,true);assert.equal(restored.cinematicScope,'both');assert.equal(restored.snapshots,true);
       assert.equal(restored.startAllUnits,false);
       assert.equal(restored.assigned.player,profile.id);assert.equal(restored.profiles.length,4);break;
     }

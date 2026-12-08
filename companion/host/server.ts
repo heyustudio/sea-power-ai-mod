@@ -61,8 +61,9 @@ if(!workshop){
     throw Error('The source host needs a separate development game and discovery directory. Use npm run dev:setup, then npm start.');
   }
 }
+let cinemaRef:Cinematic|undefined;
 const live=new LiveSession(game,data,undefined,discovery);
-const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,workshop);
+const opposing=new LiveSession(game,data,()=>live.presentationDirectory,discovery,()=>workshop||(cinemaRef?.isBroadcast??false));
 live.allowCapture=()=>captureEnabled;
 opposing.allowCapture=()=>captureEnabled;
 live.saveSnapshots=()=>saveSnapshots;
@@ -70,7 +71,7 @@ opposing.saveSnapshots=()=>saveSnapshots;
 live.recordDirectorEnabled=!workshop;
 opposing.recordDirectorEnabled=!workshop;
 const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live);
-const cinema=new Cinematic(live,data);await cinema.start();
+const cinema=new Cinematic(live,data,opposing);cinemaRef=cinema;await cinema.start();
 const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
 let saveSnapshots=false,preferOpponent=false;
@@ -262,7 +263,7 @@ function nativeState(error?:string){
   const text=JSON.stringify({port:addr.port,master:captureEnabled,player:live.playEnabled,opponent:opposing.playEnabled,
     startAllUnits:live.startAllUnits,
     current:{player:active(playerCommander.current),opponent:active(opponentCommander.current)},
-    cinematic:cinema.prefs.enabled,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,
+    cinematic:cinema.prefs.enabled,cinematicScope:cinema.prefs.scope,snapshots:saveSnapshots,revision:lib.revision,assigned:lib.assigned,
     profiles:lib.profiles.map(({id,name,settings})=>({id,name,model:modelName(settings.theater)})),
     providerConnected:catalogState.some(p=>p.configured),readiness:{player:sideReadiness('player'),opponent:sideReadiness('opponent')},error});
   if(text!==lastNativeState){lastNativeState=text;if(workshop)process.stdout.write(text+'\n');}
@@ -366,6 +367,11 @@ async function nativeRequest(line:string){
       if(v.action==='cinematic')await cinema.set({enabled:v.enabled});
       if(v.action==='snapshots')await savePreference('saveSnapshots',v.enabled);
       if(v.action==='startAllUnits')await savePreference('startAllUnits',v.enabled);
+      break;
+    case 'cinematicScope':
+      if(!captureEnabled)throw Error('Enable Commander in Sea Power first.');
+      if(v.scope!=='player'&&v.scope!=='both')throw Error('Invalid cinematic scope');
+      await cinema.set({scope:v.scope});
       break;
     default:throw Error('Unknown Commander setting');
   }
@@ -648,9 +654,9 @@ listener.listen(port,'127.0.0.1',()=>{
   if(!workshop)console.log(`Sea Power Commander: ${url}`);if(openDesktop)void openBrowser(url);
   if(nativeMenu){
     nativeReady=true;nativeState();
-    let lastCinemaEnabled=cinema.prefs.enabled;
+    let lastCinemaEnabled=cinema.prefs.enabled,lastCinemaScope=cinema.prefs.scope;
     const changed=()=>nativeState();
-    const cinemaChanged=()=>{if(cinema.prefs.enabled!==lastCinemaEnabled){lastCinemaEnabled=cinema.prefs.enabled;nativeState();}};
+    const cinemaChanged=()=>{if(cinema.prefs.enabled!==lastCinemaEnabled||cinema.prefs.scope!==lastCinemaScope){lastCinemaEnabled=cinema.prefs.enabled;lastCinemaScope=cinema.prefs.scope;nativeState();}};
     live.on('play_mode',changed);opposing.on('play_mode',changed);live.on('state',changed);opposing.on('state',changed);
     live.on('save_snapshots',changed);live.on('start_all_units',changed);cinema.on('display',cinemaChanged);
   }

@@ -16,9 +16,9 @@ internal sealed class CinemaAirMount
     private bool Eligible(ObjectBase actor,string move)=>move=="air-mount-cockpit"
         ? actor is Aircraft plane&&plane._isInFlight&&plane.CurrentOrder?.Value?.OrderType!=Order.Type.Refuel&&plane._obp?._aerialRefuelingEquipment?.CanTanker!=true
         : InFlight(actor)||canFollowRoll;
-    internal bool Begin(ObjectBase actor,string move,float length,int side,int take,bool takeoff){
+    internal bool Begin(ObjectBase actor,string move,float length,int side,int take,bool takeoff,bool broadcast=false){
         canFollowRoll=takeoff;
-        if(actor._taskforce!=Globals._playerTaskforce||!Eligible(actor,move))return false;
+        if((actor._taskforce!=Globals._playerTaskforce&&(!broadcast||actor._taskforce!=Globals._enemyTaskforce))||!Eligible(actor,move))return false;
         bool centered=move=="air-mount-aft";
         int sides=centered?1:2;
         var extents=CinemaBounds.AirframeExtents(actor);

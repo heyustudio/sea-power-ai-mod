@@ -16,7 +16,7 @@ internal sealed class CinemaFormationCamera
     private Groups.Style style;
 
     private bool Member(ObjectBase? actor,ObjectBase leader)=>actor!=null&&!actor.IsDestroyed&&!actor.IsDespawned&&
-        leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation)&&actor._taskforce==Globals._playerTaskforce&&
+        leader.Formation!=null&&ReferenceEquals(actor.Formation,leader.Formation)&&actor._taskforce==leader._taskforce&&
         (style==Groups.Style.Flight?actor is Aircraft plane&&plane._isInFlight:actor is Vessel);
 
     private static Groups.Hull Hull(ObjectBase actor,Vector3 origin){

@@ -341,7 +341,7 @@ test('a browser joins a large two-side match and continues receiving updates aft
       try{
         assert.equal((await joined.take('opponent_play_mode')).enabled,true);
         assert.equal((await joined.take('opponent_state')).briefing,'Fixture only.');
-        assert.equal((await joined.take('cinematic')).enabled,true);
+        assert.deepEqual(await joined.take('cinematic'),{enabled:true,scope:'player',connected:false,subject:''});
         assert.deepEqual(await joined.take('auto_exit'),{enabled:false});
         assert.deepEqual(await joined.take('save_snapshots'),{enabled:false});
         assert.equal((await joined.take('snapshot')).snapshot.snapshot_sequence,1);

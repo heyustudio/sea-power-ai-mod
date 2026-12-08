@@ -196,8 +196,8 @@ function Workspace(props:{onStop:()=>void}){
   const [liveMotions,setLiveMotions]=createSignal<Record<string,DisplayMotion>>();
   const [chat,setChat]=createSignal<ChatLine[]>([]);
   const [film,setFilm]=createSignal<import('../shared/cinematic.ts').CinemaDisplay>(),[savingFilm,setSavingFilm]=createSignal(false),[filmError,setFilmError]=createSignal('');
-  async function filmPreference(enabled:boolean){setSavingFilm(true);setFilmError('');
-    try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
+  async function filmPreference(patch:{enabled?:boolean;scope?:import('../shared/cinematic.ts').CinemaScope}){setSavingFilm(true);setFilmError('');
+    try{const r=await fetch('/api/cinematic',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch)});if(!r.ok)throw Error();}
     catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   const [autoExit,setAutoExit]=createSignal<boolean>();
@@ -493,7 +493,7 @@ function Workspace(props:{onStop:()=>void}){
   const playbackReady=()=>indexed()&&end()>start();
   const stepLabel=(dir:string)=>`${dir} ${speed()} ${speed()===1?'second':'seconds'}`;
    const playerControl=()=><LiveToggle control="player" pressed={captureEnabled()&&playEnabled()} disabled={!captureEnabled()||streamDown()||savingPlay()} onToggle={setPlay}/>;
-   const cinemaControl=()=><LiveToggle control="cinematic" pressed={captureEnabled()&&film()?.enabled} disabled={!captureEnabled()||savingFilm()||streamDown()} title="Cinematic mode follows the player side" onToggle={filmPreference}/>;
+   const cinemaControl=()=><LiveToggle control="cinematic" pressed={captureEnabled()&&film()?.enabled} disabled={!captureEnabled()||savingFilm()||streamDown()} title={film()?.scope==='both'?'Cinematic mode follows both sides':'Cinematic mode follows the player side'} onToggle={enabled=>void filmPreference({enabled})}/>;
    const snapshotsControl=()=><LiveToggle control="snapshots" pressed={captureEnabled()&&saveSnapshots()} disabled={!captureEnabled()||savingSnapshots()||streamDown()}
     title="Record side-specific tactical map for replay (~300 MB/hr per recorded side)" onToggle={snapshotPreference}/>;
    const opponentControl=()=><LiveToggle control="opponent" pressed={captureEnabled()&&opponentEnabled()} disabled={!captureEnabled()||streamDown()||opponentBusy()}
@@ -563,7 +563,7 @@ function Workspace(props:{onStop:()=>void}){
       </div>}>
            {session=><LiveChat session={session} opposing={viewOpponent()} enabled={(viewOpponent()?opponentEnabled()===true&&!opponentBusy():playEnabled()===true&&!savingPlay())&&!streamDown()} lines={viewOpponent()?opponentChat():chat()} owners={viewOwners()} thread={liveThread()} onThread={setLiveThread} actorNames={liveActorNames()} timeLabel={liveTime} showTechnical={showTechnical()}/>}
      </Show>
-        </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
+        </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} cinemaBothSides={film()?film()!.scope==='both':undefined} cinemaMenuDisabled={!captureEnabled()||streamDown()||!film()} onToggleCinemaBothSides={both=>void filmPreference({scope:both?'both':'player'})} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
       <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} showTechnical={showTechnical()} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
