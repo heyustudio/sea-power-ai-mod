@@ -84,4 +84,7 @@ test('destroyed air units auto-hide after retention period by default, stay visi
     snapshotWithLosses(staleLive,airLosses,100+destroyedAirRetentionS+600,'player',false).map(p=>p.id).sort(),
     ['base-1','helo-1','jet-1','sam-1','ship-1','sub-1'],
   );
+
+  // Non-finite simulation time leaves rows untouched rather than emitting all losses.
+  assert.equal(snapshotWithLosses(staleLive,airLosses,NaN,'player'),staleLive);
 });

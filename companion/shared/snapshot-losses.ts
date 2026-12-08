@@ -62,6 +62,7 @@ export class SnapshotLossHistory{
 }
 
 export function snapshotWithLosses(rows:Plot[],losses:readonly SnapshotLoss[],time:number,side:CommanderSide,hideDestroyedAir=true):Plot[]{
+  if(!Number.isFinite(time))return rows;
   const markers=new Map<string,Plot|null>();
   for(const loss of losses){
     if(loss.destroyedAt>time)continue;
