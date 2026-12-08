@@ -12,10 +12,11 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class NativeBattlefieldTelemetry
 {
     private readonly NativePlayerObservationSource source;
-    private readonly Type weapon,absoluteWaypoint;
+    private readonly Type weapon,aircraft,helicopter,absoluteWaypoint;
     private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,ammoType,ammoSubtype,objectType,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
-        machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue;
+        machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue,
+        threateningMissile,isAirUnit;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
@@ -34,8 +35,9 @@ public sealed class NativeBattlefieldTelemetry
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
+        aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
         weapons=Bind(side,"_taskforceWeapons");launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");destroyed=Bind(actor,"IsDestroyed");
-        destructionNotified=Bind(actor,"_externalDestructionNotified");
+        destructionNotified=Bind(actor,"_externalDestructionNotified");threateningMissile=Bind(actor,"ThreateningMissile");isAirUnit=Bind(actor,"IsAirUnit");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
         ammoType=Bind(ammo.ValueType,"_type");ammoSubtype=Bind(ammo.ValueType,"_subType");
         objectType=Bind(actor,"_type");position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
@@ -165,10 +167,19 @@ public sealed class NativeBattlefieldTelemetry
 
     public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
     public void RecordAircraftTakeoff(string actorId,string deckId)=>Add("own_aircraft_took_off",null,null,actorId,null,deckActorId:deckId);
+    public static string ThreatAlertKind(bool missileInbound,bool targetIsAircraft,bool hasLaunchPlatform,bool launcherIsAirUnit)=>
+        !missileInbound ? "own_unit_under_fire" : targetIsAircraft && hasLaunchPlatform && !launcherIsAirUnit ? "own_unit_sam_inbound" : "own_unit_missile_inbound";
     public void RecordOwnThreatAlert(object target,bool missileInbound)
     {
         if(source.CurrentOwnActorId(target) is string actor && !DestructionReported(target))
-            Add(missileInbound?"own_unit_missile_inbound":"own_unit_under_fire",null,null,actor,null);
+        {
+            bool targetIsAircraft=aircraft.IsInstanceOfType(target) && !helicopter.IsInstanceOfType(target);
+            object? launchPlatform=missileInbound && targetIsAircraft && threateningMissile.Read(target) is object missile && !missile.Equals(null) && weapon.IsInstanceOfType(missile)
+                ? launcher.Read(missile) : null;
+            bool hasLauncher=launchPlatform!=null && !launchPlatform.Equals(null);
+            bool launcherIsAir=hasLauncher && isAirUnit.Read(launchPlatform) is true;
+            Add(ThreatAlertKind(missileInbound,targetIsAircraft,hasLauncher,launcherIsAir),null,null,actor,null);
+        }
     }
 
     public BattlefieldEvent? ReadWaypointFinish(object task,NativeSurfaceNavigation navigation)
@@ -202,7 +213,7 @@ public sealed class NativeBattlefieldTelemetry
         string? weaponName=shot!=null && ammo.Read(shot) is object data ? Display(name.Read(data)) : null;
         var value=new BattlefieldEvent {Kind=kindName,SimulationSeconds=source.CurrentSimulationSeconds,
             ShotId=shot!=null ? ShotId(shot) : null,WeaponName=weaponName,LauncherId=owner,ActorId=actor,TrackId=track,TaskId=taskId,Waypoint=waypoint,DeckActorId=deckActorId};Enqueue(value);
-        if(kindName is "own_unit_hit" or "own_unit_under_fire" or "own_unit_missile_inbound" or "own_unit_destroyed" or "weapon_launched" or
+        if(kindName is "own_unit_hit" or "own_unit_under_fire" or "own_unit_missile_inbound" or "own_unit_sam_inbound" or "own_unit_destroyed" or "weapon_launched" or
             "fuel_tank_jettisoned" or "countermeasure_released" or "own_aircraft_took_off" or "own_aircraft_landed" or "sonobuoy_deployed")PresentationCue?.Invoke(value);
     }
     private void Enqueue(BattlefieldEvent value)

@@ -37,7 +37,7 @@ import {analysisPolicy,openingMarker,reviewPrompt,taskPolicy,theaterPolicy} from
 import {analysisJobs,restoreAnalysisWorkers,workerOwner} from './analysis-worker.ts';
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
-import {isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
+import {isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput} from './native-route.ts';
 import {resolveProfile,taskRoles,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
@@ -49,8 +49,38 @@ type Assignment={name:string;id:ConversationId;role?:TaskRole;actors:string[];or
 const assignmentRole=(a:Pick<Assignment,'role'>):TaskRole=>a.role??'fleet';
 const theaterOpeningSimS=30;
 const theaterContactSettleSimS=15;
+const takeoffSettleMaxSimS=120;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
+
+/** Hold takeoff-only wakes while another air peer in the same native formation is still launching on deck. */
+function pendingFormationTakeoff(triggers:MissionEvent[],s:Row){
+  if(!triggers.length||!triggers.every(e=>e.kind==='own_aircraft_took_off'))return false;
+  let latest=-Infinity;
+  for(const e of triggers)if(e.simulation_s>latest)latest=e.simulation_s;
+  if(!Number.isFinite(latest)||s.simulation_s<latest||s.simulation_s-latest>=takeoffSettleMaxSimS)return false;
+  const byId=new Map<string,Row>((s.own_units??[]).map((u:Row)=>[u.actor_id,u]));
+  const tookOff=new Set<string>(triggers.map(e=>e.actor_id).filter((id):id is string=>typeof id==='string'));
+  const formations=new Set<string>();
+  for(const e of triggers){
+    const deck=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id):undefined;
+    if(deck?.tactical_state?.flight_deck?.inoperable===true)return false;
+    const unit=typeof e.actor_id==='string'?byId.get(e.actor_id):undefined;
+    const fid=unit?.tactical_state?.formation_id;
+    if(typeof fid==='string'&&fid)formations.add(fid);
+  }
+  if(!formations.size)return false;
+  return (s.own_units??[]).some((u:Row)=>{
+    if((u.kind!==3&&u.kind!==4)||u.tactical_state?.damage_state==='destroyed'||u.player_controlled===true)return false;
+    const fid=u.tactical_state?.formation_id;
+    if(typeof fid!=='string'||!formations.has(fid)||tookOff.has(u.actor_id))return false;
+    const act=u.platform_controls?.activity??u.tactical_state?.activity;
+    if(act==='NoMotionController')return true;
+    if(act&&act!=='Default')return false;
+    const h=u.tactical_state?.height_m,spd=u.speed_knots;
+    return typeof h==='number'&&h<50&&typeof spd==='number'&&spd<40;
+  });
+}
 const readOnlyTools=new Set(['read_report','read_changes','contact_info','lookup_reference','read_fuel_range','preview_engagement_range','sample_terrain']);
 function isReadOnlyToolCall(block:{type:string;name?:string;arguments?:unknown}){
   if(block.type!=='toolCall'||typeof block.name!=='string')return true;
@@ -278,11 +308,17 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const result=await scope(requester??id);requirePlay(epoch);return {...result,worker:requester!==undefined};
   }
   const lastAnswer=new Map<ConversationId,EntryId>();
+  const lastFailure=new Map<ConversationId,Submission['id']>();
   const queuedWarnings=new Map<ConversationId,symbol>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,backoff?:{scheduled:boolean;hadTriggers:boolean;getClockGen:()=>number|undefined;getResetGen:()=>number|undefined}){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
+    const recordFailure=(text:string)=>{
+      if(lastFailure.get(c.id)===primary)return;
+      lastFailure.set(c.id,primary);
+      record('agent_failure',text,meta(),thread);
+    };
     function finishPlacement(next:'placed'|'not placed'){
       if(placement!=='queued')return;placement=next;
       if(next==='placed')placed?.();
@@ -307,7 +343,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
       if(final.status==='unanswered'&&final.reason==='superseded')return; // Replacement records both IDs; this is not a failed turn.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
-      if(final.status!=='done'||final.type!=='input'){record('agent_failure',`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`,meta(),thread);return;}
+      if(final.status!=='done'||final.type!=='input'){recordFailure(`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`);return;}
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
@@ -329,13 +365,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
       record('agent_reply',output||'(No text output)',meta(),thread);
-    }catch{if(!stopped)record('agent_failure','Turn interrupted',meta(),thread);}
+    }catch{if(!stopped)recordFailure('Turn interrupted');}
     finally{finished?.();settleTurn(c.id);}
   }
   async function deliver(c:Conversation,thread:string,text:string,id:string,sender:string,epoch:number,details?:{triggers?:MissionEvent[];scheduled?:boolean;placed?:()=>void;recover?:boolean;message?:OutgoingMessage;radioText?:string}){
     const context=requirePlay(epoch);fresh();
     const warnings=details?.triggers?.filter(isThreatWarning)??[];
     const hits=details?.triggers?.filter(e=>e.kind==='own_unit_hit')??[];
+    const fixChanges=details?.triggers?.filter(isTargetFixEvent)??[];
     const hadTriggers=(details?.triggers?.length??0)>0;
     const priority=warnings.length?Symbol():undefined;
     if(priority)queuedWarnings.set(c.id,priority);
@@ -345,6 +382,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const owner=c.id===root.id?undefined:thread;
       missionEvents.acknowledgeWarnings(warnings,owner);
       missionEvents.acknowledgeHits(hits,owner);
+      missionEvents.acknowledgeTargetFixChanges(fixChanges,owner);
       if(c.id!==root.id&&(!details?.scheduled||hadTriggers))clock.resetNoop(c.id,wallSeconds(),reviewInterval(roleFor(c.id)));
       placedClockGen=clock.generation;placedResetGen=clock.resetGeneration(c.id);
       release();details?.placed?.();
@@ -506,7 +544,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(guarded){packet=guarded;}
       else{const update=prepareReport(id,s,all,since,undefined,worker);packet=reads.start(id,readScopeKey(s),s,update.packet,update.placed);}
        if(!worker)record('agent_tool','read_changes',{result:packet},name);return result(packet);})});
-  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: electronic_warfare, detected signatures, sensor reports and ages, uncertainty, and history. Jammed means under ECM coverage. Jamming means a recent ESM source report. Signatures are accumulated evidence.',parameters:obj({track_id:trackId}),replay:'safe',
+  const inspectContact=defineTool({name:'contact_info',description:'Inspect one current track on your side by track_id: electronic_warfare, detected signatures, sensor reports and ages, uncertainty, and history. Jammed means under ECM coverage. Jamming means a recent ESM source report. Signatures are accumulated evidence. If a track returns track_unavailable, stop querying it until a fresh report reintroduces it.',parameters:obj({track_id:trackId}),replay:'safe',
      execute:async({track_id},api)=>{const {name,worker}=await readScope(api.conversationId),s=fresh();
        const c=s.contacts.find((c:Row)=>c.track_id===track_id);
        const loss=c?undefined:s.battlefield_events?.findLast((e:Row)=>e.kind==='contact_destroyed'&&e.track_id===track_id);
@@ -567,7 +605,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       record('agent_tool',tool,{...response,actor_name:dispatch.actorName},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
     }
   }
-  const message=defineTool({name:'send_message',description:'Message the recipient when they need to act, decide, or adjust a commitment. Skip shared plot summaries, unchanged status, and acknowledgments alone. Check your pending messages before repeating a request or directive.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
+  const message=defineTool({name:'send_message',description:'Message the recipient only when they need to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—the recipient already sees the shared plot and events. Check your pending messages before repeating a request or directive.',parameters:obj({to:str({pattern:'\\S',description:'For Theater, the exact task group name from assignments. For a task commander, Theater.'}),
     text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
     replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'If this replaces an obsolete pending message, supply its submission ID. Only your queued message to the same recipient can be replaced.'}))}),replay:'unsafe',execute:({to,text,mode,replaces_submission},api)=>withLease(async epoch=>{
     const {name,all}=await scope(api.conversationId);
@@ -589,7 +627,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return live.issueMovement(session,a.actor_id,name,a.link_id,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id)));
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);lastFailure.delete(group.id);forgetRequest(group.id);}
     publishOwnership(after,snap);
   }
   function publishOwnership(roster:Assignment[],snap=live.snapshot){
@@ -1135,6 +1173,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
+          if(!routine&&!gap&&pendingFormationTakeoff(triggers,s))continue;
           if(isTheater&&!routine&&!gap){
             const settle=missionEvents.theaterDigest.settleSince(triggers);
             if(settle!==undefined&&s.simulation_s>=settle&&s.simulation_s-settle<theaterContactSettleSimS)continue;

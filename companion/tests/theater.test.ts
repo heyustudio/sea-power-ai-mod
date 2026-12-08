@@ -846,3 +846,91 @@ test('event_context omits unchanged static unit schemas for baseline-known units
     assert.equal(u2.weapons['wpn-1'].reference_range_nmi,100,'newly appearing unit still receives full weapon metadata');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('staggered formation takeoffs coalesce until all launching peers are airborne, while ship peers and stall timeout still wake',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-takeoff-coalesce-')),session='takeoff-coalesce';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Takeoff fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const cv=(inoperable=false)=>({actor_id:'cv-1',kind:1,speed_knots:16,position:{latitude_deg:0,longitude_deg:0},tactical_state:{formation_id:'formation-1',height_m:0,flight_deck:{deck_kind:'carrier',inoperable}}});
+  const jet=(id:string,fid:string|null,airborne:boolean)=>({actor_id:id,kind:3,speed_knots:airborne?250:6,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{formation_id:fid,height_m:airborne?240:8.7,activity:airborne?'MovingInFormation':'Default'}});
+  let seq=0;
+  const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,[cv()]);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const prompts:string[]=[];
+  fake.setResponses(Array.from({length:8},()=>async({messages})=>{
+    prompts.push(String(messages.at(-1)?.content??''));
+    return fauxAssistantMessage('Noted.');
+  }));
+  const nextReply=()=>new Promise<ChatLine>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error('Missing Theater reply'));},3000);
+    function listen(line:ChatLine){if(line.event==='agent_reply'&&line.thread==='Theater'){clearTimeout(timer);live.off('chat',listen);ok(line);}}
+    live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
+    const opening=nextReply();advance(30,[cv(),jet('air-1','formation-2',false),jet('air-2','formation-2',false)]);await opening;
+    // Formation-2 launches 2 aircraft: air-1 airborne while air-2 is still grounded on deck -> Theater waits.
+    advance(40,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',false)],[{sequence:1,kind:'own_aircraft_took_off',actor_id:'air-1',deck_actor_id:'cv-1',simulation_s:40}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,1,'Theater does not wake mid-launch while a formation peer is still on deck');
+    // When air-2 takes off, Theater wakes once with both takeoffs coalesced.
+    const bothUp=nextReply();
+    advance(110,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true)],[{sequence:2,kind:'own_aircraft_took_off',actor_id:'air-2',deck_actor_id:'cv-1',simulation_s:110}]);
+    await bothUp;
+    const coalesced=JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events;
+    assert.deepEqual(coalesced.map((e:Row)=>e.actor_id),['air-1','air-2'],'both formation takeoffs arrive in one Theater wake');
+    // Aircraft taking off into ship formation-1 is NOT held by ship peers.
+    advance(115,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true),jet('air-3','formation-1',false)]);
+    const shipForm=nextReply();
+    advance(120,[cv(),jet('air-1','formation-2',true),jet('air-2','formation-2',true),jet('air-3','formation-1',true)],[{sequence:3,kind:'own_aircraft_took_off',actor_id:'air-3',deck_actor_id:'cv-1',simulation_s:120}]);
+    await shipForm;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['air-3']);
+    // Stalled peer releases automatically after 120s without deadlock.
+    advance(125,[cv(),jet('air-4','formation-3',false),jet('air-5','formation-3',false)]);
+    advance(130,[cv(),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[{sequence:4,kind:'own_aircraft_took_off',actor_id:'air-4',deck_actor_id:'cv-1',simulation_s:130}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,3,'partial formation still holds before stall timeout');
+    const stalled=nextReply();
+    advance(251,[cv(),jet('air-4','formation-3',true),jet('air-5','formation-3',false)],[]);
+    await stalled;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['air-4']);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('coalesced inputs in one failed Pi run emit only a single agent_failure',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-coalesced-fail-')),session='coalesced-fail';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Coalesced failure',briefing:'',description:'',session};
+  live.snapshot={session_id:'link',scene_generation:1,simulation_s:10,simulation_rate:1,snapshot_sequence:10,contacts:[],own_units:[{actor_id:'A'}]};
+  live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  let release1!:()=>void,started1!:()=>void,release2!:()=>void,started2!:()=>void;
+  const hold1=new Promise<void>(ok=>release1=ok),onStart1=new Promise<void>(ok=>started1=ok);
+  const hold2=new Promise<void>(ok=>release2=ok),onStart2=new Promise<void>(ok=>started2=ok);
+  fake.setResponses([
+    async()=>{started1();await hold1;return fauxAssistantMessage('First done.');},
+    async()=>{started2();await hold2;return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'});},
+  ]);
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);try{
+    await theater.send('Initial turn','turn-1');await onStart1;
+    // Queue three steer messages while turn-1 is running; Pi places all three together into the next run.
+    const r2=await theater.send('Queued steer 1','steer-1',{mode:'steer'});
+    const r3=await theater.send('Queued steer 2','steer-2',{mode:'steer'});
+    const r4=await theater.send('Queued steer 3','steer-3',{mode:'steer'});
+    const failed=new Promise<void>(ok=>{
+      function listen(line:ChatLine){if(line.event==='agent_failure'){live.off('chat',listen);ok();}}
+      live.on('chat',listen);
+    });
+    release1();await onStart2;release2();await failed;
+    await new Promise(r=>setTimeout(r,80));
+    const failures=live.chat.filter(l=>l.event==='agent_failure');
+    assert.equal(failures.length,1,'coalesced failed run emits exactly one agent_failure');
+    assert.equal(failures[0].data?.submission,r2.submission);
+    for(const id of [r2.submission,r3.submission,r4.submission]){
+      assert.equal(live.chat.find(l=>l.event==='agent_prompt'&&l.data?.submission===id)?.data?.placement,'placed',`submission ${id} marked placed`);
+    }
+  }finally{release1();release2();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

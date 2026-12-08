@@ -824,7 +824,7 @@ export class FilmEditor{
       else if(e.kind==='own_unit_hit'&&own)this.offer(actorId,'impact',now);
       else if(e.kind==='weapon_hit'&&track)this.offer(trackId,'impact',now,undefined,e.shot_id);
       else if(e.kind==='own_unit_under_fire'&&actorId&&units.has(actorId))this.offer(actorId,'under-fire',now);
-      else if(e.kind==='own_unit_missile_inbound'&&actorId&&units.has(actorId))this.offer(actorId,'warning',now,undefined,undefined,undefined,units);
+      else if((e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_sam_inbound')&&actorId&&units.has(actorId))this.offer(actorId,'warning',now,undefined,undefined,undefined,units);
       else if(release&&launcherId){this.offer(launcherId,/drop\s*tank|fuel\s*tank|chaff|flare/i.test(e.weapon_name??'')?'jettison':'launch',now,undefined,e.shot_id);if(includeTracks&&trackId&&tracks.has(trackId))this.desk.linkShot(e.shot_id,trackId);}
       else if((e.kind==='fuel_tank_jettisoned'||e.kind==='countermeasure_released')&&launcherId)this.offer(launcherId,'jettison',now,undefined,e.shot_id);
       else if(e.kind==='sonobuoy_deployed'&&launcherId)this.offer(launcherId,'buoy',now);
