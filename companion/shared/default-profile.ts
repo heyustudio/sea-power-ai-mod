@@ -25,7 +25,7 @@ export const starterPresets=[
 export function suggestModel(models:Choice[]){
   const chat=models.filter(m=>!/(?:^|[\s/:._-])(?:embed(?:ding)?s?|rerank(?:er)?|moderation|whisper|tts|transcribe|dall-e|imagen|gpt-image|stable-diffusion)(?=$|[\s/:._-])/i.test(`${m.id} ${m.name}`));
   const stable=chat.filter(m=>!/(?:preview|beta|experimental|\bexp\b|alpha|nightly)/i.test(`${m.id} ${m.name}`));
-  for(const family of [/sonnet/i,/\bterra\b/i,/gemini.*flash/i,/mistral.*medium/i]){
+  for(const family of [/\bluna\b/i,/haiku/i,/gemini.*hydrogen/i,/gemini.*flash/i,/\bterra\b/i,/sonnet/i,/mistral.*medium/i]){
     const candidates=stable.filter(m=>family.test(m.id)&&!/flash-lite/i.test(m.id));
     const version=(m:Choice)=>(m.id.match(/\d+/g)??[]).map(Number);
     candidates.sort((a,b)=>{
