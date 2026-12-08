@@ -77,7 +77,7 @@ export class Cinematic extends EventEmitter{
         this.hideUnidentified3D=next;
         this.log('visibility',{hide_unidentified_3d:next});
         if(this.prefs.enabled&&this.prefs.scope==='both'){
-          this.reset();
+          this.reset();this.epoch++;
           if(!next)void this.opposing?.scan();
           const shot=this.live.snapshot?this.reviewPicture(this.live.snapshot):undefined;
           if(shot)this.issue(shot,'visibility');else this.send();
