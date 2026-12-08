@@ -645,7 +645,7 @@ test('legacy settings restore only the camera switch; chat has no director liste
   finally{await rm(dir,{force:true,recursive:true});}
 });
 test('the cinematic shortcut hands over the camera with Player commanders off',{timeout:5000},async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'cinema-play-mode-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;
+  const dir=await mkdtemp(join(tmpdir(),'cinema-play-mode-')),snapshot={...frame(),session_id:'link-a1b2c3d4'},ticket='cinema-'+snapshot.session_id;
   const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:false});
   const cinema=new Cinematic(live as unknown as LiveSession,dir);let socket:Socket|undefined;
   try{
@@ -671,8 +671,10 @@ test('the cinematic shortcut hands over the camera with Player commanders off',{
   }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
   assert.equal(live.listenerCount('play_mode'),0);
 });
-test('independent camera wire rejects unauthenticated and previous-generation cues',async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),id='1'.repeat(32),events=new EventEmitter(),feedback:Row[]=[];
+test('independent camera wire rejects unauthenticated, malformed session, and previous-generation cues',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cinema-test-')),id='link-11223344',events=new EventEmitter(),feedback:Row[]=[];
+  for(const badId of ['','1'.repeat(32),'link-1234','link-123456789','link-ABCDEF12','../link-12345678'])
+    await assert.rejects(cameraLink(dir,badId,()=>{},()=>{}),/Invalid wire session/);
   const link=await cameraLink(dir,id,()=>{},r=>{feedback.push(r);events.emit('native');});
   try{const [p,key]=(await readFile(join(dir,'cinema-'+id),'utf8')).split('\n');const bad=connect(+p,'127.0.0.1');bad.write('wrong\n');await once(bad,'close');
     const socket=connect(+p,'127.0.0.1');const lines=createInterface({input:socket})[Symbol.asyncIterator]();link.send({on:true,epoch:4,shot:{subject:'actor-3'}});socket.write(key+'\n');assert.equal(JSON.parse((await lines.next()).value!).shot.subject,'actor-3');
@@ -1093,8 +1095,8 @@ test('broadcast mode films both sides without ID collisions, deduplicates hostil
   assert.ok(!fallback.subject.startsWith('opp:'),'disconnected opponent units are not kept');
 });
 test('broadcast mode persists scope, preserves it on F6 toggle, and routes opposing cues over the camera link',{timeout:5000},async t=>{
-  const dir=await mkdtemp(join(tmpdir(),'cinema-broadcast-')),snapshot=frame(),ticket='cinema-'+snapshot.session_id;
-  const oppSnapshot={...frame(),session_id:'2'.repeat(32),own_units:[{actor_id:'actor-1',kind:1,identity:{class_label:'Kirov'},position:{latitude_deg:2,longitude_deg:3},tactical_state:{is_leader:true}}]};
+  const dir=await mkdtemp(join(tmpdir(),'cinema-broadcast-')),snapshot={...frame(),session_id:'link-a1b2c3d4'},ticket='cinema-'+snapshot.session_id;
+  const oppSnapshot={...frame(),session_id:'link-22334455',own_units:[{actor_id:'actor-1',kind:1,identity:{class_label:'Kirov'},position:{latitude_deg:2,longitude_deg:3},tactical_state:{is_leader:true}}]};
   let scanned=0;
   const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:false});
   const opposing=Object.assign(new EventEmitter(),{state:{session:'opp-match'},snapshot:oppSnapshot,scan(){scanned++;return Promise.resolve(true);}});
