@@ -24,14 +24,14 @@ internal sealed class CinemaLink
     public void Locks(int epoch,Lock[] locks)=>Interlocked.Exchange(ref lockState,new LockSet{epoch=epoch,locks=locks});
     private sealed class Feedback {public int epoch,id;public long sequence;public double? at;public string kind="",text="",subject="",reason="";public string other="";public string? move;}
     private readonly string ticket;private volatile bool closed;private volatile State? state;
-    private Feedback? control,select,shot,beat;
+    private Feedback? control,visibility,select,shot,beat;
     private readonly ConcurrentQueue<Feedback> details=new ConcurrentQueue<Feedback>();
     private int detailCount;
     public State? Latest=>state;
     public CinemaLink(string directory,string session){ticket=Path.Combine(directory,"cinema-"+session);new Thread(Run){IsBackground=true,Name="SeaPower.Cinematic"}.Start();}
     public void Close(){closed=true;state=null;}
     public void Report(string kind,int epoch,string text="",string subject="",string reason="",int id=0,long sequence=0,double? at=null,string other="",string? actualMove=null){var f=new Feedback{kind=kind,epoch=epoch,text=text,subject=subject,reason=reason,id=id,sequence=sequence,at=at,other=other,move=actualMove};
-        if(kind=="shot")Interlocked.Exchange(ref shot,f);else if(kind=="beat")Interlocked.Exchange(ref beat,f);else if(kind=="select")Interlocked.Exchange(ref select,f);else if(kind=="detail"){
+        if(kind=="shot")Interlocked.Exchange(ref shot,f);else if(kind=="beat")Interlocked.Exchange(ref beat,f);else if(kind=="select")Interlocked.Exchange(ref select,f);else if(kind=="visibility")Interlocked.Exchange(ref visibility,f);else if(kind=="detail"){
             if(Interlocked.Increment(ref detailCount)<=32)details.Enqueue(f);else Interlocked.Decrement(ref detailCount);
         }else Interlocked.Exchange(ref control,f);}
     private void Run(){while(!closed){try{if(File.Exists(ticket)&&new FileInfo(ticket).Length<=128){var t=File.ReadAllLines(ticket);if(t.Length==2&&int.TryParse(t[0],out int port)&&port>0&&port<=65535&&t[1].Length==64)Connect(port,t[1]);}}
@@ -45,7 +45,7 @@ internal sealed class CinemaLink
                 for(int i=0;i<used;i++)if(buf[i]==10){var next=JsonConvert.DeserializeObject<State>(Encoding.UTF8.GetString(buf,start,i-start));if(next==null||next.Shot?.Subject.Length>128)return;state=next;start=i+1;lease.Restart();}
                 if(start>0){Buffer.BlockCopy(buf,start,buf,0,used-start);used-=start;}if(used==buf.Length)return;
             }
-            Send(writer,Interlocked.Exchange(ref control,null));Send(writer,Interlocked.Exchange(ref select,null));for(int i=0;i<8&&details.TryDequeue(out var detail);i++){Interlocked.Decrement(ref detailCount);Send(writer,detail);}
+            Send(writer,Interlocked.Exchange(ref control,null));Send(writer,Interlocked.Exchange(ref visibility,null));Send(writer,Interlocked.Exchange(ref select,null));for(int i=0;i<8&&details.TryDequeue(out var detail);i++){Interlocked.Decrement(ref detailCount);Send(writer,detail);}
             var locks=Interlocked.Exchange(ref lockState,null);if(locks!=null)writer.WriteLine(JsonConvert.SerializeObject(locks));
             Send(writer,Interlocked.Exchange(ref beat,null));Send(writer,Interlocked.Exchange(ref shot,null));Thread.Sleep(state?.On==true?25:150);
         }}}}

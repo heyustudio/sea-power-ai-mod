@@ -1118,6 +1118,14 @@ test('broadcast mode persists scope, preserves it on F6 toggle, and routes oppos
     socket.write(JSON.stringify({kind:'detail',epoch:state.epoch,subject:'opp:actor-1',reason:'missile-release',other:'shot-88'})+'\n');
     do{state=JSON.parse((await lines.next()).value!);}while(state.shot?.subject!=='opp:actor-1'||state.shot?.reason!=='launch');
     assert.deepEqual([state.shot.subject,state.shot.reason,state.shot.other],['opp:actor-1','launch','shot-88']);
+    // When Sea Power has Hide Unidentified In 3D enabled, host stays on player side without losing the saved preference.
+    socket.write(JSON.stringify({kind:'visibility',epoch:state.epoch,reason:'hidden'})+'\n');
+    do{state=JSON.parse((await lines.next()).value!);}while(state.shot?.subject.startsWith('opp:'));
+    assert.equal(cinema.prefs.scope,'both');assert.equal(cinema.isBroadcast,false);
+    // Turning Hide Unidentified In 3D off resumes opposing coverage immediately.
+    socket.write(JSON.stringify({kind:'visibility',epoch:state.epoch,reason:'visible'})+'\n');
+    do{state=JSON.parse((await lines.next()).value!);}while(state.shot?.subject!=='opp:actor-1');
+    assert.equal(cinema.isBroadcast,true);
     // Switching back to player-only increments epoch, clears broadcast, and drops opp:* subjects.
     const prevEpoch=state.epoch;
     await cinema.set({scope:'player'});

@@ -14,12 +14,13 @@ export function validCinema(p:unknown):p is CinemaPatch{
 }
 export class Cinematic extends EventEmitter{
   prefs:CinemaPreferences={enabled:false,scope:'player'};private live:LiveSession;private opposing?:LiveSession;private data:string;private editor=new FilmEditor();private link?:Awaited<ReturnType<typeof cameraLink>>;
-  private session='';private match='';private epoch=0;private online=false;private closed=false;private subject='';private saveTail=Promise.resolve();private nextFrame?:NodeJS.Immediate;
+  private session='';private match='';private epoch=0;private online=false;private hideUnidentified3D=false;private closed=false;private subject='';private saveTail=Promise.resolve();private nextFrame?:NodeJS.Immediate;
   private expiry?:NodeJS.Timeout;private due?:number;
   private switcher?:NodeJS.Timeout;private pausedAt?:number;private pausedTotal=0;
   private now(){return (this.pausedAt??performance.now()/1000)-this.pausedTotal;}
   private clock(running:boolean){const t=performance.now()/1000;if(!running)this.pausedAt??=t;else if(this.pausedAt!==undefined){this.pausedTotal+=t-this.pausedAt;this.pausedAt=undefined;}}
-  get isBroadcast(){return this.prefs.enabled&&this.prefs.scope==='both';}
+  private get effectiveScope():CinemaScope{return this.prefs.scope==='both'&&!this.hideUnidentified3D?'both':'player';}
+  get isBroadcast(){return this.prefs.enabled&&this.effectiveScope==='both';}
   constructor(live:LiveSession,data:string,opposing?:LiveSession){super();this.live=live;this.opposing=opposing;this.data=data;}
   async start(){try{const p=JSON.parse(await readFile(join(this.data,'cinematic.json'),'utf8'));if(p&&typeof p==='object'){
     if(typeof p.enabled==='boolean')this.prefs.enabled=p.enabled;
@@ -57,22 +58,37 @@ export class Cinematic extends EventEmitter{
     },Math.ceil((deadline-now)*1000));this.expiry.unref();
   }
   private reset(){this.clearExpiry();clearTimeout(this.switcher);this.switcher=undefined;this.pausedTotal=0;this.pausedAt=undefined;this.editor=new FilmEditor();this.subject='';}
-  private drop(){this.link?.close();this.link=undefined;this.online=false;this.session='';this.epoch++;this.reset();this.notify();}
+  private drop(){this.link?.close();this.link=undefined;this.online=false;this.hideUnidentified3D=false;this.session='';this.epoch++;this.reset();this.notify();}
   private state=()=>{if(this.session&&(!this.live.state.session||this.live.state.session!==this.match))this.drop();};
   private reviewPicture(s:Row){
-    const opponent=this.prefs.scope==='both'?this.opposing?.snapshot:undefined;
+    const opponent=this.effectiveScope==='both'?this.opposing?.snapshot:undefined;
     return this.editor.observe(s,this.now(),c=>displayContactMotion(c,this.live.contactHistory.motion.read(s,c)).courseDeg,opponent);
   }
   private onFrame=()=>{this.nextFrame??=setImmediate(()=>{this.nextFrame=undefined;try{this.observe();}catch{this.subject='Shot unavailable';this.notify();}});};
   private observe=()=>{const s=this.live.snapshot;if(!s||this.closed)return;
     if(s.session_id!==this.session){this.drop();this.session=s.session_id;this.match=this.live.state.session??'';const id=this.session;
-      void cameraLink(this.live.presentationDirectory,id,online=>{if(this.session!==id)return;this.online=online;if(!online){this.epoch++;this.reset();}this.send();this.notify();},r=>{if(this.session===id)this.nativeEvent(r);}).then(link=>{if(this.session!==id||this.closed)link.close();else{this.link=link;this.send();}}).catch(()=>{});}
+      void cameraLink(this.live.presentationDirectory,id,online=>{if(this.session!==id)return;this.online=online;if(!online){this.hideUnidentified3D=false;this.epoch++;this.reset();}this.send();this.notify();},r=>{if(this.session===id)this.nativeEvent(r);}).then(link=>{if(this.session!==id||this.closed)link.close();else{this.link=link;this.send();}}).catch(()=>{});}
     if(this.prefs.enabled){this.clock(!!s.simulation_rate);this.issue(this.reviewPicture(s),'snapshot');if(s.simulation_rate)this.armExpiry();else this.clearExpiry();}
   };
   private nativeEvent(r:Row){if(r.kind==='toggle'){void this.set({enabled:!this.prefs.enabled}).catch(()=>{});return;}
+    if(r.kind==='visibility'&&(r.reason==='hidden'||r.reason==='visible')){
+      const next=r.reason==='hidden';
+      if(next!==this.hideUnidentified3D){
+        this.hideUnidentified3D=next;
+        this.log('visibility',{hide_unidentified_3d:next});
+        if(this.prefs.enabled&&this.prefs.scope==='both'){
+          this.reset();
+          if(!next)void this.opposing?.scan();
+          const shot=this.live.snapshot?this.reviewPicture(this.live.snapshot):undefined;
+          if(shot)this.issue(shot,'visibility');else this.send();
+          if(this.live.snapshot?.simulation_rate)this.armExpiry();else this.clearExpiry();
+        }
+      }
+      return;
+    }
     if(!this.prefs.enabled)return;
     const now=this.now(),at=Number.isFinite(r.at)?r.at:undefined;
-    const actorPattern=this.prefs.scope==='both'?/^(?:opp:)?actor-\d+$/:/^actor-\d+$/;
+    const actorPattern=this.effectiveScope==='both'?/^(?:opp:)?actor-\d+$/:/^actor-\d+$/;
     if(r.kind==='select'&&typeof r.subject==='string'&&r.subject.length>0&&r.subject.length<=128){
       this.log('player_select',{subject:r.subject,reason:r.reason||null,native_simulation_s:at});
       const unpaused=!!this.live.snapshot?.simulation_rate;
