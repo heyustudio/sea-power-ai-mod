@@ -493,6 +493,9 @@ internal static class NativeRouteChecks
             for(int i=0;i<14;i++)Check(map.ReadStep()==null,"map work is split over updates");
             var chart=map.ReadStep()!;
             Check((string)chart["status"]! =="ok"&&((string[])chart["rows"]!)[7]=="???????.#######","map keeps water, land and missing terrain distinct");
+            var budgeted=nav.ReadTerrainMap(ContractJson.Decode<ReferenceRequest>(ContractJson.Encode(request)))!;
+            var fastChart=budgeted.ReadStep(50);
+            Check(fastChart!=null&&(string)fastChart["status"]! =="ok"&&((string[])fastChart["rows"]!)[7]=="???????.#######","budgeted terrain read completes multiple rows per frame");
             request.SceneGeneration++;
             Check((string)nav.ReadTerrainMap(request)!.ReadStep()!["status"]! =="terrain_unavailable","map cannot sample another scene");
 

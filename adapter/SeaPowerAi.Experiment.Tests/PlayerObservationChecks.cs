@@ -300,7 +300,14 @@ namespace SeaPowerAi.Experiment.Tests
                 mailbox.Close();Check(consumer.Join(5000) && received==null,"close wakes an idle blocking worker without polling");
                 mailbox.Close();mailbox.CloseAfterPending();
             }
-            var disposed=new LatestPlayerCapture();disposed.Dispose();disposed.Dispose();disposed.Close();disposed.Publish(snapshot);
+            using (var mailbox=new LatestPlayerCapture())
+            using (var entered=new ManualResetEvent(false))
+            {
+                PlayerCapture? woken=snapshot;bool open=false;
+                var consumer=new Thread(()=>{entered.Set();open=mailbox.Take(out woken,5000);});consumer.Start();entered.WaitOne(5000);
+                mailbox.Signal();Check(consumer.Join(5000) && open && woken==null,"signal wakes timed wait immediately without a capture");
+            }
+            var disposed=new LatestPlayerCapture();disposed.Dispose();disposed.Dispose();disposed.Close();disposed.Signal();disposed.Publish(snapshot);
             Check(disposed.Take()==null,"closed/disposed mailbox operations remain terminal");
 
             World();source=Source();

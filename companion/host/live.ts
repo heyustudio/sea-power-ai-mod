@@ -168,9 +168,12 @@ export class LiveSession extends EventEmitter{
   private recordingUnloaded=false;
   private offerPath?:string;
   private invalidationReason?:string;
-  private referencePending?:{id:string;finish:(card?:Row)=>void};
-  private referenceTail=Promise.resolve();
-  private referenceQueued=0;
+  private readonly referencePending=new Map<string,(card?:Row)=>void>();
+  private readonly referenceCache=new Map<string,Row>();
+  private readonly referenceInFlight=new Map<string,Promise<Row|undefined>>();
+  private fastReferenceInFlight=0;
+  private terrainTail=Promise.resolve();
+  private terrainQueued=0;
   chat:ChatLine[]=[];
   owners:Ownership={};
   sessionOpeningSimS?:number;
@@ -670,35 +673,67 @@ export class LiveSession extends EventEmitter{
     }
     return newEvents;
   }
-  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.sessionOpeningSimS=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();this.referencePending?.finish();for(const [id,pending] of this.outstanding)pending.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+  private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.sessionOpeningSimS=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();
+    const pending=[...this.referencePending.values()];this.referencePending.clear();for(const finish of pending)finish();
+    this.referenceCache.clear();this.referenceInFlight.clear();
+    for(const [id,p] of this.outstanding)p.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
     if(this.recordingUnloaded)this.finishRecording();
   }
+  private hasNativeCapability(code:string,version:string){
+    return !!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version);
+  }
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
-    return this.readReference(session,q,'reference_lookup','resolved-v1',2000);
+    const wire=this.wire,profile=this.profile;
+    if(this.ended||!wire||!profile||this.state.session!==session||!this.snapshot||!this.hasNativeCapability('reference_lookup','resolved-v1'))return Promise.resolve(undefined);
+    const key=JSON.stringify([q.reference_id?.trim().toLowerCase()??'',q.name?.trim().toLowerCase()??'',q.kind??'',q.section??'']);
+    const cached=this.referenceCache.get(key);
+    if(cached)return Promise.resolve(structuredClone(cached));
+    const existing=this.referenceInFlight.get(key);
+    if(existing)return existing.then(card=>!this.ended&&this.wire===wire&&this.profile===profile&&this.state.session===session&&card?structuredClone(card):undefined);
+    const request=this.readFastReference(session,q,'reference_lookup','resolved-v1',5000).then(card=>{
+      if(card&&this.wire===wire&&this.profile===profile&&['found','ambiguous','not_found','section_unavailable','reference_too_large','invalid_query'].includes(card.status)){
+        if(this.referenceCache.size>=512){const oldest=this.referenceCache.keys().next().value;if(oldest!==undefined)this.referenceCache.delete(oldest);}
+        this.referenceCache.set(key,structuredClone(card));
+      }
+      return card;
+    });
+    this.referenceInFlight.set(key,request);
+    void request.finally(()=>{if(this.referenceInFlight.get(key)===request)this.referenceInFlight.delete(key);});
+    return request.then(card=>card?structuredClone(card):undefined);
   }
   terrainMap(session:string,center:{latitude_deg:number;longitude_deg:number},spacing_nmi:number):Promise<Row|undefined>{
     if(!this.snapshot)return Promise.resolve(undefined);
-    return this.readReference(session,{terrain_center:center,terrain_spacing_nmi:spacing_nmi,scene_generation:this.snapshot.scene_generation},'terrain_map','sampled-v1',5000);
+    const wire=this.wire;if(this.ended||!wire||!this.hasNativeCapability('terrain_map','sampled-v1'))return Promise.resolve(undefined);
+    if(this.terrainQueued>=8)return Promise.resolve({status:'terrain_busy'});
+    const q={terrain_center:center,terrain_spacing_nmi:spacing_nmi,scene_generation:this.snapshot.scene_generation};
+    this.terrainQueued++;
+    const task=this.terrainTail.then(()=>this.sendWireReference(session,q,wire,10000));
+    this.terrainTail=task.then(()=>{this.terrainQueued--;});
+    return task;
   }
   engagementRange(session:string,actor:string,weapon:string,track:string):Promise<Row|undefined>{
     if(!this.snapshot)return Promise.resolve(undefined);
-    return this.readReference(session,{range_actor_id:actor,range_weapon_id:weapon,range_track_id:track,scene_generation:this.snapshot.scene_generation},'engagement_range','native-hover-v1',2000);
+    return this.readFastReference(session,{range_actor_id:actor,range_weapon_id:weapon,range_track_id:track,scene_generation:this.snapshot.scene_generation},'engagement_range','native-hover-v1',5000);
   }
-  private readReference(session:string,q:Row,code:string,version:string,timeout:number):Promise<Row|undefined>{
-    const wire=this.wire;if(this.ended||!wire||!this.profile?.native_settings?.some((s:Row)=>s.code===code&&s.known===true&&s.value===version))return Promise.resolve(undefined);
-    if(this.referenceQueued>=8)return Promise.resolve({status:code==='terrain_map'?'terrain_busy':'reference_busy'});
-    const read=()=>new Promise<Row|undefined>(resolve=>{
+  private readFastReference(session:string,q:Row,code:string,version:string,timeout:number):Promise<Row|undefined>{
+    const wire=this.wire;if(this.ended||!wire||!this.hasNativeCapability(code,version))return Promise.resolve(undefined);
+    if(this.fastReferenceInFlight>=24)return Promise.resolve({status:'reference_busy'});
+    this.fastReferenceInFlight++;
+    return this.sendWireReference(session,q,wire,timeout).finally(()=>{this.fastReferenceInFlight--;});
+  }
+  private sendWireReference(session:string,q:Row,wire:NonNullable<LiveSession['wire']>,timeout:number):Promise<Row|undefined>{
+    return new Promise<Row|undefined>(resolve=>{
       if(this.ended||this.state.session!==session||this.wire!==wire||!this.snapshot||q.scene_generation!==undefined&&q.scene_generation!==this.snapshot.scene_generation){resolve(undefined);return;}
       const id=randomUUID();
-      const finish=(card?:Row)=>{clearTimeout(timer);this.referencePending=undefined;resolve(card);};
+      let settled=false;
+      const finish=(card?:Row)=>{if(settled)return;settled=true;clearTimeout(timer);this.referencePending.delete(id);resolve(card);};
       const timer=setTimeout(()=>finish(),timeout);
-      this.referencePending={id,finish};try{wire.sendReference({...q,request_id:id});}catch{finish();}
+      this.referencePending.set(id,finish);
+      try{wire.sendReference({...q,request_id:id});}catch{finish();}
     });
-    this.referenceQueued++;
-    const task=this.referenceTail.then(read);this.referenceTail=task.then(()=>{this.referenceQueued--;});return task;
   }
   private record(row:Row,required=false){const out=this.trace;if(!out)return false;if(out.writableNeedDrain&&!required){this.traceGap++;return false;}
     if(this.traceLatestTime!==undefined&&this.traceLatestTime!==this.traceContextTime&&![row.simulation_s,row.feedback?.simulation_s,row.context?.battlefield?.simulation_s].some(Number.isFinite)){
@@ -862,10 +897,11 @@ export class LiveSession extends EventEmitter{
       if(this.state.session===id)this.persistReplay(id);
       return;
     }
-    if(kind===7){if(this.referencePending&&row.request_id===this.referencePending.id){const {request_id,...card}=row;this.referencePending.finish(card);}return;}
+    if(kind===7){const finish=typeof row.request_id==='string'?this.referencePending.get(row.request_id):undefined;if(finish){const {request_id,...card}=row;finish(card);}return;}
     if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
+      this.referenceCache.clear();this.referenceInFlight.clear();
       this.pendingReplay=undefined;this.missionId=undefined;this.profile=row;this.offerPath=undefined;this.state={...this.state,commandRateLimit:rate};return;}
     if(kind===2){if(!this.profile||row.execution_profile_id!==this.profile.profile_id||!Number.isFinite(row.simulation_s)||!Array.isArray(row.own_units)||!Array.isArray(row.contacts))throw Error('observation without current side profile');
       const newEvents=this.rehydrateObservation(row);
