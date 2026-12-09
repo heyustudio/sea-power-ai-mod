@@ -1,6 +1,7 @@
 import type {AssistantMessage} from '@earendil-works/pi-ai';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {AssistantMessageEventStream} from '@earendil-works/pi-ai/utils/event-stream';
+import {sanitizeAssistantMessage} from './assistant-sanitize.ts';
 
 export const requestDeadlineMs=120_000;
 export const deadlineError='Commander model request timed out';
@@ -39,7 +40,10 @@ export function withModelDeadline(models:Models,ms:number):Models{
     const output=new AssistantMessageEventStream(),controller=new AbortController(),timestamp=Date.now();
     const parent=options?.signal;
     let retryAfterMs:number|undefined;
+    let settled=false;
     const finish=(reason:'error'|'aborted',message:string)=>{
+      if(settled)return;
+      settled=true;
       controller.abort();
       const error:AssistantMessage={role:'assistant',content:[],provider:model.provider,model:model.id,api:model.api,timestamp,
         stopReason:reason,errorMessage:message,usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};
@@ -59,17 +63,33 @@ export function withModelDeadline(models:Models,ms:number):Models{
             await options?.onResponse?.(response,m);
           }});
         for await(const e of source){
-          if(controller.signal.aborted)return;
-          if(e.type==='error'&&retryAfterMs!==undefined)retryAfterDelays.set(e.error,retryAfterMs);
+          if(settled||controller.signal.aborted)return;
+          if(e.type==='text_end'){
+            const partial=sanitizeAssistantMessage(e.partial);
+            const block=partial.content[e.contentIndex];
+            output.push(block?.type==='text'?{...e,content:block.text,partial}:{...e,partial});
+            continue;
+          }
+          if(e.type==='done'){
+            const message=sanitizeAssistantMessage(e.message);
+            settled=true;
+            output.push({...e,message});output.end(message);return;
+          }
+          if(e.type==='error'){
+            if(retryAfterMs!==undefined)retryAfterDelays.set(e.error,retryAfterMs);
+            settled=true;
+            output.push(e);output.end();return;
+          }
           output.push(e);
-          if(e.type==='done'||e.type==='error'){output.end();return;}
         }
-        if(!controller.signal.aborted){
-          const final=await source.result();
+        if(!settled&&!controller.signal.aborted){
+          const raw=await source.result();
+          const final=raw.stopReason==='error'||raw.stopReason==='aborted'?raw:sanitizeAssistantMessage(raw);
           if(final.stopReason==='error'&&retryAfterMs!==undefined)retryAfterDelays.set(final,retryAfterMs);
+          settled=true;
           output.end(final);
         }
-      }catch{if(!controller.signal.aborted)finish('error','Model stream interrupted');}
+      }catch{if(!settled&&!controller.signal.aborted)finish('error','Model stream interrupted');}
       finally{cleanup();}
     })();
     return output;

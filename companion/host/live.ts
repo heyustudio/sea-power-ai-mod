@@ -319,7 +319,15 @@ export class LiveSession extends EventEmitter{
       this.commandWaiters.add(wake);
     });
   }
-  private wakeCommandWaiters(){for(const wake of this.commandWaiters)wake();}
+  wakeCommandWaiters(){
+    let slots=Math.max(0,4-this.outstanding.size);
+    if(!slots||!this.commandWaiters.size)return;
+    for(const wake of [...this.commandWaiters]){
+      if(slots--<=0)break;
+      wake();
+    }
+  }
+  private wakeAllCommandWaiters(){for(const wake of [...this.commandWaiters])wake();}
   unconfirmedOrders(){return [...this.pendingRecovery,...Array.from(this.outstanding.values(),entry=>entry.order)];}
   issueNativeOrder(session:string,order:NativeOrder,thread:string,linkId:string){
     if(!this.snapshot)throw Error('No current game observation');
@@ -676,7 +684,7 @@ export class LiveSession extends EventEmitter{
   private drop(){this.wire?.close();this.wire=undefined;this.promptScope=undefined;this.promptInFlight=undefined;this.snapshot=undefined;this.sessionOpeningSimS=undefined;this.clearWireCaches();this.contactHistory.clear();this.profile=undefined;this.pendingReplay=undefined;this.deckRequests.clear();this.timedOutAtSeq.clear();this.closeTrace();
     const pending=[...this.referencePending.values()];this.referencePending.clear();for(const finish of pending)finish();
     this.referenceCache.clear();this.referenceInFlight.clear();
-    for(const [id,p] of this.outstanding)p.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeCommandWaiters();
+    for(const [id,p] of this.outstanding)p.resolve({command_id:id,outcome:'unknown_after_disconnect'});this.outstanding.clear();this.wakeAllCommandWaiters();
     const offer=this.offerPath;this.offerPath=undefined;if(offer)return rm(offer,{force:true}).catch(()=>{});}
   private disconnected(error:string,change:Partial<LiveState>={}){
     this.setState({phase:'disconnected',side:undefined,session:undefined,capturedAt:undefined,commandRateLimit:undefined,reconnect:undefined,error,...change});
