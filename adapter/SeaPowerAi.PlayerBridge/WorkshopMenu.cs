@@ -111,10 +111,13 @@ internal sealed class WorkshopMenu
     private static TextBlock Text(Panel parent,string text,int size=15,int top=0){
         var label=new TextBlock{Text=text,FontSize=size,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,top,0,2)};parent.Children.Add(label);return label;
     }
-    private void Check(Panel parent,object label,Func<bool> value,Func<bool> available,Action<bool> change){
-        var box=new CheckBox{Content=label,Margin=new Thickness(0,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
+    private const int CheckFontSize=13;
+    private CheckBox Check(Panel parent,object label,Func<bool> value,Func<bool> available,Action<bool> change){
+        var content=label is string text?new TextBlock{Text=text,FontSize=CheckFontSize}:label;
+        var box=new CheckBox{Content=content,FontSize=CheckFontSize,Margin=new Thickness(0,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
         box.Click+=(_,__)=>{if(!syncing&&available())change(box.IsChecked==true);};parent.Children.Add(box);
         Bind(()=>{box.IsChecked=value();box.IsEnabled=available();box.Opacity=box.IsEnabled?1f:.45f;});
+        return box;
     }
     private static void Divider(Panel parent)=>parent.Children.Add(new Border{
         Height=1,Background=new SolidColorBrush(Color.FromArgb(56,0x94,0x9a,0xa1)),Margin=new Thickness(0,10,0,10)
@@ -171,23 +174,13 @@ internal sealed class WorkshopMenu
             cinemaRow.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
             cinemaRow.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             panel.Children.Add(cinemaRow);
-            var cinemaBox=new CheckBox{Content=new TextBlock{Text="Cinematic Camera (F6)",FontSize=13},Margin=new Thickness(0,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
-            cinemaBox.Click+=(_,__)=>{if(!syncing&&Enabled&&state!=null)host.Send(new{action="cinematic",enabled=cinemaBox.IsChecked==true});};
-            cinemaRow.Children.Add(cinemaBox);
-            Bind(()=>{cinemaBox.IsChecked=(bool?)state?["cinematic"]==true;cinemaBox.IsEnabled=Enabled&&state!=null;cinemaBox.Opacity=cinemaBox.IsEnabled?1f:.45f;});
-            var bothBox=new CheckBox{Content=new TextBlock{Text="See both sides",FontSize=13},Margin=new Thickness(8,2,0,2),VerticalContentAlignment=VerticalAlignment.Center};
-            Grid.SetColumn(bothBox,1);
-            bothBox.Click+=(_,__)=>{if(!syncing&&Enabled&&state!=null&&!HideUnidentified3D)host.Send(new{action="cinematicScope",scope=bothBox.IsChecked==true?"both":"player"});};
-            cinemaRow.Children.Add(bothBox);
+            Check(cinemaRow,"Cinematic Camera (F6)",()=>(bool?)state?["cinematic"]==true,()=>Enabled&&state!=null,v=>host.Send(new{action="cinematic",enabled=v}));
+            var bothBox=Check(cinemaRow,"See both sides",()=>!HideUnidentified3D&&(string?)state?["cinematicScope"]=="both",()=>Enabled&&state!=null&&!HideUnidentified3D,
+                v=>host.Send(new{action="cinematicScope",scope=v?"both":"player"}));
+            bothBox.Margin=new Thickness(8,2,0,2);Grid.SetColumn(bothBox,1);
             var bothHint=Text(panel,"Turn off \"Hide Unidentified In 3D\" to follow both sides",12,0);
             bothHint.Margin=new Thickness(0,0,0,4);bothHint.Opacity=.72f;
-            Bind(()=>{
-                bool hidden=HideUnidentified3D;
-                bothBox.IsChecked=!hidden&&(string?)state?["cinematicScope"]=="both";
-                bothBox.IsEnabled=Enabled&&state!=null&&!hidden;
-                bothBox.Opacity=bothBox.IsEnabled?1f:.45f;
-                bothHint.Visibility=hidden?Visibility.Visible:Visibility.Collapsed;
-            });
+            Bind(()=>bothHint.Visibility=HideUnidentified3D?Visibility.Visible:Visibility.Collapsed);
             Toggle(panel,"Record tactical replay","snapshots");
             Button(panel,running?"Open live game":"Open replays",()=>host.OpenBrowser(running?"live":"replays"));
             if(failedPage is string page){Text(panel,"In-game setup could not open.",14,4);Button(panel,"Open in browser",()=>host.OpenBrowser(page));}
@@ -256,7 +249,7 @@ internal sealed class WorkshopMenu
             });
         }
         if(side=="player"){
-            var startAllLabel=new TextBlock{Text="Delegate all units to AI at mission start",FontSize=13,TextWrapping=TextWrapping.Wrap};
+            var startAllLabel=new TextBlock{Text="Delegate all units to AI at mission start",FontSize=CheckFontSize,TextWrapping=TextWrapping.Wrap};
             Check(box,startAllLabel,()=>(bool?)state?["startAllUnits"]!=false,()=>Enabled&&state!=null,v=>host.Send(new{action="startAllUnits",enabled=v}));
             var hint=Text(box,"You can switch individual delegations in context menu.",12,0);
             hint.Margin=new Thickness(20,0,0,2);hint.Opacity=.72f;
