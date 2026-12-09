@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Reflection;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
@@ -95,7 +96,49 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!readTime.Elapsed(a,0)&&!readTime.Elapsed(a,29.9),"give the player the full reading interval");
             Check(!readTime.Elapsed(b,30)&&!readTime.Elapsed(b,59),"a replaced dialog never inherits its predecessor's timeout");
             readTime.Reset();Check(!readTime.Elapsed(b,65)&&readTime.Elapsed(b,95)&&!readTime.Elapsed(b,130),"re-enable starts a new interval and the native action runs only once");
+            CheckInlineImageStaging();
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
+        }
+
+        private static void CheckInlineImageStaging()
+        {
+            string xml="""
+                <Border>
+                  <Grid>
+                    <Grid.OpacityMask><ImageBrush ImageSource="{Binding Assets[briefing_print_grain]}" Stretch="Fill"/></Grid.OpacityMask>
+                    <Image Source="{Binding Assets[ts_banner]}" Width="250"/>
+                    <Image Source="{Binding Assets[ts_banner_de]}" Width="250"/>
+                    <Image Source="{Binding Assets[paper_overlay]}" IsHitTestVisible="False"/>
+                    <Image Source="{Binding Assets[faint_mark]}" Opacity="0.2"/>
+                    <Image Source="{Binding Assets[hidden_diagram]}" Visibility="Collapsed"/>
+                    <!-- <Image Source="{Binding Assets[Commented_Out]}"/> -->
+                    <Image Source="{Binding Assets[../escape]}"/>
+                    <Image Source="{Binding Assets[Attachment_A_Tanker_Plan]}" Stretch="Uniform"/>
+                    <Image Source="{Binding Assets[Attachment_A_Tanker_Plan]}" Stretch="Uniform"/>
+                    <Image Source="{Binding Assets[Diagram_B]}" Stretch="Uniform"/>
+                  </Grid>
+                </Border>
+                """;
+            var keys=BriefingInlineImages.ExtractKeys(xml);
+            Check(keys.Count==2 && keys[0]=="Attachment_A_Tanker_Plan" && keys[1]=="Diagram_B","extracts only substantive deduplicated inline image keys");
+            string root=Path.Combine(Path.GetTempPath(),"spai-inline-images-"+Guid.NewGuid().ToString("N"));
+            try
+            {
+                string assets=Path.Combine(root,"source"),stage=Path.Combine(root,"stage");
+                Directory.CreateDirectory(assets);Directory.CreateDirectory(stage);
+                byte[] png={0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,0x00,0x00,0x00,0x0D};
+                File.WriteAllBytes(Path.Combine(assets,"Attachment_A_Tanker_Plan.png"),png);
+                File.WriteAllBytes(Path.Combine(assets,"Diagram_B.png"),new byte[]{0x00,0x01,0x02,0x03}); // bogus magic bytes
+                BriefingInlineImages.Stage(stage,xml,new[]{assets});
+                string manifestPath=Path.Combine(stage,BriefingInlineImages.ManifestFileName);
+                Check(File.Exists(manifestPath),"writes briefing-images manifest for valid inline images");
+                string[] lines=File.ReadAllLines(manifestPath);
+                Check(lines.Length==1 && lines[0]=="Attachment_A_Tanker_Plan\t00-Attachment_A_Tanker_Plan.png\timage/png","stages only validated images with expected manifest entry");
+                Check(File.Exists(Path.Combine(stage,BriefingInlineImages.AssetsDirectoryName,"00-Attachment_A_Tanker_Plan.png")),"stages image bytes in briefing-assets");
+                BriefingInlineImages.Stage(stage,"<StackPanel><TextBlock Text=\"Plain text only\"/></StackPanel>",new[]{assets});
+                Check(!File.Exists(manifestPath) && !Directory.Exists(Path.Combine(stage,BriefingInlineImages.AssetsDirectoryName)),"clears staged manifest and directory when next mission has no inline images");
+            }
+            finally{if(Directory.Exists(root))Directory.Delete(root,true);}
         }
     }
 }

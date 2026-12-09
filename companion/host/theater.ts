@@ -993,7 +993,27 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       finally{if(watches.get(id)===w)watches.delete(id);}
     }
   })]});registry.install(requestHealth);
-  const analysisAgent=()=>({...role('theater',analysisPolicy,false),extensions:[readTools,code],tools:null,modelTools:null});
+  const briefingImagePrefix=live.briefingImages.flatMap(img=>[
+    {type:'text' as const,text:`Mission briefing image (${img.key}):`},
+    {type:'image' as const,data:img.data,mimeType:img.mimeType},
+  ]);
+  const briefingAttachments=defineExtension({name:'commander-briefing-images',hooks:[hook(GenerationTask,{
+    beforeRequest:({messages},api)=>{
+      if(!briefingImagePrefix.length)return;
+      const p=resolveProfile(settings,roleFor(api.conversationId));
+      const model=models.getModel(p.provider,p.model);
+      if(!model?.input.includes('image'))return;
+      const index=messages.findIndex(m=>m.role==='user');
+      if(index<0)return;
+      const target=messages[index];
+      if(target.role!=='user')return;
+      const content=typeof target.content==='string'
+        ?[...briefingImagePrefix,{type:'text' as const,text:target.content}]
+        :[...briefingImagePrefix,...target.content];
+      return {messages:[...messages.slice(0,index),{...target,content},...messages.slice(index+1)]};
+    }
+  })]});registry.install(briefingAttachments);
+  const analysisAgent=()=>({...role('theater',analysisPolicy,false),extensions:[readTools,code,briefingAttachments],tools:null,modelTools:null});
   const delegation=analysisJobs({
     agent:analysisAgent,
     active:async id=>(await requester(id))!==undefined,
@@ -1008,7 +1028,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack,taskMessage]});registry.install(taskTools);
-  const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,requestHealth];
+  const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,briefingAttachments,requestHealth];
   const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{
@@ -1084,7 +1104,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
     },undefined,'deck');}});
   const theaterTools=defineExtension({name:'theater-control',tools:[assign,flightDeck,theaterMessage]});registry.install(theaterTools);
-  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery,requestHealth];
+  const theaterExtensions=[readTools,groupTools,theaterTools,delegation,contextRecovery,briefingAttachments,requestHealth];
   async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){
     const change=await withLease(async()=>{
       const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);

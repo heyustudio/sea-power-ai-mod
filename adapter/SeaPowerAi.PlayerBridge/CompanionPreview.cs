@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using HarmonyLib;
+using SeaPowerAi.Adapter.Core;
 
 namespace SeaPowerAi.PlayerBridge;
 
@@ -124,6 +125,7 @@ internal sealed class CompanionPreview
     {
         DeleteIfPresent(Path.Combine(directory,"mission.ini"));
         DeleteIfPresent(Path.Combine(directory,"briefing.xml"));
+        BriefingInlineImages.Clear(directory);
     }
     private void StageMission(string missionPath,string lang,out string? name,out string? desc)
     {
@@ -136,9 +138,17 @@ internal sealed class CompanionPreview
             var sections=ParseLanguageSections(iniText);
             name=ReadLocalized(sections,lang,"name")?.Replace("\\n"," ").Trim();
             desc=ReadLocalized(sections,lang,"description")?.Replace("\\n","\n").Trim();
-            string? xml=FindBriefingXml(missionPath,sections,lang);
-            if(xml!=null) WriteAtomic(Path.Combine(directory,"briefing.xml"),xml);
-            else DeleteIfPresent(Path.Combine(directory,"briefing.xml"));
+            string? xml=FindBriefingXml(missionPath,sections,lang,out var assetDirs);
+            if(xml!=null)
+            {
+                WriteAtomic(Path.Combine(directory,"briefing.xml"),xml);
+                BriefingInlineImages.Stage(directory,xml,assetDirs);
+            }
+            else
+            {
+                DeleteIfPresent(Path.Combine(directory,"briefing.xml"));
+                BriefingInlineImages.Clear(directory);
+            }
         }
         catch(Exception ex) when(!(ex is OutOfMemoryException)){ClearStaged();}
     }
@@ -176,7 +186,7 @@ internal sealed class CompanionPreview
         if(!string.Equals(lang,"en",StringComparison.OrdinalIgnoreCase)&&sections.TryGetValue("Language_en",out var en)&&en.TryGetValue(key,out var fallback)&&!string.IsNullOrWhiteSpace(fallback))return fallback;
         return null;
     }
-    private static string? FindBriefingXml(string missionPath,Dictionary<string,Dictionary<string,string>> sections,string lang)
+    private static string? FindBriefingXml(string missionPath,Dictionary<string,Dictionary<string,string>> sections,string lang,out List<string> assetDirs)
     {
         string folder=missionPath.Substring(0,missionPath.Length-4)+"_briefing";
         string missionDir=Path.GetDirectoryName(missionPath)??"";
@@ -186,34 +196,46 @@ internal sealed class CompanionPreview
         int idx=normalizedMission.LastIndexOf(marker,StringComparison.OrdinalIgnoreCase);
         if(idx>=0)stockRoot=missionPath.Substring(0,idx+marker.Length);
         var candidates=new List<string>();
-        void AddCandidate(string? raw)
+        assetDirs=new List<string>();
+        void AddResolved(List<string> list,string? raw)
         {
             if(string.IsNullOrWhiteSpace(raw))return;
-            string cleaned=raw!.Trim().Replace('\\','/');
-            const string alias="missions/_briefing/";
-            if(cleaned.StartsWith(alias,StringComparison.OrdinalIgnoreCase))
-                cleaned=Path.Combine(folder,cleaned.Substring(alias.Length));
-            if(Path.IsPathRooted(cleaned))candidates.Add(cleaned);
+            string cleaned=raw!.Trim().Replace('\\','/').TrimEnd('/');
+            const string alias="missions/_briefing";
+            if(string.Equals(cleaned,alias,StringComparison.OrdinalIgnoreCase))
+                cleaned=folder;
+            else if(cleaned.StartsWith(alias+"/",StringComparison.OrdinalIgnoreCase))
+                cleaned=Path.Combine(folder,cleaned.Substring(alias.Length+1));
+            if(Path.IsPathRooted(cleaned))list.Add(cleaned);
             else
             {
-                if(missionDir.Length>0)candidates.Add(Path.Combine(missionDir,cleaned));
-                if(stockRoot!=null)candidates.Add(Path.Combine(stockRoot,cleaned));
+                if(missionDir.Length>0)list.Add(Path.Combine(missionDir,cleaned));
+                if(stockRoot!=null)list.Add(Path.Combine(stockRoot,cleaned));
             }
         }
         foreach(string code in string.Equals(lang,"en",StringComparison.OrdinalIgnoreCase)?new[]{"en"}:new[]{lang,"en"})
         {
             if(sections.TryGetValue("Language_"+code,out var sec))
             {
-                if(sec.TryGetValue("MissionBriefingLeftPane",out var pane))AddCandidate(pane);
+                if(sec.TryGetValue("MissionBriefingLeftPane",out var pane))AddResolved(candidates,pane);
                 if(sec.TryGetValue("MissionBriefingAssetsDirectory",out var dir)&&!string.IsNullOrWhiteSpace(dir))
-                    AddCandidate(dir.Trim().TrimEnd('/','\\')+"/BriefingText_"+code+".xml");
+                {
+                    AddResolved(assetDirs,dir);
+                    AddResolved(candidates,dir.Trim().TrimEnd('/','\\')+"/BriefingText_"+code+".xml");
+                }
             }
             candidates.Add(Path.Combine(folder,"BriefingText_"+code+".xml"));
         }
+        assetDirs.Add(folder);
         foreach(string candidate in candidates)
         {
             if(!candidate.EndsWith(".xml",StringComparison.OrdinalIgnoreCase)&&!candidate.EndsWith(".xaml",StringComparison.OrdinalIgnoreCase))continue;
-            if(ReadBoundedText(candidate,BriefingFileLimit) is string xml&&xml.Length>0)return xml;
+            if(ReadBoundedText(candidate,BriefingFileLimit) is string xml&&xml.Length>0)
+            {
+                string? xmlDir=Path.GetDirectoryName(candidate);
+                if(!string.IsNullOrEmpty(xmlDir))assetDirs.Insert(0,xmlDir!);
+                return xml;
+            }
         }
         return null;
     }

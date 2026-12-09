@@ -6,6 +6,13 @@ export const legacyOpponent='missions/Legacy/All Your Guam Belong to Us (Blue Si
 
 const stockRoot=(game:string)=>join(game,'Sea Power_Data/StreamingAssets/original');
 const briefingLimit=131072;
+const briefingManifestLimit=16384;
+const maxBriefingImages=4;
+const briefingImageLimit=3*1024*1024;
+const briefingImagesTotalLimit=6*1024*1024;
+const supportedImageExts=['.png','.jpg','.jpeg','.webp'] as const;
+export type BriefingImageMime='image/png'|'image/jpeg'|'image/webp';
+export type BriefingImage={key:string;mimeType:BriefingImageMime;data:string};
 async function boundedBytes(root:string,path:string,limit:number){
   try{const actual=await realpath(path);if(actual!==path||!actual.startsWith(root+sep))return;
     const fd=await open(actual,'r');try{const info=await fd.stat();if(!info.isFile()||info.size>limit)return;
@@ -15,28 +22,129 @@ async function boundedBytes(root:string,path:string,limit:number){
 const bounded=async(root:string,path:string,limit:number)=>(await boundedBytes(root,path,limit))?.toString('utf8')??'';
 const missionLimit=4*1024*1024;
 const entities=(s:string)=>s.replace(/&(?:amp|lt|gt|quot|apos|#10|#xA);/g,x=>({'&amp;':'&','&lt;':'<','&gt;':'>','&quot;':'"','&apos;':"'",'&#10;':'\n','&#xA;':'\n'})[x]!);
+const stripXmlComments=(xml:string)=>xml.replace(/<!--[\s\S]*?-->/g,'');
+const safeAssetKey=/^[A-Za-z0-9._ -]{1,128}$/;
+const decorativeAssetKey=/(?:^ts_banner(?:_|$)|(?:print_grain|paper_wear|paper_finish)$)/i;
+function isSubstantiveBriefingImageKey(key:string){
+  const trimmed=key.trim();
+  if(!safeAssetKey.test(trimmed)||trimmed.includes('..')||trimmed.startsWith('.')||trimmed.endsWith('.'))return false;
+  return !decorativeAssetKey.test(trimmed);
+}
+function substantiveImageKey(attrs:string):string|undefined{
+  if(/\bIsHitTestVisible\s*=\s*"false"/i.test(attrs)||/\bVisibility\s*=\s*"(?:Collapsed|Hidden)"/i.test(attrs))return;
+  const opacity=attrs.match(/\bOpacity\s*=\s*"([^"]*)"/i)?.[1];
+  if(opacity!==undefined){const value=Number(opacity.trim());if(Number.isFinite(value)&&value<0.5)return;}
+  const source=attrs.match(/\bSource\s*=\s*"([^"]*)"/i)?.[1];
+  const key=source?.match(/\bAssets\s*\[\s*([^\]]+?)\s*\]/)?.[1]?.trim();
+  if(!key||!isSubstantiveBriefingImageKey(key))return;
+  return key;
+}
+function detectImageMime(bytes:Buffer):BriefingImageMime|undefined{
+  if(bytes.length>=8&&bytes[0]===0x89&&bytes[1]===0x50&&bytes[2]===0x4e&&bytes[3]===0x47&&bytes[4]===0x0d&&bytes[5]===0x0a&&bytes[6]===0x1a&&bytes[7]===0x0a)return 'image/png';
+  if(bytes.length>=3&&bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff)return 'image/jpeg';
+  if(bytes.length>=12&&bytes[0]===0x52&&bytes[1]===0x49&&bytes[2]===0x46&&bytes[3]===0x46&&bytes[8]===0x57&&bytes[9]===0x45&&bytes[10]===0x42&&bytes[11]===0x50)return 'image/webp';
+}
+export function extractBriefingImageKeys(xml:string):string[]{
+  if(!xml)return [];
+  const clean=stripXmlComments(xml),keys:string[]=[],seen=new Set<string>();
+  for(const match of clean.matchAll(/<Image\b([^>]*?)(?:\/>|>)/gi)){
+    if(keys.length>=maxBriefingImages)break;
+    const key=substantiveImageKey(match[1]);
+    if(!key)continue;
+    const norm=key.toLowerCase();
+    if(seen.has(norm))continue;
+    seen.add(norm);keys.push(key);
+  }
+  return keys;
+}
 export function parseBriefingXml(xml:string){
   if(!xml)return '';
-  return [...xml.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)/g)].map(m=>entities((m[1].match(/\bText="([^"]*)"/)?.[1]??m[2]??'')
-    .replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim())).filter(Boolean).join('\n\n').replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n){2,}/g,'\n\n').slice(0,12000);
+  const clean=stripXmlComments(xml),parts:string[]=[],seenImages=new Set<string>();let imageCount=0;
+  for(const m of clean.matchAll(/<TextBlock\b([^>]*?)(?:\/>|>([\s\S]*?)<\/TextBlock>)|<Image\b([^>]*?)(?:\/>|>)/gi)){
+    if(m[3]!==undefined){
+      if(imageCount>=maxBriefingImages)continue;
+      const key=substantiveImageKey(m[3]);
+      if(!key)continue;
+      const norm=key.toLowerCase();
+      if(seenImages.has(norm))continue;
+      seenImages.add(norm);imageCount++;
+      parts.push(`[Briefing image: ${key}]`);
+      continue;
+    }
+    const text=entities((m[1].match(/\bText="([^"]*)"/)?.[1]??m[2]??'')
+      .replace(/<Run\b[^>]*?\bText="([^"]*)"[^>]*\/>/g,'$1').replace(/<LineBreak\s*\/>/g,'\n').replace(/<[^>]*>/g,'').trim());
+    if(text)parts.push(text);
+  }
+  return parts.join('\n\n').replace(/\r\n?/g,'\n').replace(/\n(?:[\t ]*\n){2,}/g,'\n\n').slice(0,12000);
+}
+async function readNoFollowBytes(path:string,limit:number){
+  try{
+    const fd=await open(path,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+    try{const info=await fd.stat();if(!info.isFile()||info.size<=0||info.size>limit)return;
+      const b=Buffer.alloc(info.size);const {bytesRead}=await fd.read(b,0,b.length,0);return b.subarray(0,bytesRead);
+    }finally{await fd.close();}
+  }catch{return;}
+}
+function readNoFollowBytesSync(path:string,limit:number){
+  try{
+    const fd=openSync(path,constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
+    try{const info=fstatSync(fd);if(!info.isFile()||info.size<=0||info.size>limit)return;
+      const b=Buffer.alloc(info.size);const bytesRead=readSync(fd,b,0,b.length,0);return b.subarray(0,bytesRead);
+    }finally{closeSync(fd);}
+  }catch{return;}
+}
+type ManifestEntry={key:string;fileName:string;mimeType:BriefingImageMime};
+function parseBriefingImageManifest(text:string):ManifestEntry[]{
+  const entries:ManifestEntry[]=[],seen=new Set<string>();
+  for(const rawLine of text.split(/\r?\n/)){
+    if(entries.length>=maxBriefingImages)break;
+    const line=rawLine.trim();if(!line)continue;
+    const [key,fileName,mimeType]=line.split('\t');
+    if(!key||!fileName||!mimeType||!isSubstantiveBriefingImageKey(key))continue;
+    if(!/^[A-Za-z0-9._-]{1,160}$/.test(fileName)||fileName.includes('..')||fileName.startsWith('.'))continue;
+    if(mimeType!=='image/png'&&mimeType!=='image/jpeg'&&mimeType!=='image/webp')continue;
+    const norm=key.toLowerCase();if(seen.has(norm))continue;
+    seen.add(norm);entries.push({key,fileName,mimeType});
+  }
+  return entries;
 }
 export async function readStagedBriefing(dir:string){
-  try{
-    const fd=await open(join(dir,'briefing.xml'),constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
-    try{const info=await fd.stat();if(!info.isFile()||info.size>briefingLimit)return '';
-      const b=Buffer.alloc(info.size);const {bytesRead}=await fd.read(b,0,b.length,0);
-      return parseBriefingXml(b.subarray(0,bytesRead).toString('utf8'));
-    }finally{await fd.close();}
-  }catch{return '';}
+  const bytes=await readNoFollowBytes(join(dir,'briefing.xml'),briefingLimit);
+  return bytes?parseBriefingXml(bytes.toString('utf8')):'';
 }
 export function readStagedBriefingSync(dir:string){
-  try{
-    const fd=openSync(join(dir,'briefing.xml'),constants.O_RDONLY|(constants.O_NONBLOCK??0)|(constants.O_NOFOLLOW??0));
-    try{const info=fstatSync(fd);if(!info.isFile()||info.size>briefingLimit)return '';
-      const b=Buffer.alloc(info.size);const bytesRead=readSync(fd,b,0,b.length,0);
-      return parseBriefingXml(b.subarray(0,bytesRead).toString('utf8'));
-    }finally{closeSync(fd);}
-  }catch{return '';}
+  const bytes=readNoFollowBytesSync(join(dir,'briefing.xml'),briefingLimit);
+  return bytes?parseBriefingXml(bytes.toString('utf8')):'';
+}
+export async function readStagedBriefingImages(dir:string):Promise<BriefingImage[]>{
+  const raw=await readNoFollowBytes(join(dir,'briefing-images'),briefingManifestLimit);
+  if(!raw)return [];
+  const entries=parseBriefingImageManifest(raw.toString('utf8'));
+  const images:BriefingImage[]=[];let total=0;
+  for(const entry of entries){
+    const bytes=await readNoFollowBytes(join(dir,'briefing-assets',entry.fileName),briefingImageLimit);
+    if(!bytes||total+bytes.length>briefingImagesTotalLimit)continue;
+    const detected=detectImageMime(bytes);
+    if(detected!==entry.mimeType)continue;
+    total+=bytes.length;
+    images.push({key:entry.key,mimeType:detected,data:bytes.toString('base64')});
+  }
+  return images;
+}
+export function readStagedBriefingImagesSync(dir:string):BriefingImage[]{
+  const raw=readNoFollowBytesSync(join(dir,'briefing-images'),briefingManifestLimit);
+  if(!raw)return [];
+  const entries=parseBriefingImageManifest(raw.toString('utf8'));
+  const images:BriefingImage[]=[];let total=0;
+  for(const entry of entries){
+    const bytes=readNoFollowBytesSync(join(dir,'briefing-assets',entry.fileName),briefingImageLimit);
+    if(!bytes||total+bytes.length>briefingImagesTotalLimit)continue;
+    const detected=detectImageMime(bytes);
+    if(detected!==entry.mimeType)continue;
+    total+=bytes.length;
+    images.push({key:entry.key,mimeType:detected,data:bytes.toString('base64')});
+  }
+  return images;
 }
 export async function briefingPane(game:string,raw:string){
   const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
@@ -44,6 +152,30 @@ export async function briefingPane(game:string,raw:string){
   try{const root=await realpath(stockRoot(game));const xml=await bounded(root,resolve(root,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'),briefingLimit);
     return parseBriefingXml(xml);
   }catch{return '';}
+}
+export async function briefingPaneImages(game:string,raw:string):Promise<BriefingImage[]>{
+  const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
+  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return [];
+  try{
+    const root=await realpath(stockRoot(game)),folder=resolve(root,rel.slice(0,-4)+'_briefing');
+    const xml=await bounded(root,join(folder,'BriefingText_en.xml'),briefingLimit);
+    const keys=extractBriefingImageKeys(xml);
+    if(!keys.length)return [];
+    const images:BriefingImage[]=[];let total=0;
+    for(const key of keys){
+      let bytes:Buffer|undefined;
+      for(const ext of supportedImageExts){
+        bytes=await boundedBytes(root,resolve(folder,key+ext),briefingImageLimit);
+        if(bytes)break;
+      }
+      if(!bytes||!bytes.length||total+bytes.length>briefingImagesTotalLimit)continue;
+      const mimeType=detectImageMime(bytes);
+      if(!mimeType)continue;
+      total+=bytes.length;
+      images.push({key,mimeType,data:bytes.toString('base64')});
+    }
+    return images;
+  }catch{return [];}
 }
 function sections(text:string){
   const out=new Map<string,Map<string,string>>();let name='';for(const line of text.split(/\r?\n/)){const section=/^\s*\[([^\]]+)\]/.exec(line);if(section){name=section[1].toLowerCase();continue;}

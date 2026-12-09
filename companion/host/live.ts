@@ -1,7 +1,7 @@
 import {EventEmitter} from 'node:events';import {createWriteStream,readFileSync,type WriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
 import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promises';import {dirname,join,resolve} from 'node:path';import {randomUUID} from 'node:crypto';
-import {briefingPane,readStagedBriefing,readStagedBriefingSync} from './scenarios.ts';
+import {briefingPane,briefingPaneImages,readStagedBriefing,readStagedBriefingImages,readStagedBriefingImagesSync,readStagedBriefingSync,type BriefingImage} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
 import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
 import {updateChat,type ChatLine} from '../shared/chat.ts';
@@ -148,7 +148,7 @@ const discoveryError='Companion discovery unavailable';
 export const simulationPausedMessage='Simulation is paused; orders cannot be applied until time resumes';
 
 export class LiveSession extends EventEmitter{
-  state:LiveState={phase:'waiting',title:'',description:'',briefing:''};snapshot:Row|undefined;profile:Row|undefined;
+  state:LiveState={phase:'waiting',title:'',description:'',briefing:''};briefingImages:BriefingImage[]=[];snapshot:Row|undefined;profile:Row|undefined;
   readonly contactHistory=new ContactHistory();
   private game:string;private root:string;private data:string;private timer?:NodeJS.Timeout;private scanning?:Promise<boolean>;private ended=false;private directory='';private preview='';private previewFile='';private nonce='';private offerAt=0;
   private availableTicket='';
@@ -623,7 +623,7 @@ export class LiveSession extends EventEmitter{
   // Stopping capture closes the writer; the same match can reattach until mission unload or game exit.
   async stopCapture(){
     clearInterval(this.timer);this.timer=undefined;await this.scanning;
-    await this.drop();this.directory=this.nonce=this.preview='';
+    await this.drop();this.directory=this.nonce=this.preview='';this.briefingImages=[];
     if(this.opposing)this.clearOpponent();this.disconnected('capture_disabled',{bridgeDetected:false,briefing:''});
   }
   async drainOnGameExit(){
@@ -827,15 +827,17 @@ export class LiveSession extends EventEmitter{
          const dirs=await readdir(this.root,{withFileTypes:true}).catch(()=>[]);
          for(const d of dirs){if(!d.isDirectory()||!/^\w{32}$/.test(d.name))continue;const dir=join(this.root,d.name);try{const m=(await stat(join(dir,'preview'))).mtimeMs;if(m>newest){best=dir;newest=m;}}catch{}}
        }
-       if(!best){if(this.directory){this.drop();this.directory='';this.preview='';if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
+       if(!best){if(this.directory){this.drop();this.directory='';this.preview='';this.briefingImages=[];if(this.opponentStarted)this.clearOpponent();const reason=this.state.phase==='disconnected'?this.state.error:undefined;
          this.disconnected(reason??'disconnected',{bridgeDetected:false,title:'',description:'',briefing:'',scenarioToken:undefined,scenarioStage:undefined});}return false;}
-        if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
+        if(best!==this.directory){this.drop();this.nonce='';this.preview=this.previewFile=this.scenarioTitle='';this.briefingImages=[];this.directory=best;if(this.opponentStarted)this.clearOpponent();this.setState({phase:'menu',title:'',description:'',briefing:this.opponentBrief,side:undefined,session:undefined,error:undefined,capturedAt:undefined,
          commandRateLimit:undefined,bridgeDetected:true,reconnect:undefined,scenarioToken:undefined,scenarioStage:undefined});}
         const baseDir=this.opposing?dirname(best):best;
         const text=await readFile(join(baseDir,'preview'),'utf8');
         // The unload notice and socket EOF can arrive in either order.
          if(this.recordingSession&&text!==this.preview&&text.startsWith('mission-ended\n'))this.missionUnloaded();
-        if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const briefing=this.opposing?this.opponentBrief:file===this.previewFile&&phase!=='loading'?this.state.briefing:(await readStagedBriefing(baseDir))||await briefingPane(this.game,file);
+        if(text!==this.preview){const [phase,title='',description='',file='',token='']=text.split('\n').map(s=>decodeURIComponent(s));const reusePreview=!!this.preview&&file===this.previewFile&&phase!=='loading';const briefing=this.opposing?this.opponentBrief:reusePreview?this.state.briefing:(await readStagedBriefing(baseDir))||await briefingPane(this.game,file);
+        if(phase==='menu'||phase==='mission-ended')this.briefingImages=[];
+        else if(!reusePreview){const stagedImages=await readStagedBriefingImages(baseDir);this.briefingImages=stagedImages.length?stagedImages:file?await briefingPaneImages(this.game,file):[];}
         const phaseBeforePlay=previewPhase(phase),transition=phase==='mission-ended'||phaseBeforePlay!=='menu';
         const normalExit=this.state.error==='scene_changed'||this.state.error==='mission_unavailable';
           this.preview=text;this.previewFile=file;this.scenarioTitle=title;this.setState({phase:this.snapshot||this.state.phase==='disconnected'&&!(transition&&normalExit)?this.state.phase:phaseBeforePlay,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing,
@@ -898,12 +900,14 @@ export class LiveSession extends EventEmitter{
     if(!this.directory)return;
     const baseDir=this.opposing?dirname(this.directory):this.directory;
     let text='';try{text=readFileSync(join(baseDir,'preview'),'utf8');}catch{return;}
-    if(text===this.preview&&(this.opposing||this.state.briefing))return;
+    const stagedImages=text!==this.preview||!this.briefingImages.length?readStagedBriefingImagesSync(baseDir):undefined;
+    if(text===this.preview&&(this.opposing||this.state.briefing)&&(!stagedImages||!stagedImages.length))return;
     let parts:string[];try{parts=text.split('\n').map(s=>decodeURIComponent(s));}catch{return;}
     const [phase,title='',description='',file='']=parts;
     if(phase==='menu'||phase==='mission-ended')return;
     const staged=this.opposing?'':readStagedBriefingSync(baseDir);
     const briefing=this.opposing?this.opponentBrief:staged||(file===this.previewFile?this.state.briefing:'');
+    this.briefingImages=stagedImages?.length?stagedImages:(file===this.previewFile?this.briefingImages:[]);
     this.preview=text;this.previewFile=file;this.scenarioTitle=title;
     this.state={...this.state,title:this.opposing?'Opposing side':title,description:this.opposing?'':description,briefing};
   }
