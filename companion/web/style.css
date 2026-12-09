@@ -670,7 +670,6 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 
 /* HARDWARE TOGGLE SWITCHES (Icon Printed Directly on Physical Push-In Light Switch) */
 .live-toggles{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem .72rem}
-.cinema-control-group{display:inline-flex;align-items:center;gap:.2rem}
 .live-toggle{
   display:inline-flex;align-items:center;gap:.44rem;
   min-height:2.05rem;padding:.2rem .3rem .2rem .12rem;
