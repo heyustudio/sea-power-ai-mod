@@ -84,6 +84,7 @@ export function withModelDeadline(models:Models,ms:number):Models{
         }
         if(!settled&&!controller.signal.aborted){
           const raw=await source.result();
+          if(settled||controller.signal.aborted)return;
           const final=raw.stopReason==='error'||raw.stopReason==='aborted'?raw:sanitizeAssistantMessage(raw);
           if(final.stopReason==='error'&&retryAfterMs!==undefined)retryAfterDelays.set(final,retryAfterMs);
           settled=true;

@@ -268,7 +268,8 @@ export class LiveSession extends EventEmitter{
   private journal?:PendingOrders;
   pendingRecovery:Row[]=[];
   private outstanding=new Map<string,{resolve:(r:Row)=>void;order:Row}>();
-  private commandWaiters=new Set<()=>void>();
+  private commandWaiters=new Set<(fromPermit?:boolean)=>void>();
+  private pendingCommandWakes=0;
   private feedEpoch=randomUUID();
   private feedSequence=0;
   // Suppress a second send while observations still show the old queue state.
@@ -309,25 +310,36 @@ export class LiveSession extends EventEmitter{
     this.pendingRecovery=keep;
   }
   movementCredit(){return this.outstanding.size<4;}
-  async waitForCommandCredit(remainingMs:number):Promise<void>{
+  async waitForCommandCredit(remainingMs:number,signal?:AbortSignal):Promise<()=>void>{
+    if(signal?.aborted)throw Error('AI Commander is off or changing mode');
     if(remainingMs<=0)throw Error('Native command queue busy');
-    if(this.movementCredit())return;
+    if(this.movementCredit())return ()=>{};
     if(this.commandWaiters.size>=32)throw Error('Native command queue busy');
+    let held=false;
     await new Promise<void>((ok,fail)=>{
-      const wake=()=>{clearTimeout(timeout);this.commandWaiters.delete(wake);ok();};
-      const timeout=setTimeout(()=>{this.commandWaiters.delete(wake);fail(Error('Native command queue busy'));},remainingMs);
+      const cleanup=()=>{clearTimeout(timeout);signal?.removeEventListener('abort',onAbort);this.commandWaiters.delete(wake);};
+      const wake=(fromPermit=false)=>{cleanup();held=fromPermit;ok();};
+      const onAbort=()=>{cleanup();fail(Error('AI Commander is off or changing mode'));};
+      const timeout=setTimeout(()=>{cleanup();fail(Error('Native command queue busy'));},remainingMs);
+      signal?.addEventListener('abort',onAbort,{once:true});
       this.commandWaiters.add(wake);
     });
+    return ()=>{
+      if(!held)return;
+      held=false;
+      if(this.pendingCommandWakes>0)this.pendingCommandWakes--;
+      this.wakeCommandWaiters();
+    };
   }
-  wakeCommandWaiters(){
-    let slots=Math.max(0,4-this.outstanding.size);
-    if(!slots||!this.commandWaiters.size)return;
-    for(const wake of [...this.commandWaiters]){
-      if(slots--<=0)break;
-      wake();
+  private wakeCommandWaiters(){
+    while(this.outstanding.size+this.pendingCommandWakes<4&&this.commandWaiters.size){
+      const wake=this.commandWaiters.values().next().value;
+      if(!wake)break;
+      this.pendingCommandWakes++;
+      wake(true);
     }
   }
-  private wakeAllCommandWaiters(){for(const wake of [...this.commandWaiters])wake();}
+  private wakeAllCommandWaiters(){this.pendingCommandWakes=0;for(const wake of [...this.commandWaiters])wake(false);}
   unconfirmedOrders(){return [...this.pendingRecovery,...Array.from(this.outstanding.values(),entry=>entry.order)];}
   issueNativeOrder(session:string,order:NativeOrder,thread:string,linkId:string){
     if(!this.snapshot)throw Error('No current game observation');

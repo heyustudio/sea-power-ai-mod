@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from './fixture-settings.ts';
+import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
@@ -1259,4 +1259,59 @@ test('delegated task group receives all batched landings even after pruneDeparte
     await capLanded;
     assert.deepEqual(JSON.parse(taskPrompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['f1','f2']);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('inoperable or player-controlled decks never stall landing batches and landedOwner clears on group dissolution',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-land-edge-')),session='land-edge';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Landing edge fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const cv=(id:string,extra:Row={})=>({actor_id:id,kind:1,speed_knots:20,position:{latitude_deg:0,longitude_deg:0},
+    ...extra,tactical_state:{flight_deck:{deck_kind:'carrier',landing_in_progress:true,...(extra.flight_deck??{})}}});
+  const jet=(id:string)=>({actor_id:id,kind:3,speed_knots:200,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{in_flight:true,activity:'ReturnToBase'}});
+  let seq=0,evSeq=0;
+  const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  const cvPlayer=cv('cv-p',{player_controlled:true});
+  advance(0,[cv('cv-1'),cvPlayer,jet('a1'),jet('a2'),jet('b1'),jet('b2')]);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const prompts:string[]=[];
+  fake.setResponses(Array.from({length:8},()=>async({messages})=>{prompts.push(String(messages.at(-1)?.content??''));return fauxAssistantMessage('Noted.');}));
+  const nextReply=()=>new Promise<ChatLine>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error('Missing Theater reply'));},3000);
+    function listen(l:ChatLine){if(l.event==='agent_reply'&&l.thread==='Theater'){clearTimeout(timer);live.off('chat',listen);ok(l);}}
+    live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const opening=nextReply();advance(30,[cv('cv-1'),cvPlayer,jet('a1'),jet('a2'),jet('b1'),jet('b2')]);await opening;
+    // Inoperable AI deck (while player-controlled deck still has landing_in_progress=true) flushes immediately even without deck_actor_id.
+    const inop=nextReply();
+    advance(60,[cv('cv-1',{flight_deck:{inoperable:true}}),cvPlayer,jet('a2'),jet('b1'),jet('b2')],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a1',simulation_s:60}]);
+    await inop;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['a1']);
+    // Only player-controlled deck left with landing_in_progress=true does not stall AI landings.
+    const playerDeck=nextReply();
+    advance(90,[cvPlayer,jet('b1'),jet('b2')],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a2',simulation_s:90}]);
+    await playerDeck;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['a2']);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+
+  // MissionEvents unit check: landedOwner is not recorded for 'Player' and is cleared when a group dissolves.
+  const events=new MissionEvents();
+  events.setOwners({p1:'CAP',u1:'Player'});
+  const f1={session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,contacts:[],own_units:[{actor_id:'p1'},{actor_id:'u1',player_controlled:true}]};
+  events.observe(f1,true);
+  events.observe({...f1,simulation_s:2,snapshot_sequence:2,own_units:[],battlefield_events:[
+    {sequence:1,kind:'own_aircraft_landed',actor_id:'p1',simulation_s:2},
+    {sequence:2,kind:'own_aircraft_landed',actor_id:'u1',simulation_s:2},
+  ]},true);
+  assert.deepEqual(events.pending(0,()=>false,false,undefined,'CAP').immediate.map(e=>e.actor_id),['p1']);
+  assert.deepEqual(events.pending(0,()=>false,false,undefined,'Player').immediate,[]);
+  // Dissolving CAP clears landedOwner so a recreated group reusing the name 'CAP' never inherits stale landings.
+  events.setOwners({});
+  events.setOwners({p2:'CAP'});
+  assert.deepEqual(events.pending(0,id=>id==='p2',false,undefined,'CAP').immediate,[]);
 });

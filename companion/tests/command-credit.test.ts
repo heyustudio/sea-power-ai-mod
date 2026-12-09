@@ -28,7 +28,7 @@ test('an application receipt wakes an unsent command waiting for a native slot',
   }finally{live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 
-test('command credit wakes waiters strictly FIFO one slot at a time instead of thundering herd',{timeout:8000},async()=>{
+test('command credit wakes exactly one FIFO waiter per freed slot even on back-to-back receipts and honors AbortSignal',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-credit-fifo-')),live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir);
   try{
@@ -38,26 +38,33 @@ test('command credit wakes waiters strictly FIFO one slot at a time instead of t
     const sent=Array.from({length:4},()=>live.setDoctrine(live.state.session!,'A','tight','Theater','link'));
     const wire=[];for(let i=0;i<4;i++)wire.push(await bridge.command());
     const woke:number[]=[];
-    const w1=live.waitForCommandCredit(2000).then(()=>{woke.push(1);});
-    const w2=live.waitForCommandCredit(2000).then(()=>{woke.push(2);});
-    const w3=live.waitForCommandCredit(2000).then(()=>{woke.push(3);});
-    // One freed slot wakes only the first waiter.
-    await bridge.receipt({...wire[0],stage:8,reason_code:'native_setting_order_returned_check_observation'});
-    await w1;
+    const releases:(()=>void)[]=[];
+    const abortCtrl=new AbortController();
+    const w1=live.waitForCommandCredit(2000).then(r=>{woke.push(1);releases.push(r);});
+    const w2=live.waitForCommandCredit(2000).then(r=>{woke.push(2);releases.push(r);});
+    const w3=live.waitForCommandCredit(2000).then(r=>{woke.push(3);releases.push(r);});
+    const w4=live.waitForCommandCredit(2000).then(r=>{woke.push(4);releases.push(r);});
+    const wAbort=live.waitForCommandCredit(2000,abortCtrl.signal);
+    const w5=live.waitForCommandCredit(2000).then(r=>{woke.push(5);releases.push(r);});
+    const w6=live.waitForCommandCredit(2000).then(r=>{woke.push(6);releases.push(r);});
+    // Aborting a parked waiter rejects immediately without consuming a permit.
+    abortCtrl.abort();
+    await assert.rejects(wAbort,/AI Commander is off/);
+    // All 4 receipts arrive back-to-back before any woken waiter refills outstanding: ONLY W1..W4 wake, not W5..W6.
+    await Promise.all(wire.map(command=>bridge.receipt({...command,stage:8,reason_code:'native_setting_order_returned_check_observation'})));
+    await Promise.all([w1,w2,w3,w4]);
     await new Promise(r=>setTimeout(r,25));
-    assert.deepEqual(woke,[1]);
-    // Second freed slot wakes waiter 2 (and waiter 3 only after a third slot opens).
-    const replacement=live.setDoctrine(live.state.session!,'A','tight','Theater','link');
-    const wire5=await bridge.command();
-    await bridge.receipt({...wire[1],stage:8,reason_code:'native_setting_order_returned_check_observation'});
-    await w2;
+    assert.deepEqual(woke,[1,2,3,4],'back-to-back receipts wake exactly 4 permits, never over-waking W5..W6');
+    // Releasing W1's unused permit wakes ONLY W5; releasing W2 wakes W6.
+    releases[0]!();
+    await w5;
     await new Promise(r=>setTimeout(r,25));
-    assert.deepEqual(woke,[1,2]);
-    await bridge.receipt({...wire[2],stage:8,reason_code:'native_setting_order_returned_check_observation'});
-    await w3;
-    assert.deepEqual(woke,[1,2,3]);
-    for(const command of [wire[3],wire5])await bridge.receipt({...command,stage:8,reason_code:'native_setting_order_returned_check_observation'});
-    await Promise.all([...sent,replacement]);
+    assert.deepEqual(woke,[1,2,3,4,5]);
+    releases[1]!();
+    await w6;
+    assert.deepEqual(woke,[1,2,3,4,5,6]);
+    for(const r of releases)r();
+    await Promise.all(sent);
   }finally{live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 

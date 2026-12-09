@@ -32,6 +32,15 @@ test('sanitizeAssistantText trims trailing whitespace and strips leaked turn con
 
   const leakedBare=sanitizeAssistantText('Standing by.\n\nEvent notice\n{"scheduled_review_due":false}');
   assert.deepEqual(leakedBare,{text:'Standing by.',truncated:true,changed:true});
+
+  const leakedAtZero=sanitizeAssistantText('user\nEvent notice\n{"scheduled_review_due":false}');
+  assert.deepEqual(leakedAtZero,{text:'',truncated:true,changed:true});
+
+  // Guard against O(N^2) backtracking on long runs of newlines without a leaked turn header.
+  const started=performance.now();
+  const huge=sanitizeAssistantText('Standing by.'+'\n'.repeat(60_000)+'end');
+  assert.equal(huge.changed,false);
+  assert.ok(performance.now()-started<250,'linear time on 60k consecutive newlines');
 });
 
 test('sanitizeAssistantMessage and sanitizeHistoryMessages preserve thinking signatures, tool calls, and clean references',()=>{

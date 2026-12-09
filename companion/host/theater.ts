@@ -13,6 +13,7 @@ import {obj,str,num,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
 import {formationReport,movementScope,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
+import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
 import {activeJammingReport,canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
@@ -30,7 +31,7 @@ import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
 import {requestDeadlineMs,retryAfterDelayMs,withModelDeadline} from './model-deadline.ts';
-import {sanitizeHistoryMessages} from './assistant-sanitize.ts';
+import {sanitizeAssistantText,sanitizeHistoryMessages} from './assistant-sanitize.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
@@ -95,16 +96,19 @@ function pendingFlightLanding(triggers:MissionEvent[],s:Row,group?:Assignment){
   const units:Row[]=s.own_units??[];
   const byId=new Map<string,Row>(units.map((u:Row)=>[u.actor_id,u]));
   for(const e of triggers){
-    const fd=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id)?.tactical_state?.flight_deck:undefined;
-    if(fd?.inoperable===true||fd?.disabled_by_mission===true)return false;
+    const deck=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id):undefined;
+    const fd=deck?.tactical_state?.flight_deck;
+    if(deck?.tactical_state?.damage_state==='destroyed'||fd?.inoperable===true||fd?.disabled_by_mission===true)return false;
   }
-  const hasActiveLandingDeck=units.some((u:Row)=>{
-    if(u.tactical_state?.damage_state==='destroyed')return false;
+  const operationalDeck=(u:Row)=>{
+    if(u.tactical_state?.damage_state==='destroyed'||u.player_controlled===true)return false;
     const fd=u.tactical_state?.flight_deck;
-    return fd?.landing_in_progress===true&&fd.inoperable!==true&&fd.disabled_by_mission!==true;
-  });
+    return !!fd&&fd.inoperable!==true&&fd.disabled_by_mission!==true;
+  };
+  if(!units.some(operationalDeck))return false;
+  const hasActiveLandingDeck=units.some((u:Row)=>operationalDeck(u)&&u.tactical_state?.flight_deck?.landing_in_progress===true);
   const isAirborne=(u:Row)=>(u.kind===3||u.kind===4)&&u.tactical_state?.damage_state!=='destroyed'&&u.player_controlled!==true&&!isGroundedAircraft(u);
-  const isReturning=(u:Row)=>isAirborne(u)&&((u.platform_controls?.activity??u.tactical_state?.activity)==='ReturnToBase'||canCancelRtb(u));
+  const isReturning=(u:Row)=>isAirborne(u)&&isReturningToBase(u);
   if(!group)return hasActiveLandingDeck||units.some(isReturning);
   const owned=new Set(group.actors);
   const groupAir=units.filter((u:Row)=>owned.has(u.actor_id)&&isAirborne(u));
@@ -366,7 +370,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
         // Pi can place several inputs in one run. Only its leading input publishes the draft.
         primary=state.run.inputs[0];if(primary!==submitted.id)return;
-        const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
+        const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>sanitizeAssistantText(b.text).text).join('\n');
         if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
       }else if(state.runFailure?.inputs.includes(submitted.id)){
         primary=state.runFailure.inputs[0];
@@ -670,7 +674,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   async function assignedOrder(conversation:ConversationId,tool:string,args:Row&{actor_id?:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string,linkId:string,actorId:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'|'plot'='unit'){
     const expires=Date.now()+commandCreditWaitMs,epoch=live.playEpoch;
-    let waited=false;
+    let releasePermit:(()=>void)|undefined;
     try{
       for(;;){
         const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
@@ -695,16 +699,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
           if(!live.movementCredit())return;
           pausedOrders.delete(conversation);
-          return {name,actorName:authority==='plot'?undefined:unit?.identity?.display_name,reply:send(name,s.session_id,actorId!)};
+          const reply=send(name,s.session_id,actorId!);
+          releasePermit?.();releasePermit=undefined;
+          return {name,actorName:authority==='plot'?undefined:unit?.identity?.display_name,reply};
         },epoch);
         // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
-        if(!dispatch){waited=true;await live.waitForCommandCredit(expires-Date.now());continue;}
+        if(!dispatch){
+          releasePermit?.();releasePermit=undefined;
+          releasePermit=await live.waitForCommandCredit(expires-Date.now(),playRun.context.abortSignal);
+          continue;
+        }
         resetReadStreak(conversation);
         const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
         record('agent_tool',tool,{...response,...(dispatch.actorName?{actor_name:dispatch.actorName}:{})},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
       }
     }catch(error){
-      if(waited)live.wakeCommandWaiters();
+      releasePermit?.();releasePermit=undefined;
       await recordRefusal(conversation,epoch,tool,args,error);
       throw error;
     }
