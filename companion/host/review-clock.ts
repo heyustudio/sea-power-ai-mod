@@ -78,6 +78,16 @@ export class ReviewClock {
     return simS<entry.lastSim||simS-entry.lastSim>=this.minSimAdvance(interval);
   }
 
+  /** True when a scheduled review is imminent enough to fold into a triggering event turn. */
+  dueSoon(id:number,now:number,simS:number,interval:number){
+    const entry=this.entries.get(id);
+    if(!entry)return false;
+    const window=Math.min(30,interval/4);
+    if(entry.nextWall-now>window)return false;
+    if(entry.lastSim===undefined)return true;
+    return simS<entry.lastSim||simS-entry.lastSim>=this.minSimAdvance(interval);
+  }
+
   overdueAt(id:number){
     return this.entries.get(id)?.nextWall??-Infinity;
   }

@@ -425,7 +425,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const hits=details?.triggers?.filter(e=>e.kind==='own_unit_hit')??[];
     const fixChanges=details?.triggers?.filter(isTargetFixEvent)??[];
     const hadTriggers=(details?.triggers?.length??0)>0;
-    const priority=warnings.length?Symbol():undefined;
+    const owner=c.id===root.id?undefined:thread;
+    const priority=warnings.some(e=>missionEvents.shouldSteerWarning(e,owner))?Symbol():undefined;
     if(priority)queuedWarnings.set(c.id,priority);
     const release=()=>{if(priority&&queuedWarnings.get(c.id)===priority)queuedWarnings.delete(c.id);};
     let placedClockGen:number|undefined,placedResetGen:number|undefined;
@@ -1342,9 +1343,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const latest=missionEvents.cursor;
           const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor,group?.name);
           const warningsOnly=inFlight.has(id)||isTheater&&beforeOpening(s);
-          if(warningsOnly&&!triggers.some(isThreatWarning))continue;
+          if(warningsOnly&&!triggers.some(e=>missionEvents.shouldSteerWarning(e,group?.name)))continue;
           const operational=isTheater||hasOperationalUnits(s,group,s===snap?snapUnits:undefined);
-          const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
+          const nowWall=wallSeconds();
+          let routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,nowWall,s.simulation_s,interval));
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
           if(!routine&&!gap&&(pendingFormationTakeoff(triggers,s)||pendingFlightLanding(triggers,s,group)))continue;
@@ -1359,12 +1361,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             if(warningsOnly||inFlight.has(id)){
               // Give Pi only the addressed facts at its next safe model boundary.
               // Routine events and the report cursor stay with the next review.
-              const warnings=eligible.filter(isThreatWarning);if(!warnings.length)continue;
+              const warnings=eligible.filter(e=>missionEvents.shouldSteerWarning(e,group?.name));if(!warnings.length)continue;
               await deliver(c,name,reviewPrompt(isTheater,false,warnings,undefined,[],reviewMode),
                 `warning-${id}-${randomUUID()}`,'Game events',epoch,{triggers:warnings});
               continue;
             }
             if(!eligible.length&&!routine&&!gap)continue;
+            const mergeNow=wallSeconds();
+            if(!routine&&eligible.length&&operational&&clock.generation===generation&&(routineWinner===undefined||routineWinner===id)&&
+              clock.slotReady(mergeNow,baseReviewInterval,activeCount)&&clock.dueSoon(id,mergeNow,s.simulation_s,interval))routine=true;
             // Full reports advance the cursor on scheduled reviews and recovery; event-only wakes carry only scoped event context.
             const includeReport=routine||gap||!cursors.has(id);
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;

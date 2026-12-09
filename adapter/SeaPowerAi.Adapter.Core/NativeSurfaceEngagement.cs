@@ -66,7 +66,7 @@ public sealed class NativeSurfaceEngagement
         public string Id="",ActorId="";public long Scene;public object Actor=null!,Task=null!;
         public NativePlayerObservationSource.ActorCleanupAuthority Authority=null!;
         public bool ReleaseAttempted;public int RequestedRounds;
-        public double? GunDeadline;public bool GunExecutionObserved;
+        public bool IsGun;public double? GunDeadline;public bool GunExecutionObserved;
     }
     public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source,bool observeNativeEngagements=false)
     {
@@ -230,7 +230,7 @@ public sealed class NativeSurfaceEngagement
             if (IsSonobuoySubtype(data)) typeName="Sonobuoy";
             bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
             entries.Add(new SurfaceWeapon {WeaponId=weaponId,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
-                AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=gun ? GunWindowSeconds : 0,
+                AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=!PlatformCommand && gun ? GunWindowSeconds : 0,
                 WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
                 ReadyToLaunch=PlatformCommand ? typeName=="Chaff" ? HasReadyChaffMount(actor,ammo) : typeName!="Noisemaker" && !HasOperableMount(actor,code) ? false : (bool?)null : (bool?)null,
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
@@ -246,7 +246,7 @@ public sealed class NativeSurfaceEngagement
     private object? FindRequest(Owned item)
     {
         foreach (object request in Queue(item.Actor))
-            if (ReferenceEquals(request,item.Task) || (item.GunDeadline.HasValue && Equals(requestUid.Read(request),requestUid.Read(item.Task)))) return request;
+            if (ReferenceEquals(request,item.Task) || (item.IsGun && Equals(requestUid.Read(request),requestUid.Read(item.Task)))) return request;
         return null;
     }
     private bool Present(Owned item)=>FindRequest(item)!=null;
@@ -326,16 +326,17 @@ public sealed class NativeSurfaceEngagement
                 !codes.TryGetValue(selected,out weaponId)) {reason="native_no_default_weapon";return false;}
         }
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
+        bool gun=offer!=null && AllowsSalvos && (PlatformCommand ? offer.WeaponType=="Projectile" : offer.GunWindowSeconds>0);
+        if (!PlatformCommand && gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
+        int taskRounds=gun ? 1 : rounds;
         bool aircraft=source.IsAircraft(authority.Actor);
         if (!inventory.Known || offer==null || offer.AmmunitionCode is not string ammunitionCode ||
-            ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
+            ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<taskRounds))) {reason="owned_weapon_unavailable";return false;}
         if (PlatformCommand && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker" && !HasOperableMount(authority.Actor,ammunitionCode))
             {reason="no_operable_weapon_mount";return false;}
         if (PlatformCommand && guided && target!=null && ammoCompatible!=null &&
             !(bool)ammoCompatible.Invoke(authority.Actor,new[]{ammunitionCode,target,(object)true})!)
             {reason="weapon_incompatible_with_target";return false;}
-        bool gun=offer.GunWindowSeconds>0;
-        if (gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         bool launch=trackId==null && explicitPoint==null;
         if (explicitPoint!=null && (!PlatformCommand || !offer.AcceptsPoint)) {reason="weapon_requires_target_or_launch_order";return false;}
         bool sonobuoy=aircraft && offer.WeaponType=="Sonobuoy";
@@ -355,7 +356,7 @@ public sealed class NativeSurfaceEngagement
             reason="no_ready_chaff_mount";return false;
         }
         double? gunDeadline=null;
-        if (gun)
+        if (!PlatformCommand && gun)
         {
             if (!source.TryReadOwnedClock(authority,out double now)) {reason="owned_gun_clock_unavailable";return false;}
             gunDeadline=now+GunWindowSeconds;
@@ -363,16 +364,16 @@ public sealed class NativeSurfaceEngagement
         object task;
         if (guided)
         {
-             task=makeContactTask.Invoke(new object[] {ammunitionCode,target!,authority.Actor,rounds,1000,false,false});
+             task=makeContactTask.Invoke(new object[] {ammunitionCode,target!,authority.Actor,taskRounds,1000,false,false});
         }
         else
         {
             if (launch && sonobuoy) destination=source.Point(ownPosition!.Invoke(authority.Actor,null));
             object point=launch && !sonobuoy ? ownPosition!.Invoke(authority.Actor,null)! : makeGeo.Invoke(new object[] {destination!.LatitudeDegrees,destination.LongitudeDegrees,0d});
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
-             task=makeTask.Invoke(new object[] {ammunitionCode,local,authority.Actor,rounds,1000,false,false});
+             task=makeTask.Invoke(new object[] {ammunitionCode,local,authority.Actor,taskRounds,1000,false,false});
         }
-        var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=rounds,GunDeadline=gunDeadline};
+        var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=taskRounds,IsGun=gun,GunDeadline=gunDeadline};
         if (!owned.TryGetValue(actorId,out var list)) {list=new List<Owned>();owned[actorId]=list;}
         list.Add(resource);CountRequest(actorId);taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
@@ -412,16 +413,16 @@ public sealed class NativeSurfaceEngagement
         var result=new SurfaceEngagementStatus {TaskId=item.Id,ActorId=item.ActorId,SceneGeneration=item.Scene};
         if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
-        if (item.GunDeadline is double deadline)
+        if (item.IsGun)
         {
             // The queue may retire before the mount stops. Keep the owned resource until
-            // it ends or the simulator-time limit expires; a queue counter is not a shell count.
+            // the mount ends (or the legacy salvo window expires); a queue counter is not a shell count.
             bool executing=(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
             item.GunExecutionObserved|=executing;
             result.RequestPresent|=executing;
             result.CanRelease=!item.ReleaseAttempted;
             result.GunExecutionObserved=item.GunExecutionObserved;
-            result.GunWindowEnded=source.TryReadOwnedClock(item.Authority,out double now) && now>=deadline;
+            result.GunWindowEnded=item.GunDeadline is double deadline && source.TryReadOwnedClock(item.Authority,out double now) && now>=deadline;
             result.ReasonCode=executing ? "native_gun_mount_active_not_effect_proof" :
                 !result.RequestPresent && cancelledReasons.TryGetValue(item.Task,out var gunCancel) ? gunCancel :
                 "native_gun_request_pending_not_fire_proof";
@@ -513,7 +514,7 @@ public sealed class NativeSurfaceEngagement
         if (!source.CanCleanUpOwnedActor(item.Authority)) {reason="actor_or_authority_changed";return false;}
         try
         {
-            if (item.GunDeadline.HasValue)
+            if (item.IsGun)
             {
                 if (item.ReleaseAttempted) {reason="native_engagement_cleanup_already_attempted";return false;}
                 item.ReleaseAttempted=true;

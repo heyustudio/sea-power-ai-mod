@@ -19,7 +19,10 @@ const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_landed']);
 const bufferSize=128;
 const markWindowSimS=30;
 const warningCooldownSimS=45;
+const gunfireWarningCooldownsSimS=[120,240] as const;
+const ongoingAlertResetSimS=300;
 const hitCooldownSimS=30;
+const repeatHitCooldownsSimS=[hitCooldownSimS,120,240] as const;
 const interceptBundleMaxSimS=30;
 const interceptCooldownSimS=45;
 const targetFixSameKindCooldownSimS=60;
@@ -107,8 +110,8 @@ export class MissionEvents {
   private alerts:(Alert & {id:number})[]=[];
   private heardWarnings=new WeakSet<MissionEvent>();
   private warnings=new WeakMap<MissionEvent,Warning>();
-  private lastWarningAt=new Map<string|undefined,Map<string,number>>();
-  private lastHitAt=new Map<string|undefined,Map<string,number>>();
+  private lastWarningAt=new Map<string|undefined,Map<string,{at:number;streak:number}>>();
+  private lastHitAt=new Map<string|undefined,Map<string,{at:number;streak:number}>>();
   private lastFixChange=new Map<string|undefined,Map<string,{kind:string;at:number}>>();
   private pendingMarks=new Map<string,{affiliation:string;at:number;owner?:string}>();
   private shotInfo=new Map<string,{weapon_name?:string;target_track_id?:string;target_is_missile:boolean}>();
@@ -127,18 +130,33 @@ export class MissionEvents {
     if(entry.affiliation!==affiliation)return;
     this.pendingMarks.delete(trackId);return entry;
   }
+  private warningCooldown(event:MissionEvent,streak:number){
+    if(event.kind!=='own_unit_under_fire')return warningCooldownSimS;
+    return gunfireWarningCooldownsSimS[Math.min(Math.max(0,streak-1),gunfireWarningCooldownsSimS.length-1)];
+  }
   private warningThrottled(event:MissionEvent,owner?:string){
     const warning=this.warnings.get(event);if(!warning)return false;
     if(warning.deferredFor===(owner??null))return true;
-    const last=this.lastWarningAt.get(owner)?.get(warning.key);
-    if(last===undefined||event.simulation_s<last||event.simulation_s-last>=warningCooldownSimS)return false;
+    const prev=this.lastWarningAt.get(owner)?.get(warning.key);
+    if(!prev||event.simulation_s<prev.at||event.simulation_s-prev.at>=this.warningCooldown(event,prev.streak))return false;
     warning.deferredFor=owner??null;
     return true;
   }
+  shouldSteerWarning(event:MissionEvent,owner?:string){
+    if(!isThreatWarning(event))return false;
+    if(event.kind!=='own_unit_under_fire')return true;
+    const warning=this.warnings.get(event);if(!warning)return true;
+    const prev=this.lastWarningAt.get(owner)?.get(warning.key);
+    return !prev||event.simulation_s<prev.at||event.simulation_s-prev.at>=ongoingAlertResetSimS;
+  }
   private hitThrottled(event:MissionEvent,owner?:string,batchHits?:Map<string,number>){
     if(event.kind!=='own_unit_hit'||typeof event.actor_id!=='string'||!event.actor_id)return false;
-    const last=batchHits?.get(event.actor_id)??this.lastHitAt.get(owner)?.get(event.actor_id);
-    return last!==undefined&&event.simulation_s>=last&&event.simulation_s-last<hitCooldownSimS;
+    const batchAt=batchHits?.get(event.actor_id);
+    if(batchAt!==undefined&&event.simulation_s>=batchAt&&event.simulation_s-batchAt<hitCooldownSimS)return true;
+    const prev=this.lastHitAt.get(owner)?.get(event.actor_id);
+    if(!prev||event.simulation_s<prev.at)return false;
+    const cooldown=repeatHitCooldownsSimS[Math.min(Math.max(0,prev.streak-1),repeatHitCooldownsSimS.length-1)];
+    return event.simulation_s-prev.at<cooldown;
   }
   private targetFixThrottled(event:MissionEvent,owner?:string,now?:number){
     if(!isTargetFixEvent(event)||typeof event.track_id!=='string'||!event.track_id)return false;
@@ -157,7 +175,10 @@ export class MissionEvents {
         let last=this.lastWarningAt.get(owner);
         if(!last){last=new Map();this.lastWarningAt.set(owner,last);}
         const prev=last.get(warning.key);
-        if(prev===undefined||e.simulation_s>prev)last.set(warning.key,e.simulation_s);
+        if(!prev||e.simulation_s>prev.at){
+          const streak=prev&&e.simulation_s-prev.at<ongoingAlertResetSimS?prev.streak+1:1;
+          last.set(warning.key,{at:e.simulation_s,streak});
+        }
       }
     }
   }
@@ -166,7 +187,10 @@ export class MissionEvents {
       let last=this.lastHitAt.get(owner);
       if(!last){last=new Map();this.lastHitAt.set(owner,last);}
       const prev=last.get(e.actor_id);
-      if(prev===undefined||e.simulation_s>prev)last.set(e.actor_id,e.simulation_s);
+      if(!prev||e.simulation_s>prev.at){
+        const streak=prev&&e.simulation_s-prev.at<ongoingAlertResetSimS?prev.streak+1:1;
+        last.set(e.actor_id,{at:e.simulation_s,streak});
+      }
     }
   }
   acknowledgeTargetFixChanges(events:MissionEvent[],owner?:string){
@@ -314,6 +338,7 @@ export class MissionEvents {
         if(!changed&&!added.length&&!deckRestored)continue;
         const leadership=state?.is_leader===true||u.formation_control===2||old?.is_leader===true||prior.formation_control===2;
         const needsTheater=(leadership&&added.some(e=>e==='immobile'||e==='sinking'))||added.includes('flight_deck_inoperable')||deckRestored;
+        for(const byActor of this.lastHitAt.values()){const prev=byActor.get(id);if(prev)prev.streak=1;}
         add({kind:'own_unit_damage_changed',simulation_s:at,actor_id:id,name,damage_state:band??'unknown',
           previous_damage_state:oldBand??'unknown',critical_effects:effects??null,new_critical_effects:added,
           ...(removed.length?{cleared_critical_effects:removed}:{})},{actors:[id],theater:needsTheater});

@@ -689,3 +689,131 @@ test('own_weapon_intercepted bundles offensive salvo losses per owner, suppresse
   events.observe(frame(202,[],[{sequence:6,kind:'own_weapon_intercepted',simulation_s:202,launcher_id:'a',shot_id:'sam1',weapon_name:'RIM-66C'}]),true);
   assert.deepEqual(events.pending(c3,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[],'AAW interceptor targeting missile does not trigger wake');
 });
+
+test('Theater digests coastal land clusters and slow unmarked surface craft near a Theater helicopter',()=>{
+  const events=new MissionEvents();
+  const cruiser=stocked('cruiser',12),helo={...unit('helo',0.2),kind:4};
+  events.setOwners({cruiser:'TU'});
+  const base={session_id:'link',scene_generation:1,simulation_s:0,snapshot_sequence:1,own_units:[cruiser,helo],contacts:[]};
+  events.observe(base,true);
+  let seq=1;
+  const step=(at:number,contacts:Row[])=>{
+    const c=events.cursor;
+    events.observe({...base,simulation_s:at,snapshot_sequence:++seq,contacts},true);
+    return events.pending(c,id=>id==='helo',true).immediate;
+  };
+  const land=(id:string,lon:number,aff=3,ident=3,label?:string)=>({
+    track_id:id,affiliation:aff,location_kind:1,position_estimate:point(lon),age_sim_s:1,uncertainty_radius_nmi:0.1,
+    details:{identification:ident,track_state:1,reported_type:'land'},...(label?{classification:{label}}:{})});
+  const boat=(id:string,lon:number,speed:number,aff=0,ident=1)=>({
+    track_id:id,affiliation:aff,location_kind:1,position_estimate:point(lon),age_sim_s:1,uncertainty_radius_nmi:0.1,
+    reported_motion:{speed_knots:speed},details:{identification:ident,track_state:1,reported_type:'surface'}});
+
+  // Land cluster within 20 nmi of Theater helicopter still digests under delegated TU and retains past 300s.
+  const b1=step(10,[land('b1',-0.05,3,3,'Medium AAA')]);
+  assert.equal(events.theaterDigest.shouldWake(b1),true,'first coastal battery wakes Theater once');
+  events.theaterDigest.delivered(b1,10);
+  assert.equal(events.theaterDigest.shouldWake(step(20,[land('b1',-0.05,3,3,'Medium AAA'),land('b2',-0.06,3,3,'Medium AAA')])),false,
+    'second same-class coastal battery in delegated sector stays suppressed even within 20 nmi of Theater helo');
+  assert.equal(events.theaterDigest.shouldWake(step(450,[land('b1',-0.05,3,3,'Medium AAA'),land('b3',-0.07,0,1)])),false,
+    'unidentified land blip in already-heard coastal sector stays suppressed past 300s');
+
+  // Slow unmarked surface craft (sampans) within 20 nmi of Theater helicopter digest instead of bypassing on close air range.
+  const s1=step(500,[boat('sampan-1',-0.02,3)]);
+  assert.equal(events.theaterDigest.shouldWake(s1),true,'first unknown fishing boat wakes Theater once');
+  events.theaterDigest.delivered(s1,500);
+  assert.equal(events.theaterDigest.shouldWake(step(520,[boat('sampan-1',-0.02,3),boat('sampan-2',-0.03,2.5)])),false,
+    'subsequent slow unmarked sampans near Theater helicopter stay suppressed');
+  // Fast unmarked surface craft (PT boat) within 20 nmi of Theater helicopter still bypasses digest and wakes immediately.
+  assert.equal(events.theaterDigest.shouldWake(step(530,[boat('sampan-1',-0.02,3),boat('pt-1',-0.03,40)])),true,
+    'fast unmarked patrol craft near Theater helicopter still wakes immediately');
+});
+
+test('ContactBubbles skips visual_detection on already-plotted land tracks and keeps visual latch across LOS flicker',()=>{
+  const events=new MissionEvents();
+  const aaw=stocked('aaw',20);
+  events.setOwners({aaw:'AAW'});
+  let seq=0;
+  const base=(t:number,contacts:Row[])=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units:[aaw],contacts});
+  events.observe(base(1,[]),true);
+  const shore=(withVisual:boolean,withThreat=false)=>({
+    track_id:'shore-1',affiliation:3,location_kind:1,position_estimate:point(0.2),age_sim_s:1,uncertainty_radius_nmi:0.1,
+    details:{identification:3,track_state:1,reported_type:'land',detections_known:true,
+      detections:withVisual?[{source:'local',observer_actor_id:'aaw',sensor_label:'Visual',age_sim_s:0}]:[]},
+    classification:{basis:1,label:'Coastal Artillery',...(withThreat?{possible_weapon_ranges:[{target_role:'ASuW',weapon_name:'B-13 Gun',range_nmi:13.8}]}:{})},
+  });
+  const c0=events.cursor;
+  events.observe(base(2,[shore(true,false)]),true);
+  assert.deepEqual(events.pending(c0,id=>id==='aaw',false,new Set(),'AAW').immediate,[],'visual sighting of plotted land target does not wake unrelated AAW group');
+  const c1=events.cursor;
+  events.observe(base(3,[shore(true,true)]),true);
+  assert.deepEqual(events.pending(c1,id=>id==='aaw',false,new Set(),'AAW').immediate.map(e=>e.reasons[0].kind),['potential_threat'],
+    'coastal battery within threat range still wakes via potential_threat');
+
+  // Mobile visual contact wakes once and does not re-wake after 60s of non-visual while still plotted.
+  const surf=(withVisual:boolean)=>({
+    track_id:'boat-1',affiliation:3,location_kind:1,position_estimate:point(2),age_sim_s:1,uncertainty_radius_nmi:0.1,
+    details:{identification:1,track_state:1,reported_type:'surface',detections_known:true,
+      detections:withVisual?[{source:'local',observer_actor_id:'aaw',sensor_label:'Visual',age_sim_s:0}]:[]},
+  });
+  const c2=events.cursor;
+  events.observe(base(10,[surf(true)]),true);
+  assert.equal(events.pending(c2,id=>id==='aaw',false,new Set(),'AAW').immediate.length,1);
+  events.observe(base(50,[surf(false)]),true);
+  const c3=events.cursor;
+  events.observe(base(90,[surf(true)]),true);
+  assert.deepEqual(events.pending(c3,id=>id==='aaw',false,new Set(),'AAW').immediate,[],'visual LOS flicker on a continuously tracked surface contact does not re-wake');
+});
+
+test('ongoing gunfire warnings and unchanged-damage hits back off progressively while keeping missiles and damage escalation immediate',()=>{
+  const events=new MissionEvents();
+  const ship=(dmg='undamaged')=>({actor_id:'okc',kind:1,position:point(0),tactical_state:{damage_state:dmg,formation_id:'f1'}});
+  const base=(t:number,dmg='undamaged',evs:Row[]=[]):Row=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:t,own_units:[ship(dmg)],contacts:[],battlefield_events:evs});
+  events.setOwners({okc:'TU'});
+  events.observe(base(1),true);
+
+  // First gunfire warning wakes and can steer; repeat within 120s is deferred; second wakes at 125s without steering; next cooldown is 240s.
+  const g1={sequence:1,kind:'own_unit_under_fire',actor_id:'okc',simulation_s:10};
+  let c=events.cursor;events.observe(base(10,'undamaged',[g1]),true);
+  const p1=events.pending(c,()=>true,false,undefined,'TU');
+  assert.deepEqual(p1.immediate,[g1]);
+  assert.equal(events.shouldSteerWarning(g1,'TU'),true,'first gunfire warning may steer');
+  events.acknowledgeWarnings(p1.immediate,'TU');
+
+  const g2={sequence:2,kind:'own_unit_under_fire',actor_id:'okc',simulation_s:70};
+  c=events.cursor;events.observe(base(70,'undamaged',[g2]),true);
+  assert.deepEqual(events.pending(c,()=>true,false,undefined,'TU').immediate,[],'repeat gunfire within 120s stays deferred');
+
+  const g3={sequence:3,kind:'own_unit_under_fire',actor_id:'okc',simulation_s:135};
+  c=events.cursor;events.observe(base(135,'undamaged',[g3]),true);
+  const p3=events.pending(c,()=>true,false,undefined,'TU');
+  assert.deepEqual(p3.immediate,[g3]);
+  assert.equal(events.shouldSteerWarning(g3,'TU'),false,'ongoing repeat gunfire does not mid-turn steer');
+  events.acknowledgeWarnings(p3.immediate,'TU');
+
+  const g4={sequence:4,kind:'own_unit_under_fire',actor_id:'okc',simulation_s:260};
+  c=events.cursor;events.observe(base(260,'undamaged',[g4]),true);
+  assert.deepEqual(events.pending(c,()=>true,false,undefined,'TU').immediate,[],'third gunfire warning backs off to 240s');
+
+  // Unchanged-damage hits back off 30s -> 120s -> 240s, and reset streak when damage worsens.
+  const h1={sequence:5,kind:'own_unit_hit',actor_id:'okc',simulation_s:300};
+  c=events.cursor;events.observe(base(300,'light',[h1]),true);
+  const hp1=events.pending(c,()=>true,false,undefined,'TU');
+  assert.deepEqual(hp1.immediate.map(e=>e.kind),['own_unit_damage_changed','own_unit_hit']);
+  events.acknowledgeHits(hp1.immediate,'TU');
+
+  const h2={sequence:6,kind:'own_unit_hit',actor_id:'okc',simulation_s:335};
+  c=events.cursor;events.observe(base(335,'light',[h2]),true);
+  const hp2=events.pending(c,()=>true,false,undefined,'TU');
+  assert.deepEqual(hp2.immediate,[h2],'second hit after 30s still wakes immediately');
+  events.acknowledgeHits(hp2.immediate,'TU');
+
+  const h3={sequence:7,kind:'own_unit_hit',actor_id:'okc',simulation_s:400};
+  c=events.cursor;events.observe(base(400,'light',[h3]),true);
+  assert.deepEqual(events.pending(c,()=>true,false,undefined,'TU').immediate,[],'third unchanged-damage hit within 120s stays deferred');
+
+  const h4={sequence:8,kind:'own_unit_hit',actor_id:'okc',simulation_s:420};
+  c=events.cursor;events.observe(base(420,'moderate',[h4]),true);
+  assert.deepEqual(events.pending(c,()=>true,false,undefined,'TU').immediate.map(e=>e.kind),['own_unit_damage_changed','own_unit_hit'],
+    'damage escalation wakes immediately and resets the hit backoff streak');
+});
