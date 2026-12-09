@@ -47,12 +47,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
     public bool TransportStopped=>disposed;
     // Blocking host/probe worker wait only; never call from Unity callbacks.
     public bool WaitForCommand(int milliseconds)=>client.WaitForCommand(milliseconds);
-    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false,Action<CommanderReport>? onCommanderReport=null,Action<CommanderPromptStatus>? onCommanderPromptStatus=null)
+    public SurfaceBridgePublisher(int port,byte[] key,SurfaceCommandBroker broker,Func<long> monotonicMilliseconds,Action<ReferenceRequest>? onReference=null,bool hasTerrainMap=false,bool hasEngagementRange=false,Action<bool,bool,bool>? onPlayerMode=null,Action<HashSet<string>>? onCoastalShips=null,bool compressObservations=false,Action<CommanderReport>? onCommanderReport=null,Action<CommanderPromptStatus>? onCommanderPromptStatus=null,Action? onIncoming=null)
     {
         this.broker=broker;milliseconds=monotonicMilliseconds;this.onReference=onReference;this.hasTerrainMap=hasTerrainMap;this.hasEngagementRange=hasEngagementRange;
         this.onPlayerMode=onPlayerMode;this.onCoastalShips=onCoastalShips;this.compressObservations=compressObservations;
         this.onCommanderReport=onCommanderReport;this.onCommanderPromptStatus=onCommanderPromptStatus;
-        client=new LoopbackClient(port,key);client.Start();
+        client=new LoopbackClient(port,key,onIncoming);client.Start();
     }
     private void Check()
     {

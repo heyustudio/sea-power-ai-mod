@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using SeaPowerAi.Contracts;
 
 namespace SeaPowerAi.Adapter.Core;
@@ -32,9 +33,22 @@ public sealed class NativeTerrainMap
 
     private static double Wrap(double lon)=>(lon+540)%360-180;
 
-    public Dictionary<string,object?>? ReadStep()
+    public Dictionary<string,object?>? ReadStep()=>ReadStep(0);
+
+    /// <summary>Samples at least one row, continuing up to the soft main-thread budget so low-FPS frames do not stall.</summary>
+    public Dictionary<string,object?>? ReadStep(double budgetMilliseconds)
     {
-        try {return ReadRow();}
+        try
+        {
+            Stopwatch? budget=budgetMilliseconds>0?Stopwatch.StartNew():null;
+            do
+            {
+                var completed=ReadRow();
+                if(completed!=null)return completed;
+            }
+            while(budget!=null && budget.Elapsed.TotalMilliseconds<budgetMilliseconds);
+            return null;
+        }
         catch(Exception error) when(error is not OutOfMemoryException){result["status"]="terrain_unavailable";return result;}
     }
 

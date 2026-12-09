@@ -79,3 +79,62 @@ test('commander can read contact, fuel and stock hover details and finish with t
     assert.equal(live.chat.find(l=>l.event==='agent_reply')?.text,'Review complete.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
+
+test('reference lookups coalesce, cache static results, skip transient failures and never block behind terrain sampling',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-reference-burst-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir,{native_settings:[
+    {code:'reference_lookup',known:true,value:'resolved-v1'},
+    {code:'terrain_map',known:true,value:'sampled-v1'},
+    {code:'engagement_range',known:true,value:'native-hover-v1'},
+  ]});
+  try{
+    await bridge.observation({execution_profile_id:'fixture-profile',session_id:'link',scene_generation:1,simulation_s:12,simulation_rate:1,snapshot_sequence:12,own_units:[{actor_id:'A'}],contacts:[{track_id:'track-7001'}]});
+    const session=live.state.session!;
+    // Start a slow terrain map first and keep it unanswered while fast queries complete.
+    const terrainPromise=live.terrainMap(session,{latitude_deg:37.5,longitude_deg:25.7},3);
+    const terrainReq=await bridge.referenceRequest();
+    assert.equal(terrainReq.terrain_spacing_nmi,3);
+
+    // Two identical concurrent lookups (with case/whitespace differences) should cross the wire only once.
+    const refA=live.referenceLookup(session,{kind:'platform',name:'SA-10 SAM Site',section:'armament'});
+    const refB=live.referenceLookup(session,{kind:'platform',name:'  sa-10 sam site ',section:'armament'});
+    const rangeP=live.engagementRange(session,'A','weapon-1','track-7001');
+    const fast1=await bridge.referenceRequest();
+    const fast2=await bridge.referenceRequest();
+    const refReq=fast1.name?fast1:fast2;
+    const rangeReq=fast1.range_actor_id?fast1:fast2;
+    assert.equal(refReq.name,'SA-10 SAM Site');
+    assert.equal(rangeReq.range_actor_id,'A');
+
+    // Answer fast queries out of order while terrain is still pending.
+    const rangeCard={status:'ok',scene_generation:1,observed_simulation_s:12,estimated_contact_distance_nmi:40,max_range_nmi:65,min_range_nmi:5,limiting_factor:'weapon_travel'};
+    const refCard={status:'found',source:'sea_power_resolved_encyclopedia',reference:{reference_id:'land_units:wp_sam_site_sa-10',sections:{armament:{}}}};
+    bridge.referenceAnswer({request_id:rangeReq.request_id,...rangeCard});
+    bridge.referenceAnswer({request_id:refReq.request_id,...refCard});
+    const [gotA,gotB,gotRange]=await Promise.all([refA,refB,rangeP]);
+    assert.deepEqual(gotA,refCard);
+    assert.deepEqual(gotB,refCard);
+    assert.notEqual(gotA,gotB,'coalesced callers receive detached copies');
+    assert.deepEqual(gotRange,rangeCard);
+
+    // Cached static lookup resolves immediately without hitting the wire.
+    const cached=await live.referenceLookup(session,{kind:'platform',name:'SA-10 SAM Site',section:'armament'});
+    assert.deepEqual(cached,refCard);
+
+    // Transient reference_unavailable must not be cached.
+    const miss1=live.referenceLookup(session,{kind:'platform',name:'P-3C'});
+    const missReq1=await bridge.referenceRequest();
+    bridge.referenceAnswer({request_id:missReq1.request_id,status:'reference_unavailable'});
+    assert.deepEqual(await miss1,{status:'reference_unavailable'});
+    const miss2=live.referenceLookup(session,{kind:'platform',name:'P-3C'});
+    const missReq2=await bridge.referenceRequest();
+    const p3Card={status:'found',source:'sea_power_resolved_encyclopedia',reference:{reference_id:'aircraft:us_p-3c',sections:{}}};
+    bridge.referenceAnswer({request_id:missReq2.request_id,...p3Card});
+    assert.deepEqual(await miss2,p3Card);
+
+    // Finally complete the slow terrain query.
+    const terrainCard={status:'ok',scene_generation:1,spacing_nmi:3,rows:Array(15).fill('.'.repeat(15))};
+    bridge.referenceAnswer({request_id:terrainReq.request_id,...terrainCard});
+    assert.deepEqual(await terrainPromise,terrainCard);
+  }finally{live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

@@ -71,6 +71,7 @@ public sealed class LoopbackClient : IDisposable
     private static readonly byte[] Magic={83,80,65,73,0,1};
     private readonly int port;
     private readonly byte[] key;
+    private readonly Action? onIncoming;
     private readonly object gate=new object();
     private readonly Queue<WireMessage> outgoing=new Queue<WireMessage>(QueueLimit),incoming=new Queue<WireMessage>(QueueLimit);
     private readonly AutoResetEvent outgoingChanged=new AutoResetEvent(false),incomingSpace=new AutoResetEvent(false),incomingChanged=new AutoResetEvent(false);
@@ -86,11 +87,11 @@ public sealed class LoopbackClient : IDisposable
     public string? FailureReason {get {lock (gate) return failure;}}
     public long DequeuedObservationTag {get {lock (gate) return dequeuedObservationTag;}}
 
-    public LoopbackClient(int port,byte[] runKey)
+    public LoopbackClient(int port,byte[] runKey,Action? onIncoming=null)
     {
         if (port<1 || port>65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (runKey==null || runKey.Length!=32) throw new ArgumentException("invalid_run_key");
-        this.port=port;key=(byte[])runKey.Clone();
+        this.port=port;key=(byte[])runKey.Clone();this.onIncoming=onIncoming;
     }
     public void Start()
     {
@@ -290,6 +291,7 @@ public sealed class LoopbackClient : IDisposable
                     }
                     if (WaitHandle.WaitAny(new WaitHandle[] {incomingSpace,stopping})!=0) return;
                 }
+                onIncoming?.Invoke();
             }
         }
         catch (Exception exception) when (!(exception is OutOfMemoryException))

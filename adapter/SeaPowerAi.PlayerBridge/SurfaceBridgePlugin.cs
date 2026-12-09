@@ -87,8 +87,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         public bool RangeProjectionFailed;
         public NativeEngagementRange? EngagementRange;
         public NativeTerrainMap? TerrainMap;
-        public ReferenceRequest? ReferencePending;
-        public Dictionary<string,object?>? ReferenceAnswer;
+        public readonly ConcurrentQueue<ReferenceRequest> FastReferencePending=new ConcurrentQueue<ReferenceRequest>();
+        public readonly ConcurrentQueue<ReferenceRequest> TerrainReferencePending=new ConcurrentQueue<ReferenceRequest>();
+        public readonly ConcurrentQueue<Dictionary<string,object?>> ReferenceAnswers=new ConcurrentQueue<Dictionary<string,object?>>();
         public SurfaceCommandBroker Broker=null!;
         public string StopFile="";
         public double Deadline,NextTick,NextCommandTick,NextDrain;
@@ -171,6 +172,35 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     }
     private static Dictionary<string,object?> Unavailable(ReferenceRequest request,string source)=>
         new Dictionary<string,object?>{{"request_id",request.RequestId},{"status",source+"_unavailable"}};
+    private static bool IsRangeRequest(ReferenceRequest request)=>
+        request.RangeActorId!=null || request.RangeWeaponId!=null || request.RangeTrackId!=null;
+    private static bool IsTerrainRequest(ReferenceRequest request)=>
+        !IsRangeRequest(request) && (request.TerrainCenter!=null || request.TerrainSpacingNmi!=null || request.SceneGeneration!=null);
+    private static void EnqueueReferenceAnswer(Link link,Dictionary<string,object?> answer)
+    {
+        if(link.ReferenceAnswers.Count>=64)link.ReferenceAnswers.TryDequeue(out _);
+        link.ReferenceAnswers.Enqueue(answer);
+        link.Mailbox.Signal();
+    }
+    private static void EnqueueReference(Link link,ReferenceRequest request)
+    {
+        if(IsTerrainRequest(request))
+        {
+            if(link.TerrainReferencePending.Count>=8)
+            {
+                EnqueueReferenceAnswer(link,new Dictionary<string,object?>{{"request_id",request.RequestId},{"status","terrain_busy"}});
+                return;
+            }
+            link.TerrainReferencePending.Enqueue(request);
+            return;
+        }
+        if(link.FastReferencePending.Count>=32)
+        {
+            EnqueueReferenceAnswer(link,new Dictionary<string,object?>{{"request_id",request.RequestId},{"status","reference_busy"}});
+            return;
+        }
+        link.FastReferencePending.Enqueue(request);
+    }
     private void Update()
     {
         var menu=preview;var opposingLink=opponent.Active;
@@ -274,30 +304,35 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         else if (now>=link.Deadline) StopMain(link,"watchdog_expired");
         if (link.StopReason!=null) {DrainStopping(link);return;}
         if(link.Selected&&link.Cinema!=null)link.Cinema.Tick(link.SelectedScene,link.PlayerMode);
-        if(link.Selected && link.TerrainMap is NativeTerrainMap map)
+        if(link.Selected)
         {
-            if(map.ReadStep() is { } mapped){link.TerrainMap=null;Interlocked.Exchange(ref link.ReferenceAnswer,mapped);}
-        }
-        else if(link.Selected && Interlocked.Exchange(ref link.ReferencePending,null) is ReferenceRequest request)
-        {
-            if(request.RangeActorId!=null||request.RangeWeaponId!=null||request.RangeTrackId!=null)
+            if(!link.FastReferencePending.IsEmpty)
             {
-                Dictionary<string,object?> answer;
-                try {answer=link.EngagementRange?.Preview(request)??Unavailable(request,"engagement_range");}
-                catch(Exception e) when(!(e is OutOfMemoryException)){answer=Unavailable(request,"engagement_range");}
-                Interlocked.Exchange(ref link.ReferenceAnswer,answer);
+                var budget=Stopwatch.StartNew();
+                for(int processed=0;processed<8 && (processed==0 || budget.Elapsed.TotalMilliseconds<2.0) && link.FastReferencePending.TryDequeue(out var request);processed++)
+                {
+                    Dictionary<string,object?> answer;
+                    if(IsRangeRequest(request))
+                    {
+                        try {answer=link.EngagementRange?.Preview(request)??Unavailable(request,"engagement_range");}
+                        catch(Exception e) when(!(e is OutOfMemoryException)){answer=Unavailable(request,"engagement_range");}
+                    }
+                    else
+                    {
+                        try {answer=link.Reference?.Lookup(request)??Unavailable(request,"reference");}
+                        catch(Exception e) when (!(e is OutOfMemoryException)){answer=Unavailable(request,"reference");}
+                    }
+                    EnqueueReferenceAnswer(link,answer);
+                }
             }
-            else if(request.TerrainCenter!=null || request.TerrainSpacingNmi!=null || request.SceneGeneration!=null)
+            if(link.TerrainMap==null && link.TerrainReferencePending.TryDequeue(out var terrainRequest))
             {
-                link.TerrainMap=link.Navigation.ReadTerrainMap(request);
-                if(link.TerrainMap==null)Interlocked.Exchange(ref link.ReferenceAnswer,Unavailable(request,"terrain"));
+                link.TerrainMap=link.Navigation.ReadTerrainMap(terrainRequest);
+                if(link.TerrainMap==null)EnqueueReferenceAnswer(link,Unavailable(terrainRequest,"terrain"));
             }
-            else
+            if(link.TerrainMap is NativeTerrainMap map)
             {
-                Dictionary<string,object?> answer;
-                try {answer=link.Reference?.Lookup(request)??Unavailable(request,"reference");}
-                catch(Exception e) when (!(e is OutOfMemoryException)){answer=Unavailable(request,"reference");}
-                Interlocked.Exchange(ref link.ReferenceAnswer,answer);
+                if(map.ReadStep(2.0) is { } mapped){link.TerrainMap=null;EnqueueReferenceAnswer(link,mapped);}
             }
         }
         if(link.Selected && link.OpponentLease is { } lease)
@@ -707,7 +742,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 link.PromptReplies=new ConcurrentQueue<CommanderPromptStatus>();
             }
             try {publisher=new SurfaceBridgePublisher(port,key,link.Broker,()=>lifetime.ElapsedMilliseconds,
-                 link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>Interlocked.CompareExchange(ref link.ReferencePending,request,null)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
+                 link.Reference==null&&link.EngagementRange==null&&!link.Navigation.HasTerrainMap?null:new Action<ReferenceRequest>(request=>EnqueueReference(link,request)),link.Navigation.HasTerrainMap,link.EngagementRange!=null,
                    companionRoot!=null?new Action<bool,bool,bool>((commander,autoExit,startAllUnits)=>{
                        if(!commander)link.PromptScope=null;
                        link.PlayerMode=commander;link.AutoExitOnCompletion=!channel.Opposing&&autoExit;
@@ -721,7 +756,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                      onCommanderPromptStatus:link.PromptReplies!=null?status=>{
                          if(status.RequestId!=null)QueuePromptReceipt(link,status);
                          else if(link.PlayerMode&&link.StopReason==null)link.PromptScope=status;
-                     }:null);}
+                     }:null,
+                     onIncoming:()=>link.Mailbox.Signal());}
             finally {Array.Clear(key,0,key.Length);}
             lock(linkActivation){
                 if (gameClosing.WaitOne(0)) return Attach.Stop;
@@ -731,13 +767,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             long nextStopCheck=0;
             string? replayProfile=null,sentReplayProfile=null;
             object? sentReplayFile=null;
+            var workerJson=JsonSerializer.CreateDefault();
             void OfferReplayMetadata(){
                 if(replayProfile is not {} profile||link.ReplayMission is not {} mission)return;
                 var file=mission.File;
                 if(profile==sentReplayProfile&&ReferenceEquals(file,sentReplayFile))return;
                 if(publisher.TryPublishReplayMetadata(stream=>{
                     using var text=new StreamWriter(stream,new UTF8Encoding(false),1024,true);
-                    JsonSerializer.CreateDefault().Serialize(text,new{profile_id=profile,mission_id=mission.Id,recording=file});
+                    workerJson.Serialize(text,new{profile_id=profile,mission_id=mission.Id,recording=file});
                 })){sentReplayProfile=profile;sentReplayFile=file;}
             }
             while (link.Mailbox.Take(out var capture,CommandTickMilliseconds))
@@ -745,18 +782,19 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
                 long ms=lifetime.ElapsedMilliseconds;
                 if(ms>=nextStopCheck){nextStopCheck=ms+1000;if(File.Exists(link.StopFile))link.StopRequested=true;}
                 if(!channel.Opposing)preview?.Publish(lifetime.ElapsedMilliseconds);
-                if(Interlocked.Exchange(ref link.ReferenceAnswer,null) is Dictionary<string,object?> answer)
+                while(link.ReferenceAnswers.TryDequeue(out var answer))
                 {
                     publisher.PublishReference(stream=>{
-                        using(var text=new StreamWriter(stream,new UTF8Encoding(false),4096,true)) JsonSerializer.CreateDefault().Serialize(text,answer);
+                        using(var text=new StreamWriter(stream,new UTF8Encoding(false),4096,true)) workerJson.Serialize(text,answer);
                     });
                 }
                 if(capture==null){
                     // Destruction closes every published mailbox after queuing its final capture.
-                    if(!gameClosing.WaitOne(0))publisher.Pump();
+                    if(!gameClosing.WaitOne(0))publisher.Pump(64);
                     OfferReplayMetadata();
                 }else if(capture.State==CaptureState.Snapshot){
                     publisher.Publish(capture);
+                    if(!gameClosing.WaitOne(0))publisher.Pump(64);
                     replayProfile=capture.Profile!.ProfileId;
                     OfferReplayMetadata();
                 }else{

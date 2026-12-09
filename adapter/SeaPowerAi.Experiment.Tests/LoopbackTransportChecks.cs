@@ -64,7 +64,8 @@ public static class LoopbackTransportChecks
     {
         using var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
         var key=RandomNumberGenerator.GetBytes(32);
-        using var client=new LoopbackClient(((IPEndPoint)listener.LocalEndpoint).Port,key);
+        using var incomingWoke=new ManualResetEventSlim(false);
+        using var client=new LoopbackClient(((IPEndPoint)listener.LocalEndpoint).Port,key,()=>incomingWoke.Set());
         using var deadline=new CancellationTokenSource(5000);
         client.Start();
         using var peer=listener.AcceptTcpClientAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
@@ -85,9 +86,10 @@ public static class LoopbackTransportChecks
         var command=Encoding.UTF8.GetBytes(new string('a',32000));
         foreach(var kind in new[]{WireKind.Command,WireKind.CoastalShips})
         {
+            incomingWoke.Reset();
             var header=new byte[5];BinaryPrimitives.WriteInt32BigEndian(header,command.Length+1);header[4]=(byte)kind;
             stream.Write(header);stream.Write(command);
-            Check(client.WaitForCommand(5000) && client.TryTakeCommand(out var received) && received!.Kind==kind &&
+            Check(incomingWoke.Wait(5000) && client.WaitForCommand(5000) && client.TryTakeCommand(out var received) && received!.Kind==kind &&
                 received.CopyPayload().AsSpan().SequenceEqual(command),"managed receiver delivers the complete large "+kind);
         }
         const string closing="\nClear";
