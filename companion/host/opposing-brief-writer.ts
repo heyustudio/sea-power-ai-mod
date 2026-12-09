@@ -1,11 +1,12 @@
 import {open,realpath} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {isAbsolute,join,relative,resolve,sep} from 'node:path';
-import type {Context,ThinkingLevel} from '@earendil-works/pi-ai';
+import type {Context,ThinkingLevel,UserMessage} from '@earendil-works/pi-ai';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {resolveProfile,type Settings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import type {LiveState} from './live.ts';
+import type {BriefingImage} from './scenarios.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {withModelDeadline} from './model-deadline.ts';
 
@@ -365,18 +366,29 @@ export async function generateOpposingBrief(args:{
   models:Models;
   settings:Settings;
   input:OpposingBriefInput;
+  images?:readonly BriefingImage[];
   signal?:AbortSignal;
   deadlineMs?:number;
 }):Promise<string|undefined>{
-  const {models,settings,input,signal,deadlineMs=briefWriterDeadlineMs}=args;
+  const {models,settings,input,images,signal,deadlineMs=briefWriterDeadlineMs}=args;
   signal?.throwIfAborted();
   const profile=resolveProfile(settings,'theater');
   const model=models.getModel(profile.provider,profile.model);
   if(!model)return;
   const bounded=withModelDeadline(models,deadlineMs);
+  const attached=images?.length&&model.input.includes('image')?images:[];
+  const content:UserMessage['content']=attached.length
+    ?[
+      {type:'text',text:JSON.stringify(input)},
+      ...attached.flatMap(img=>[
+        {type:'text' as const,text:`Mission briefing image (${img.key}):`},
+        {type:'image' as const,data:img.data,mimeType:img.mimeType},
+      ]),
+    ]
+    :JSON.stringify(input);
   const context:Context={
     systemPrompt:writerSystemPrompt,
-    messages:[{role:'user',content:JSON.stringify(input),timestamp:Date.now()}],
+    messages:[{role:'user',content,timestamp:Date.now()}],
   };
   const answer=await bounded.completeSimple(model,context,{
     signal,

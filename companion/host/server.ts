@@ -103,11 +103,11 @@ function finishRecording(id:string,flushed:Promise<boolean>,needsCompaction=true
 }
 live.on('recording_ended',finishRecording);opposing.on('recording_ended',finishRecording);
 // Freeze only the authored text at the first player observation, not later reports or objective changes.
-let playerOpening:{session:string;state:Pick<LiveState,'title'|'description'|'briefing'>;mission_briefing:Row|undefined;player_objectives:Row|undefined}|undefined;
+let playerOpening:{session:string;state:Pick<LiveState,'title'|'description'|'briefing'>;briefingImages:LiveSession['briefingImages'];mission_briefing:Row|undefined;player_objectives:Row|undefined}|undefined;
 live.on('state',()=>{if(playerOpening?.session!==live.state.session)playerOpening=undefined;});
 live.on('snapshot',row=>{
   const {session,title,description,briefing}=live.state;
-  if(!playerOpening&&session)playerOpening={session,state:{title,description,briefing},mission_briefing:row.mission_briefing,player_objectives:row.player_objectives};
+  if(!playerOpening&&session)playerOpening={session,state:{title,description,briefing},briefingImages:[...live.briefingImages],mission_briefing:row.mission_briefing,player_objectives:row.player_objectives};
 });
 function pairedOpening(){return live.currentMissionId&&live.currentMissionId===opposing.currentMissionId?playerOpening:undefined;}
 function waitForOpening(signal:AbortSignal){
@@ -131,7 +131,8 @@ async function prepareOpposingOpening(session:string,selected:NonNullable<Return
     const input=buildBriefWriterInput({playerState:player?.state,playerSnapshot:player,opponentSnapshot:opposing.snapshot,triggers});
     if(!input||!claimBriefWriter(matches,session))return;
     opposing.reportChat({event:'agent_status',text:'Preparing opposing opening orders…',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
-    const brief=await generateOpposingBrief({models,settings:selected,input,signal});
+    const images=player?.briefingImages.length?player.briefingImages:opposing.briefingImages;
+    const brief=await generateOpposingBrief({models,settings:selected,input,images,signal});
     if(signal.aborted)return;
     if(brief){opposing.applyGeneratedOpening(session,brief);return;}
   }catch(e){
