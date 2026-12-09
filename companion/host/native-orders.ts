@@ -6,7 +6,7 @@ import type {Row} from '../shared/replay.ts';
 
 const track=reportedId('Track ID with a current position_estimate. Check native_engagements before adding an engagement.');
 const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
-const rounds=opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1. Use 1 for one native gun firing window.'}));
+const rounds=opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1. Ignored for continuous gun engagements (use cease_fire or a new target to stop guns).'}));
 export const weaponActions=[
   obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon.'}),track_id:track}),
   obj({op:lit('engage_track',{description:'Engage a track with the selected weapon.'}),track_id:track,weapon_id:weapon,rounds}),

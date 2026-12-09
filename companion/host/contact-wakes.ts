@@ -69,11 +69,13 @@ function retainMembers(entry:Entry,owns:(actor:string)=>boolean){
 
 function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[]};
-  const missile=c.details?.reported_type==='missile';
+  const missile=c.details?.reported_type==='missile',land=c.details?.reported_type==='land';
+  const plottedLand=land&&!!reportedContactPoint(c);
   const possible:Row[]=c.details?.identification===3?c.classification?.possible_weapon_ranges??[]:[];
   for(const u of units){
-    // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs are not scout discoveries.
-    if(!missile&&observers.has(u.id))evidence.visual.push(u.id);
+    // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs
+    // or already-plotted stationary land installations are not scout discoveries.
+    if(!missile&&!plottedLand&&observers.has(u.id))evidence.visual.push(u.id);
     if(!fix||!validPoint(u.position))continue;
     const own=u.reach.get(role);
     const other=possible.find(w=>w.target_role===u.role&&positive(w.range_nmi));
@@ -180,7 +182,7 @@ export class ContactBubbles {
       for(const [who,units] of groups){
         let tracks=this.groups.get(who);if(!tracks){tracks=new Map();this.groups.set(who,tracks);}
         const old=tracks.get(id);
-        if(old){retainMembers(old,id=>present.has(id));for(const [actor,last] of old.visualAt)if(at-last>60)old.visualAt.delete(actor);}
+        if(old)retainMembers(old,id=>present.has(id));
         if(!fix&&!observers.size){if(old)old.last=at;continue;}
         const entry=old??{targets:new Map<string,string>(),threats:new Set<string>(),visualAt:new Map<string,number>(),last:at};
         const wasTarget=entry.targets.size>0,wasThreat=entry.threats.size>0||entry.visualAt.size>0;

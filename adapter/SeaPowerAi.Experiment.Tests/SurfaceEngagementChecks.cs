@@ -65,6 +65,7 @@ namespace SeaPowerAi.Experiment.Tests
             Guided();
             SurfaceSalvos();
             MainGunAndNavigation();
+            PlatformContinuousGunEngagement();
             NativeEngagementTelemetry();
             UnitLosses();
             LostObserverReferences(opposing:false);
@@ -301,6 +302,56 @@ namespace SeaPowerAi.Experiment.Tests
                 int outcomes=0;while (broker.TryTakeFeedback(out _)) outcomes++;
                 Check(outcomes==(finish=="shutdown" ? 2 : 1),"shutdown reports both same-actor tasks when both are owned");
                 Check(main.EndCalls==1 && defense.EndCalls==0 && defense._executingEngageTask,"cleanup stops only the exact owned gun mount task");
+            }
+        }
+        private static void PlatformContinuousGunEngagement()
+        {
+            foreach (string finish in new[] {"natural","shutdown"})
+            {
+                var (ship,contact,source,native,_,_,nav)=World(NativeSurfaceEngagement.PlatformMode);
+                var shell=new SeaPower.Ammunition {_ap=new SeaPower.AmmunitionParameters {
+                    _type=SeaPower.Ammunition.Type.Projectile,NativeLabel="Authored 152 mm"}};
+                ship.AmmunitionNameToAmmunitionDictionary.Add("usn_cal_152mm",shell);
+                ship.AmmunitionAmountDictionary.Add("usn_cal_152mm",450);
+                contact.AllowExecutionTargetRead=true;contact.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                var broker=new SurfaceCommandBroker(nav,native);
+                ObservationEnvelope Capture(long wall)
+                {
+                    var row=source.Capture(wall).Observation!;
+                    nav.ProjectCapabilities(row);native.ProjectCapabilities(row);broker.Retain(row,wall);return row;
+                }
+                var first=Capture(1000);
+                var gun=Array.Find(first.OwnUnits[0].SurfaceWeapons!.Entries,w=>w.WeaponType=="Projectile")!;
+                Check(gun.GunWindowSeconds==0,"platform mode naval guns advertise continuous fire with no 30s cutoff");
+                var fire=SurfaceCommandBrokerChecks.Command(first,"platform-gun");fire.Kind=CommandKind.EngageContact;
+                fire.Waypoints=null;fire.NavigationPolicy=NavigationPolicy.Unspecified;fire.TrackId="track-7001";fire.WeaponId=gun.WeaponId;fire.Rounds=3;
+                Check(broker.Submit(ContractJson.Encode(fire),1001).Stage==FeedbackStage.Queued && broker.ApplyNext(1002),"platform gun accepts non-1 rounds without refusal");
+                Check(broker.TryTakeFeedback(out var armed) && armed!.Stage==FeedbackStage.TaskAdmitted,"platform gun admitted");
+                var request=ship._currentEngageTasks[0];
+                Check(request._shotsToFire==1,"platform gun normalizes native EngageTask shots to 1");
+                ship._currentEngageTasks.Remove(request);
+                var main=new SeaPower.WeaponSystemGun {_executingEngageTask=true,_alignmentUID=request._uid};
+                var defense=new SeaPower.WeaponSystemGun {_executingEngageTask=true,_alignmentUID=request._uid+1};
+                ship._obp._gunWeapons.Add(main);ship._obp._gunWeapons.Add(defense);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var active) && active!.Stage==FeedbackStage.NativeTaskRunning &&
+                    active.ReasonCode=="native_gun_mount_active_not_effect_proof","mount handoff tracks active gun execution");
+                SeaPower.GameTime.missionElapsedTime+=ContractValidation.SurfaceGunWindowSeconds*3;
+                Check(!broker.PollNative() && main._executingEngageTask && main.EndCalls==0,
+                    "platform gun continues firing past 30s so spotting fire and sustained bombardment complete");
+                if (finish=="natural")
+                {
+                    main._executingEngageTask=false;
+                    Check(broker.PollNative() && broker.TryTakeFeedback(out var ended) && ended!.Stage==FeedbackStage.Completed &&
+                        ended.ReasonCode=="exact_native_gun_request_ended" && main.EndCalls==0,
+                        "platform gun retires cleanly once Sea Power finishes the mount");
+                    Check(broker.TryStop(out _) && defense.EndCalls==0 && defense._executingEngageTask,"stop leaves unrelated mount intact");
+                }
+                else
+                {
+                    Check(broker.TryStop(out _) && broker.TryTakeFeedback(out var stopped) && stopped!.Stage==FeedbackStage.Cancelled &&
+                        main.EndCalls==1 && !main._executingEngageTask && defense.EndCalls==0 && defense._executingEngageTask,
+                        "shutdown still stops only the exact owned platform gun mount");
+                }
             }
         }
         private static void SurfaceSalvos()

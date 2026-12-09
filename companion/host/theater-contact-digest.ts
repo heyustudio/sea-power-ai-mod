@@ -11,19 +11,22 @@ type Notice={
 };
 type Heard=Notice & {turn:number;at:number;established?:boolean};
 
-const trackedTypes=new Set(['aircraft','helicopter','surface','missile']);
+const trackedTypes=new Set(['aircraft','helicopter','surface','missile','land']);
 const retentionSimS=300;
 const farRetentionSimS=900;
 const reopenSimS=180;
 const farReopenSimS=600;
 const closeDistanceNmi=20;
+const fastSurfaceKnots=12;
 const taskAnchorMaxNmi=60;
 const farDistanceNmi=100;
 const freshAge=(v:unknown):boolean=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10;
 const unidentifiedAir=(n:Pick<Notice,'type'|'affiliation'|'identification'>)=>
   (n.type==='aircraft'||n.type==='helicopter')&&n.affiliation===0&&n.identification<=1;
 const singleUnknownAir=(n:Notice)=>unidentifiedAir(n)&&n.count<2;
-const noticeRetention=(n:Pick<Notice,'minAnyDistance'>)=>n.minAnyDistance>farDistanceNmi?farRetentionSimS:retentionSimS;
+const slowUnknownSurface=(type:string,affiliation:number,identification:number,speed:unknown)=>
+  type==='surface'&&affiliation===0&&identification<=1&&!(typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastSurfaceKnots);
+const noticeRetention=(n:Pick<Notice,'minAnyDistance'|'type'>)=>n.minAnyDistance>farDistanceNmi||n.type==='land'?farRetentionSimS:retentionSimS;
 
 /** An undated retained ellipse can match an earlier notice, but cannot establish fresh evidence. */
 function digestFix(c:Row){
@@ -72,7 +75,7 @@ export class TheaterContactDigest {
     const rawError=c.uncertainty_ellipse?.semi_major_nmi??c.uncertainty_radius_nmi;
     const tight=fix.freshPosition&&Number.isFinite(rawError)&&rawError>=0&&rawError<=10;
     const error=Number.isFinite(rawError)&&rawError>=0?rawError:30;
-    let nearestTheater:Row|undefined,theaterDist=Infinity,theaterTier=Infinity,minTheaterDistance=Infinity;
+    let nearestTheater:Row|undefined,theaterDist=Infinity,theaterTier=Infinity,minTheaterDistance=Infinity,minTheaterSurfaceDistance=Infinity;
     let nearestTask:Row|undefined,taskDist=Infinity,nearestBubble:Row|undefined,bubbleDist=Infinity,nearestBubbleOwner='',minAnyDistance=Infinity;
     // Prefer an active Theater-held unit as the distant anchor so returning aircraft
     // flying past a known sector do not flip the reference ID. Keep close-range
@@ -85,6 +88,7 @@ export class TheaterContactDigest {
       const owner=owners[u.actor_id];
       if(!owner){
         minTheaterDistance=Math.min(minTheaterDistance,gap);
+        if(u.kind!==3&&u.kind!==4)minTheaterSurfaceDistance=Math.min(minTheaterSurfaceDistance,gap);
         const tier=isReturningToBase(u)?1:0;
         if(tier<theaterTier||tier===theaterTier&&gap<theaterDist){nearestTheater=u;theaterDist=gap;theaterTier=tier;}
       }else{
@@ -92,7 +96,10 @@ export class TheaterContactDigest {
         if(bubbleOwners?.includes(owner)&&gap<bubbleDist){nearestBubble=u;bubbleDist=gap;nearestBubbleOwner=owner;}
       }
     }
-    if(minTheaterDistance<=closeDistanceNmi)return;
+    const affiliation=c.affiliation??0,identification=c.details?.identification??0;
+    const closeBypass=type!=='land'&&(!slowUnknownSurface(type,affiliation,identification,c.reported_motion?.speed_knots)
+      ?minTheaterDistance<=closeDistanceNmi:minTheaterSurfaceDistance<=closeDistanceNmi);
+    if(closeBypass)return;
     let nearest:Row|undefined,distance=Infinity,anchor='',ownedByTheater=true;
     if(nearestBubble){
       nearest=nearestBubble;distance=bubbleDist;anchor=`group:${nearestBubbleOwner}`;ownedByTheater=false;
@@ -106,7 +113,6 @@ export class TheaterContactDigest {
     }
     const height=c.details?.reported_height_ft;
     const band=(type==='aircraft'||type==='helicopter')&&Number.isFinite(height)?(height<1000?'low':height<10000?'middle':'high'):null;
-    const affiliation=c.affiliation??0,identification=c.details?.identification??0;
     const radius=tight&&!unidentifiedAir({type,affiliation,identification})?15:Math.min(60,Math.max(30,error));
     let count=0;
     for(const other of s.contacts){

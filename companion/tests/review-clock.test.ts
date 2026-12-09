@@ -283,5 +283,16 @@ test('ReviewClock backs off sub commanders after consecutive no-op reviews and r
     // Still at base 120s (not backed off to 240s), so wall=1110 fires cleanly!
     const r6=nextReply('Omaha');wall=1110;advance(1110);await r6;
     assert.equal(omahaRoutineCount(),5,'scheduled review coinciding with an event does not back off');
+
+    // An event arriving within 30s of the next scheduled review folds the routine review into the event turn (no duplicate 1s-later scheduled review).
+    const r7=nextReply('Omaha');wall=1215;advance(1215,[{sequence:3,kind:'own_unit_hit',actor_id:'sub-1',simulation_s:1215}]);await r7;
+    const promptsAt1215=live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s===1215);
+    assert.equal(promptsAt1215.length,1);
+    assert.equal(promptsAt1215[0].text.split('\n')[0],'Scheduled review','imminent scheduled review coalesces into the triggering event turn');
+    assert.equal(JSON.parse(promptsAt1215[0].text.split('\n')[1]).scheduled_review_due,true);
+    // At wall=1231 (past the old 1230 deadline), no back-to-back scheduled review fires.
+    wall=1235;advance(1250);await new Promise<void>(ok=>setImmediate(ok));
+    assert.equal(live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s>1215).length,0,
+      'coalescing pushed the next scheduled review a full interval forward');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
