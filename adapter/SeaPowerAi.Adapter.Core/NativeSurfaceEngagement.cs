@@ -326,16 +326,17 @@ public sealed class NativeSurfaceEngagement
                 !codes.TryGetValue(selected,out weaponId)) {reason="native_no_default_weapon";return false;}
         }
         foreach (var item in inventory.Entries) if (item.WeaponId==weaponId) offer=item;
+        bool gun=offer!=null && AllowsSalvos && (PlatformCommand ? offer.WeaponType=="Projectile" : offer.GunWindowSeconds>0);
+        if (!PlatformCommand && gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
+        int taskRounds=gun ? 1 : rounds;
         bool aircraft=source.IsAircraft(authority.Actor);
         if (!inventory.Known || offer==null || offer.AmmunitionCode is not string ammunitionCode ||
-            ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<rounds))) {reason="owned_weapon_unavailable";return false;}
+            ((!PlatformCommand || aircraft) && (offer.AvailableRounds==null || offer.AvailableRounds<taskRounds))) {reason="owned_weapon_unavailable";return false;}
         if (PlatformCommand && offer.WeaponType!="Chaff" && offer.WeaponType!="Noisemaker" && !HasOperableMount(authority.Actor,ammunitionCode))
             {reason="no_operable_weapon_mount";return false;}
         if (PlatformCommand && guided && target!=null && ammoCompatible!=null &&
             !(bool)ammoCompatible.Invoke(authority.Actor,new[]{ammunitionCode,target,(object)true})!)
             {reason="weapon_incompatible_with_target";return false;}
-        bool gun=AllowsSalvos && (PlatformCommand ? offer.WeaponType=="Projectile" : offer.GunWindowSeconds>0);
-        if (!PlatformCommand && gun && rounds!=1) {reason="gun_request_requires_one_window";return false;}
         bool launch=trackId==null && explicitPoint==null;
         if (explicitPoint!=null && (!PlatformCommand || !offer.AcceptsPoint)) {reason="weapon_requires_target_or_launch_order";return false;}
         bool sonobuoy=aircraft && offer.WeaponType=="Sonobuoy";
@@ -360,7 +361,6 @@ public sealed class NativeSurfaceEngagement
             if (!source.TryReadOwnedClock(authority,out double now)) {reason="owned_gun_clock_unavailable";return false;}
             gunDeadline=now+GunWindowSeconds;
         }
-        int taskRounds=gun ? 1 : rounds;
         object task;
         if (guided)
         {

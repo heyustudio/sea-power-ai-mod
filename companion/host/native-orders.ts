@@ -47,7 +47,8 @@ export function storeCommand(s:Row,o:NativeOrder):StoreBody{
   if('track_id' in o&&!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===o.track_id)))throw Error('Track has no current player-side position estimate');
   if(o.op==='attack_track')return {kind:5,track_id:o.track_id,rounds:1};
   const item=inv.entries.find((w:Row)=>w.weapon_id===o.weapon_id),count='rounds' in o&&o.rounds!==undefined?o.rounds:1,air=unit.kind===3||unit.kind===4;
-  if(!item||(air&&!(item.available_rounds>=count))||(item.gun_window_sim_s&&count!==1))throw Error('Selection unavailable for this unit or count');
+  const needed=item?.weapon_type==='Projectile'&&!item.gun_window_sim_s?1:count;
+  if(!item||(air&&!(item.available_rounds>=needed))||(item.gun_window_sim_s&&count!==1))throw Error('Selection unavailable for this unit or count');
   if(o.op==='deploy_store'){
     if(!(item.available_rounds>0)||!(item.weapon_type==='Chaff'||item.weapon_type==='Noisemaker'||(air&&item.weapon_type==='Sonobuoy')))throw Error('No untargeted release for this store');
     if(item.weapon_type==='Chaff'&&item.ready_to_launch===false)throw Error('Chaff mount is currently reloading');

@@ -1367,8 +1367,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
               continue;
             }
             if(!eligible.length&&!routine&&!gap)continue;
+            const mergeNow=wallSeconds();
             if(!routine&&eligible.length&&operational&&clock.generation===generation&&(routineWinner===undefined||routineWinner===id)&&
-              clock.slotReady(nowWall,baseReviewInterval,activeCount)&&clock.dueSoon(id,nowWall,s.simulation_s,interval))routine=true;
+              clock.slotReady(mergeNow,baseReviewInterval,activeCount)&&clock.dueSoon(id,mergeNow,s.simulation_s,interval))routine=true;
             // Full reports advance the cursor on scheduled reviews and recovery; event-only wakes carry only scoped event context.
             const includeReport=routine||gap||!cursors.has(id);
             const update=includeReport?prepareReport(id,s,roster,gap?undefined:cursors.get(id)?.sequence):undefined;

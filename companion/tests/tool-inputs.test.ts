@@ -257,6 +257,14 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
   assert.equal(buoyActions.includes('attack_track'),false);
   assert.equal(buoyActions.includes('engage_point'),true);
   assert.equal(buoyActions.includes('deploy_store'),true);
+  // Continuous aircraft gun engagements ignore rounds above remaining stock when at least 1 round remains, and still reject empty guns.
+  const airGunSnap={...snap,own_units:[{...snap.own_units[0],kind:3,surface_weapons:{known:true,remaining_request_budget:10,entries:[
+    {weapon_id:'w-cannon',weapon_type:'Projectile',available_rounds:2,accepts_point:true},
+    {weapon_id:'w-empty',weapon_type:'Projectile',available_rounds:0,accepts_point:true}]}}]};
+  assert.deepEqual(storeCommand(airGunSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-cannon',rounds:5}),
+    {kind:5,weapon_id:'w-cannon',rounds:5,track_id:'track-1'});
+  assert.throws(()=>storeCommand(airGunSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-empty',rounds:1}),
+    /Selection unavailable for this unit or count/);
   // return_to_base schema allows optional speed: 'cruise' while defaulting to native behavior when omitted.
   check(actToolArgs,[
     {...unit,action:{op:'return_to_base'}},
