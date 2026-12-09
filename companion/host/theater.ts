@@ -13,6 +13,7 @@ import {obj,str,num,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
 import {formationReport,movementScope,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
+import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
 import {doctrineReport,doctrineValues} from './doctrine.ts';
 import {activeJammingReport,canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
@@ -30,6 +31,7 @@ import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
 import {requestDeadlineMs,retryAfterDelayMs,withModelDeadline} from './model-deadline.ts';
+import {sanitizeAssistantText,sanitizeHistoryMessages} from './assistant-sanitize.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
 import {actorId,reportedId,trackId,unitArgs} from './tool-inputs.ts';
@@ -50,6 +52,10 @@ const assignmentRole=(a:Pick<Assignment,'role'>):TaskRole=>a.role??'fleet';
 const theaterOpeningSimS=30;
 const theaterContactSettleSimS=15;
 const takeoffSettleMaxSimS=120;
+const landingBatchMaxCount=4;
+const landingSettleGapSimS=120;
+const landingBatchMaxSimS=300;
+const commandCreditWaitMs=12_000;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
 const unitEventKinds=new Set(['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
@@ -76,6 +82,37 @@ function pendingFormationTakeoff(triggers:MissionEvent[],s:Row){
     const fid=u.tactical_state?.formation_id;
     return typeof fid==='string'&&formations.has(fid)&&!tookOff.has(u.actor_id);
   });
+}
+
+/** Batch landing-only wakes up to a 4-aircraft return flight while recovery is still in progress. */
+function pendingFlightLanding(triggers:MissionEvent[],s:Row,group?:Assignment){
+  if(!triggers.length||triggers.length>=landingBatchMaxCount||!triggers.every(e=>e.kind==='own_aircraft_landed'))return false;
+  let earliest=Infinity,latest=-Infinity;
+  for(const e of triggers){
+    if(e.simulation_s<earliest)earliest=e.simulation_s;
+    if(e.simulation_s>latest)latest=e.simulation_s;
+  }
+  if(!Number.isFinite(latest)||s.simulation_s<latest||s.simulation_s-latest>=landingSettleGapSimS||s.simulation_s-earliest>=landingBatchMaxSimS)return false;
+  const units:Row[]=s.own_units??[];
+  const byId=new Map<string,Row>(units.map((u:Row)=>[u.actor_id,u]));
+  for(const e of triggers){
+    const deck=typeof e.deck_actor_id==='string'?byId.get(e.deck_actor_id):undefined;
+    const fd=deck?.tactical_state?.flight_deck;
+    if(deck?.tactical_state?.damage_state==='destroyed'||fd?.inoperable===true||fd?.disabled_by_mission===true)return false;
+  }
+  const operationalDeck=(u:Row)=>{
+    if(u.tactical_state?.damage_state==='destroyed'||u.player_controlled===true)return false;
+    const fd=u.tactical_state?.flight_deck;
+    return !!fd&&fd.inoperable!==true&&fd.disabled_by_mission!==true;
+  };
+  if(!units.some(operationalDeck))return false;
+  const hasActiveLandingDeck=units.some((u:Row)=>operationalDeck(u)&&u.tactical_state?.flight_deck?.landing_in_progress===true);
+  const isAirborne=(u:Row)=>(u.kind===3||u.kind===4)&&u.tactical_state?.damage_state!=='destroyed'&&u.player_controlled!==true&&!isGroundedAircraft(u);
+  const isReturning=(u:Row)=>isAirborne(u)&&isReturningToBase(u);
+  if(!group)return hasActiveLandingDeck||units.some(isReturning);
+  const owned=new Set(group.actors);
+  const groupAir=units.filter((u:Row)=>owned.has(u.actor_id)&&isAirborne(u));
+  return groupAir.some(isReturning)||(groupAir.length>0&&hasActiveLandingDeck);
 }
 const readOnlyTools=new Set(['read_report','read_changes','contact_info','lookup_reference','read_fuel_range','preview_engagement_range','sample_terrain']);
 function isReadOnlyToolCall(block:{type:string;name?:string;arguments?:unknown}){
@@ -293,7 +330,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const playerExcluded=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true).map((u:Row)=>u.actor_id));
   const isPlayerControlled=(s:Row,actor:string)=>s.own_units.some((u:Row)=>u.actor_id===actor&&u.player_controlled===true);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
-    const s=fresh(),members=formationMembers(s,actor)??[actor];
+    const s=fresh(),unit=s.own_units.find((u:Row)=>u.actor_id===actor);
+    if(!unit)throw Error('Unit not currently owned');
+    if(unit.tactical_state?.damage_state==='destroyed')throw Error('Unit is destroyed');
+    const members=(formationMembers(s,actor)??[actor]).filter(id=>s.own_units.some((u:Row)=>u.actor_id===id&&u.tactical_state?.damage_state!=='destroyed'));
     if(members.some(id=>isPlayerControlled(s,id)))throw Error('Unit or native formation is excluded from AI commanders under direct player control');
     if(members.some(id=>ownerOf(all,id)!==owner))throw Error('Unit or native formation belongs to a different commander');
   }
@@ -330,7 +370,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         finishPlacement('placed'); // Every input in Pi's run is placed, including coalesced follow-ups.
         // Pi can place several inputs in one run. Only its leading input publishes the draft.
         primary=state.run.inputs[0];if(primary!==submitted.id)return;
-        const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
+        const text=(state.generation?.message?.content??[]).filter(b=>b.type==='text').map(b=>sanitizeAssistantText(b.text).text).join('\n');
         if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
       }else if(state.runFailure?.inputs.includes(submitted.id)){
         primary=state.runFailure.inputs[0];
@@ -633,7 +673,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     record('agent_tool_refused',message,{tool,requested,error:message,...(actorName?{actor_name:actorName}:{})},thread);
   }
   async function assignedOrder(conversation:ConversationId,tool:string,args:Row&{actor_id?:string;leader_id?:string;aircraft_actor_id?:string},send:(thread:string,linkId:string,actorId:string)=>Promise<Row>,describe?:(receipt:Row)=>Row,authority:'unit'|'deck'|'plot'='unit'){
-    const expires=Date.now()+4000,epoch=live.playEpoch;
+    const expires=Date.now()+commandCreditWaitMs,epoch=live.playEpoch;
+    let releasePermit:(()=>void)|undefined;
     try{
       for(;;){
         const dispatch=await withLease(async()=>{const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
@@ -658,15 +699,22 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
           if(!live.movementCredit())return;
           pausedOrders.delete(conversation);
-          return {name,actorName:authority==='plot'?undefined:unit?.identity?.display_name,reply:send(name,s.session_id,actorId!)};
+          const reply=send(name,s.session_id,actorId!);
+          releasePermit?.();releasePermit=undefined;
+          return {name,actorName:authority==='plot'?undefined:unit?.identity?.display_name,reply};
         },epoch);
         // Wait outside the ownership lease; resolve fresh ownership and operands on admission.
-        if(!dispatch){await live.waitForCommandCredit(expires-Date.now());continue;}
+        if(!dispatch){
+          releasePermit?.();releasePermit=undefined;
+          releasePermit=await live.waitForCommandCredit(expires-Date.now(),playRun.context.abortSignal);
+          continue;
+        }
         resetReadStreak(conversation);
         const native_receipt=await dispatch.reply,response={requested:args,native_receipt,...describe?.(native_receipt)};
         record('agent_tool',tool,{...response,...(dispatch.actorName?{actor_name:dispatch.actorName}:{})},dispatch.name);return result({...response,native_receipt:commanderReceipt(native_receipt)});
       }
     }catch(error){
+      releasePermit?.();releasePermit=undefined;
       await recordRefusal(conversation,epoch,tool,args,error);
       throw error;
     }
@@ -887,13 +935,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
         record('agent_status','Waiting for model response',{state:'delayed',attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)},name);
       },timing.delayedMs)};watches.set(id,w);
+      const sanitized=sanitizeHistoryMessages(messages);
+      const base=sanitized??messages;
       const pending=await outbound(id,context);
-      if(!pending.length)return;
+      if(!pending.length)return sanitized?{messages:sanitized}:undefined;
       // Request-local status: never write previews back into the transcript or split a tool round.
-      const index=messages.findLastIndex(m=>m.role==='user');
-      const at=index<0?messages.length:index;
+      const index=base.findLastIndex(m=>m.role==='user');
+      const at=index<0?base.length:index;
       const overflow=pending.length>8?` (${pending.length} total; read_report for the full list)`:'';
-      return {messages:[...messages.slice(0,at),{role:'user',timestamp:Date.now(),content:`Your pending outbound messages${overflow}\n${JSON.stringify(pending.slice(0,8))}`},...messages.slice(at)]};
+      return {messages:[...base.slice(0,at),{role:'user',timestamp:Date.now(),content:`Your pending outbound messages${overflow}\n${JSON.stringify(pending.slice(0,8))}`},...base.slice(at)]};
     },
     afterResponse:async(message,api,context)=>{
       const id=api.conversationId,w=watches.get(id),episode=episodes.get(id);if(!w||!episode)return;clearTimeout(w.late);
@@ -1297,7 +1347,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const routine=operational&&!warningsOnly&&id===routineWinner&&clock.generation===generation&&(pausedOrders.has(id)||clock.due(id,wallSeconds(),s.simulation_s,interval));
           if(!triggers.length&&!routine&&!gap){if(!deferred.length)eventCursors.set(id,latest);continue;}
           if(isTheater&&!routine&&!gap&&!missionEvents.theaterDigest.shouldWake(triggers))continue;
-          if(!routine&&!gap&&pendingFormationTakeoff(triggers,s))continue;
+          if(!routine&&!gap&&(pendingFormationTakeoff(triggers,s)||pendingFlightLanding(triggers,s,group)))continue;
           if(isTheater&&!routine&&!gap){
             const settle=missionEvents.theaterDigest.settleSince(triggers);
             if(settle!==undefined&&s.simulation_s>=settle&&s.simulation_s-settle<theaterContactSettleSimS)continue;

@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {defaults} from './fixture-settings.ts';
+import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
@@ -1075,4 +1075,243 @@ test('destroyed or departed actors are pruned from surviving rosters and do not 
     assert.deepEqual(releaseResult?.remaining,[],'release_units ends assignment with empty remaining');
     assert.deepEqual(live.owners,{});
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('returning aircraft landings batch up to 4 planes per flight, flush on deck clear or timeout, and never hold non-landing alerts',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-landing-batch-')),session='landing-batch';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Landing batch fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const cv=(landing_in_progress:boolean)=>({actor_id:'cv-1',kind:1,speed_knots:20,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{flight_deck:{deck_kind:'carrier',landing_in_progress}}});
+  const jet=(id:string,name:string,activity='Default')=>({actor_id:id,kind:3,speed_knots:200,identity:{display_name:name},position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{in_flight:true,activity}});
+  const allAir=[
+    ['a1','Korshun 1'],['a2','Korshun 2'],['a3','Korshun 3'],['a4','Korshun 4'],
+    ['b1','Vyuga 1'],['b2','Vyuga 2'],['c1','Nalim 1'],
+    ['d1','Yastreb 1'],['d2','Yastreb 2'],['e1','Berkut 1'],['e2','Berkut 2'],
+  ] as const;
+  const landed=new Set<string>();
+  const fleet=(landing:boolean,returning:readonly string[]=[])=>[
+    cv(landing),
+    ...allAir.filter(([id])=>!landed.has(id)).map(([id,name])=>jet(id,name,returning.includes(id)?'ReturnToBase':'Default')),
+  ];
+  let seq=0,evSeq=0;
+  const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,fleet(true,['a1','a2','a3','a4']));
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const prompts:string[]=[];
+  fake.setResponses(Array.from({length:12},()=>async({messages})=>{
+    prompts.push(String(messages.at(-1)?.content??''));
+    return fauxAssistantMessage('Noted.');
+  }));
+  const nextReply=()=>new Promise<ChatLine>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error('Missing Theater reply'));},3000);
+    function listen(line:ChatLine){if(line.event==='agent_reply'&&line.thread==='Theater'){clearTimeout(timer);live.off('chat',listen);ok(line);}}
+    live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const opening=nextReply();
+    advance(30,fleet(true,['a1','a2','a3','a4']));
+    await opening;
+    assert.equal(prompts.length,1);
+
+    // 4-ship return: landings 1, 2, 3 hold while landing_in_progress=true; landing 4 flushes immediately as one 4-plane batch.
+    landed.add('a1');advance(100,fleet(true,['a2','a3','a4']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a1',simulation_s:100}]);
+    landed.add('a2');advance(160,fleet(true,['a3','a4']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a2',simulation_s:160}]);
+    landed.add('a3');advance(220,fleet(true,['a4']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a3',simulation_s:220}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,1,'first three traps stay batched while recovery continues');
+    const fourBatch=nextReply();
+    landed.add('a4');advance(280,fleet(true),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a4',simulation_s:280}]);
+    await fourBatch;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['a1','a2','a3','a4']);
+
+    // 2-ship return: holds while landing_in_progress=true, flushes as soon as landing_in_progress clears.
+    landed.add('b1');advance(320,fleet(true,['b2']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'b1',simulation_s:320}]);
+    landed.add('b2');advance(380,fleet(true),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'b2',simulation_s:380}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,2,'2-ship return waits while deck still reports landing_in_progress');
+    const twoBatch=nextReply();
+    advance(410,fleet(false));
+    await twoBatch;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['b1','b2']);
+
+    // Solo landing with deck clear wakes immediately without waiting.
+    const solo=nextReply();
+    landed.add('c1');advance(430,fleet(false),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'c1',simulation_s:430}]);
+    await solo;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['c1']);
+
+    // Stalled recovery flushes automatically after 120s settle gap.
+    landed.add('d1');advance(450,fleet(true,['d2']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'d1',simulation_s:450}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,4,'stalled recovery holds before 120s gap');
+    const timeoutFlush=nextReply();
+    advance(571,fleet(true,['d2']));
+    await timeoutFlush;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['d1']);
+
+    // A non-landing alert flushes a held landing batch immediately.
+    landed.add('e1');advance(610,fleet(true,['e2']),[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'e1',simulation_s:610}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(prompts.length,5);
+    const mixed=nextReply();
+    landed.add('e2');advance(615,fleet(true),[{sequence:++evSeq,kind:'own_unit_destroyed',actor_id:'e2',label:'Berkut 2',simulation_s:615}]);
+    await mixed;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.kind),['own_aircraft_landed','own_unit_destroyed']);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('ordering a destroyed or vanished unit reports unit unavailability instead of another commander',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-dead-order-')),session='dead-order';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Dead unit order fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  let seq=0;
+  const setSnap=(t:number,own_units:Row[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events:[]};
+    live.emit('snapshot',live.snapshot);
+  };
+  setSnap(10,[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}]);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let theaterTurn=0,taskTurn=0;
+  const errors:string[]=[];
+  fake.setResponses(Array.from({length:12},()=>async({messages},_,__,model)=>{
+    const last=messages.at(-1);
+    if(last?.role==='toolResult'&&last.isError)errors.push(JSON.stringify(last.content));
+    if(model.id===defaults.theater.model){
+      if(theaterTurn++===0)return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Strike',actors:['A','B','C'],order:'Strike.'}),{stopReason:'toolUse'});
+      return fauxAssistantMessage('Assigned.');
+    }
+    if(taskTurn++===0){
+      // B vanished from own_units; C is still in own_units with damage_state=destroyed.
+      setSnap(20,[{actor_id:'A'},{actor_id:'C',tactical_state:{damage_state:'destroyed'}}]);
+      return fauxAssistantMessage([
+        fauxToolCall('act',{actor_id:'B',action:{op:'set_doctrine',value:'hold'}}),
+        fauxToolCall('act',{actor_id:'C',action:{op:'set_doctrine',value:'hold'}}),
+      ],{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Handled.');
+  }));
+  const waitReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const done=Promise.all([waitReply('Theater'),waitReply('Strike')]);
+    await theater.send('Assign Strike.','assign-dead');
+    await done;
+    const refused=live.chat.filter(l=>l.event==='agent_tool_refused'&&l.thread==='Strike').map(l=>l.text);
+    assert.deepEqual(refused,['Unit not currently owned','Unit is destroyed']);
+    assert.equal(errors.some(e=>e.includes('different commander')),false);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('delegated task group receives all batched landings even after pruneDepartedActors removes earlier traps',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-task-land-batch-')),session='task-land-batch';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Task landing batch',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const cv=(landing_in_progress:boolean)=>({actor_id:'cv-1',kind:1,speed_knots:20,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{flight_deck:{deck_kind:'carrier',landing_in_progress}}});
+  const jet=(id:string,name:string)=>({actor_id:id,kind:3,speed_knots:200,identity:{display_name:name},position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{in_flight:true,activity:'ReturnToBase'}});
+  let seq=0,evSeq=0;
+  const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,[cv(true),jet('f1','Berkut 1'),jet('f2','Berkut 2')]);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  let assigned=false;
+  const taskPrompts:string[]=[];
+  fake.setResponses(Array.from({length:12},()=>async({messages},_,__,model)=>{
+    if(model.id===defaults.theater.model){
+      if(!assigned){assigned=true;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'CAP',actors:['f1','f2'],order:'Recover.'}),{stopReason:'toolUse'});}
+      return fauxAssistantMessage('Noted.');
+    }
+    taskPrompts.push(String(messages.at(-1)?.content??''));
+    return fauxAssistantMessage('CAP noted.');
+  }));
+  const waitReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const openDone=Promise.all([waitReply('Theater'),waitReply('CAP')]);
+    await theater.send('Assign CAP.','assign-cap');
+    await openDone;
+    assert.equal(taskPrompts.length,1);
+
+    // f1 lands and vanishes; pruneDepartedActors removes f1 from CAP while CAP's landing batch holds for f2.
+    advance(60,[cv(true),jet('f2','Berkut 2')],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'f1',simulation_s:60}]);
+    await new Promise(r=>setTimeout(r,80));
+    assert.equal(taskPrompts.length,1,'CAP holds f1 landing while f2 is still returning');
+    assert.deepEqual(live.owners,{f2:'CAP'},'f1 was pruned from CAP roster');
+
+    // f2 lands; CAP flushes immediately with BOTH f1 and f2 even though f1 was pruned on the previous tick.
+    const capLanded=waitReply('CAP');
+    advance(120,[cv(true)],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'f2',simulation_s:120}]);
+    await capLanded;
+    assert.deepEqual(JSON.parse(taskPrompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['f1','f2']);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('inoperable or player-controlled decks never stall landing batches and landedOwner clears on group dissolution',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-land-edge-')),session='land-edge';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Landing edge fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const cv=(id:string,extra:Row={})=>({actor_id:id,kind:1,speed_knots:20,position:{latitude_deg:0,longitude_deg:0},
+    ...extra,tactical_state:{flight_deck:{deck_kind:'carrier',landing_in_progress:true,...(extra.flight_deck??{})}}});
+  const jet=(id:string)=>({actor_id:id,kind:3,speed_knots:200,position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{in_flight:true,activity:'ReturnToBase'}});
+  let seq=0,evSeq=0;
+  const advance=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  const cvPlayer=cv('cv-p',{player_controlled:true});
+  advance(0,[cv('cv-1'),cvPlayer,jet('a1'),jet('a2'),jet('b1'),jet('b2')]);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const prompts:string[]=[];
+  fake.setResponses(Array.from({length:8},()=>async({messages})=>{prompts.push(String(messages.at(-1)?.content??''));return fauxAssistantMessage('Noted.');}));
+  const nextReply=()=>new Promise<ChatLine>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error('Missing Theater reply'));},3000);
+    function listen(l:ChatLine){if(l.event==='agent_reply'&&l.thread==='Theater'){clearTimeout(timer);live.off('chat',listen);ok(l);}}
+    live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const opening=nextReply();advance(30,[cv('cv-1'),cvPlayer,jet('a1'),jet('a2'),jet('b1'),jet('b2')]);await opening;
+    // Inoperable AI deck (while player-controlled deck still has landing_in_progress=true) flushes immediately even without deck_actor_id.
+    const inop=nextReply();
+    advance(60,[cv('cv-1',{flight_deck:{inoperable:true}}),cvPlayer,jet('a2'),jet('b1'),jet('b2')],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a1',simulation_s:60}]);
+    await inop;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['a1']);
+    // Only player-controlled deck left with landing_in_progress=true does not stall AI landings.
+    const playerDeck=nextReply();
+    advance(90,[cvPlayer,jet('b1'),jet('b2')],[{sequence:++evSeq,kind:'own_aircraft_landed',actor_id:'a2',simulation_s:90}]);
+    await playerDeck;
+    assert.deepEqual(JSON.parse(prompts.at(-1)!.split('\n')[1]).triggering_events.map((e:Row)=>e.actor_id),['a2']);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+
+  // MissionEvents unit check: landedOwner is not recorded for 'Player' and is cleared when a group dissolves.
+  const events=new MissionEvents();
+  events.setOwners({p1:'CAP',u1:'Player'});
+  const f1={session_id:'link',scene_generation:1,simulation_s:1,snapshot_sequence:1,contacts:[],own_units:[{actor_id:'p1'},{actor_id:'u1',player_controlled:true}]};
+  events.observe(f1,true);
+  events.observe({...f1,simulation_s:2,snapshot_sequence:2,own_units:[],battlefield_events:[
+    {sequence:1,kind:'own_aircraft_landed',actor_id:'p1',simulation_s:2},
+    {sequence:2,kind:'own_aircraft_landed',actor_id:'u1',simulation_s:2},
+  ]},true);
+  assert.deepEqual(events.pending(0,()=>false,false,undefined,'CAP').immediate.map(e=>e.actor_id),['p1']);
+  assert.deepEqual(events.pending(0,()=>false,false,undefined,'Player').immediate,[]);
+  // Dissolving CAP clears landedOwner so a recreated group reusing the name 'CAP' never inherits stale landings.
+  events.setOwners({});
+  events.setOwners({p2:'CAP'});
+  assert.deepEqual(events.pending(0,id=>id==='p2',false,undefined,'CAP').immediate,[]);
 });

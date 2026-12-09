@@ -9,7 +9,7 @@ import {distanceNmi,validPoint} from './point-ref.ts';
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;skipOwner?:string;plannedActors?:string[];loopStep?:boolean;salvoRepeat?:boolean};
+type Routing={actors?:string[];theater?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;landedOwner?:string;skipOwner?:string;plannedActors?:string[];loopStep?:boolean;salvoRepeat?:boolean};
 type Alert=Routing & {event:MissionEvent};
 type Warning={key:string;deferredFor?:string|null};
 type LandWarningState={active:boolean;lastAt:number;lastDist:number};
@@ -77,6 +77,7 @@ export class MissionEvents {
       if(this.owners[id])changed.add(this.owners[id]);if(next[id])changed.add(next[id]);
     }
     if(changed.size){this.bubbles.retainOwners(next,changed);
+      const active=new Set(Object.values(next));
       this.alerts=this.alerts.flatMap(a=>{
         const warning=this.warnings.get(a.event),actor=a.event.actor_id;
         if(warning&&next[actor]!==this.owners[actor]){
@@ -85,11 +86,11 @@ export class MissionEvents {
             this.heardWarnings.add(a.event);
           else warning.deferredFor=undefined;
         }
-        if(!a.owner||!changed.has(a.owner))return [a];
-        const event=retainContactEvidence(a.event,id=>next[id]===a.owner);
-        return event?[{...a,event}]:[];
+        const cleaned=a.landedOwner&&!active.has(a.landedOwner)?{...a,landedOwner:undefined}:a;
+        if(!cleaned.owner||!changed.has(cleaned.owner))return [cleaned];
+        const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
+        return event?[{...cleaned,event}]:[];
       });
-      const active=new Set(Object.values(next));
       for(const owner of this.taskEvictions.keys())if(!active.has(owner))this.taskEvictions.delete(owner);
     }
     this.owners=next;
@@ -193,7 +194,7 @@ export class MissionEvents {
       if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
-      else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}}
+      else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}if(a.landedOwner&&a.landedOwner!=='Player'&&Object.values(this.owners).includes(a.landedOwner))this.taskEvictions.set(a.landedOwner,a.id);}
       else this.allTasksEviction=a.id;
     }
   }
@@ -384,9 +385,12 @@ export class MissionEvents {
       }
       else if(localEvents.has(event.kind)){
         // Theater's event-only notice may arrive after recovery removes the aircraft.
-        const name=event.kind==='own_aircraft_landed'?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??
+        const landed=event.kind==='own_aircraft_landed';
+        const name=landed?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??
           before?.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name):undefined;
-        add(name?{...event,name}:event,{actors:[event.actor_id].filter(Boolean),theater:strategicEvents.has(event.kind)});
+        const rawOwner=landed&&typeof event.actor_id==='string'?this.owners[event.actor_id]:undefined;
+        const landedOwner=rawOwner&&rawOwner!=='Player'?rawOwner:undefined;
+        add(name?{...event,name}:event,{actors:[event.actor_id].filter(Boolean),theater:strategicEvents.has(event.kind),...(landedOwner?{landedOwner}:{})});
       }
     }
     if(same&&enabled&&this.pendingIntercepts.size){
@@ -425,7 +429,7 @@ export class MissionEvents {
       const warning=isThreatWarning(a.event);
       if(warning?this.heardWarnings.has(a.event):a.id<=cursor)continue;
       if(theater&&a.taskOnly||a.owner&&a.owner!==owner||a.skipOwner&&a.skipOwner===owner)continue;
-      const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns);
+      const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns)||(owner!==undefined&&a.landedOwner===owner);
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){
