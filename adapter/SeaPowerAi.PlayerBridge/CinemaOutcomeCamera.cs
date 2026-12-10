@@ -14,7 +14,7 @@ internal sealed class CinemaOutcomeCamera
         internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest,GroundClearance=float.NaN,GroundClosing;
         internal bool Offered,TerminalOffered,Sampled,Terminal;
     }
-    private readonly Round?[] slots=new Round?[16];private int next;
+    private readonly Round?[] slots=new Round?[64];private int next;
     private Round? following,planted;
     private readonly CinemaOutcomeHold hold=new CinemaOutcomeHold();
     private readonly CinemaEyeMotion motion;private CinemaBrake brake;
@@ -22,12 +22,33 @@ internal sealed class CinemaOutcomeCamera
     internal CinemaOutcomeCamera(CinemaEyeMotion motion){this.motion=motion;}
     internal string Description {get;private set;}="";
     internal bool Shooting=>hold.Active;
+    internal bool ShootingAntiSurface=>hold.Active&&planted!=null&&IsAntiSurface(planted.Weapon,planted.Partner);
     internal bool Following(WeaponBase w)=>following!=null&&ReferenceEquals(following.Weapon,w);
+    internal static bool IsAntiSurface(WeaponBase w,ObjectBase? partner){
+        if(w is Torpedo or Bomb)return true;
+        if(w is not Missile)return false;
+        if(partner!=null&&!partner.IsDespawned)return partner is Vessel or LandUnit;
+        return w._ap!=null&&(w._ap._targetType==Ammunition.Target.ASuW||w._ap._hasLandAttackGuidance);
+    }
+    private static bool IsAntiMissile(WeaponBase w,ObjectBase? partner)=>w is Missile&&partner is WeaponBase;
     internal void Released(WeaponBase w){for(int i=0;i<slots.Length;i++)if(slots[i]!=null&&ReferenceEquals(slots[i]!.Weapon,w)){
         if(slots[i]==following)following=null;if(slots[i]==planted)hold.End();slots[i]=null;}}
     internal void Remember(WeaponBase w,string id,string launcher,bool onAir,bool terminal=false){
         Round? r=null;foreach(var slot in slots)if(slot!=null&&ReferenceEquals(w,slot.Weapon)&&slot.Id==id){r=slot;break;}
-        if(r==null){r=new Round{Weapon=w,Id=id,Launcher=launcher};if(following!=null&&slots[next]==following)next=(next+1)%slots.Length;slots[next]=r;next=(next+1)%slots.Length;}
+        if(r==null){
+            int free=-1,nonSurface=-1;
+            for(int i=0;i<slots.Length;i++){
+                int idx=(next+i)%slots.Length;var slot=slots[idx];
+                if(slot==null||!Valid(slot.Weapon)){free=idx;break;}
+                if(nonSurface<0&&slot!=following&&slot!=planted&&!IsAntiSurface(slot.Weapon,slot.Partner??slot.Weapon.CurrentIntendedTargetObject))nonSurface=idx;
+            }
+            if(free<0&&nonSurface<0&&!onAir&&!IsAntiSurface(w,w.CurrentIntendedTargetObject))return;
+            int pick=free>=0?free:nonSurface>=0?nonSurface:next;
+            if(pick==next&&(slots[pick]==following||slots[pick]==planted)){
+                for(int i=1;i<slots.Length;i++){int idx=(next+i)%slots.Length;if(slots[idx]!=following&&slots[idx]!=planted){pick=idx;break;}}
+            }
+            r=new Round{Weapon=w,Id=id,Launcher=launcher};slots[pick]=r;next=(pick+1)%slots.Length;
+        }
         if(onAir){following=r;r.Terminal=terminal;r.Closest=float.PositiveInfinity;}
     }
     internal void Leave(){following=planted=null;hold.Clear();brake=default;needsPlant=false;continueEye=false;}
@@ -79,11 +100,22 @@ internal sealed class CinemaOutcomeCamera
                     else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
             if(!hold.Active&&ReadyInWater(current.Weapon)&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
+        bool hasInboundAsm=following!=null&&Valid(following.Weapon)&&following.Weapon is Missile&&IsAntiSurface(following.Weapon,following.Partner)||
+            hold.Active&&planted!=null&&Valid(planted.Weapon)&&planted.Weapon is Missile&&IsAntiSurface(planted.Weapon,planted.Partner);
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
-            if(r==following||r.Offered||!ReadyInWater(r.Weapon))continue;Sample(r);
-            if(!r.TerminalOffered&&r.Weapon is Missile or Torpedo&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
-                CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,7.5f)){r.TerminalOffered=true;cue("terminal-ready",r.Id,r.Launcher);}
-            if(Near(r,2.4f)){r.Offered=true;cue("outcome-ready",r.Id,r.Launcher);}}
+            if(r==following||!ReadyInWater(r.Weapon))continue;Sample(r);
+            if(!hasInboundAsm&&r.Weapon is Missile&&IsAntiSurface(r.Weapon,r.Partner)&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
+                CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,22f))hasInboundAsm=true;}
+        for(int pass=0;pass<2;pass++){
+            bool surfacePass=pass==0;
+            for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null||r==following||r.Offered||!ReadyInWater(r.Weapon))continue;
+                bool surface=IsAntiSurface(r.Weapon,r.Partner);
+                if(surface!=surfacePass)continue;
+                if(hasInboundAsm&&IsAntiMissile(r.Weapon,r.Partner))continue;
+                if(!r.TerminalOffered&&r.Weapon is Missile or Torpedo&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
+                    CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,7.5f)){r.TerminalOffered=true;cue("terminal-ready",r.Id,r.Launcher);}
+                if(Near(r,2.4f)){r.Offered=true;cue("outcome-ready",r.Id,r.Launcher);}}
+        }
     }
     internal void Ending(WeaponBase w,CameraManager cam){
         if(planted!=null&&ReferenceEquals(planted.Weapon,w)){

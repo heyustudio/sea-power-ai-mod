@@ -183,7 +183,9 @@ internal sealed class CinemaCamera
                 var other=ev.ShotId??(ev.DeckActorId!=null?(entry.Opposing?"opp:"+ev.DeckActorId:ev.DeckActorId):"");
                 link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:other);}}
         outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
-        if(outcome.Shooting&&state.Shot is CinemaLink.Shot focusInterrupt&&focusInterrupt.Id!=consumed&&(focusInterrupt.Focus||focusInterrupt.Reason=="focus"))outcome.Leave();
+        if(outcome.Shooting&&state.Shot is CinemaLink.Shot interrupt&&interrupt.Id!=consumed&&
+            (interrupt.Focus||interrupt.Reason=="focus"||now-cut>=1.25f&&!outcome.ShootingAntiSurface&&interrupt.Reason=="weapon-terminal"&&
+            ResolveWeapon(interrupt.Subject) is WeaponBase nextWeapon&&CinemaOutcomeCamera.IsAntiSurface(nextWeapon,nextWeapon.CurrentIntendedTargetObject)))outcome.Leave();
         if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}
             var pending=state.Shot;if(pending?.Id!=deferredId){deferredId=pending?.Id??0;deferredAge=0;}else deferredAge+=Time.unscaledDeltaTime;
             pan.Set(default);outcome.Render(cam,rp,lens,pan,Time.unscaledDeltaTime,witnessReceipt);
