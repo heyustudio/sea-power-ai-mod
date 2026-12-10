@@ -270,10 +270,11 @@ function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:En
   return evidence;
 }
 
-function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string,Row>,c:Row){
+function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string,Row>,s:Row,c:Row,readSpeed?:ReadContactSpeed){
   if(!prior||prior.affiliation!==3||prior.details?.reported_type!==c.details?.reported_type)return false;
   const p=freshFix(prior);if(!p)return false;
   const role=plotRoles[c.details.reported_type];
+  const fallbackSpeed=contactSpeed(s,c,readSpeed);
   for(const reason of reasons){
     for(const pair of reason.own_weapons??[]){
       const u=previousUnits.get(pair.actor_id);if(!u)continue;
@@ -284,7 +285,8 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
       const u=previousUnits.get(id);if(!u||!validPoint(u.position))continue;
       if(reason.kind==='closing_threat'){
         const prevM=member(u);
-        const prevRings=proximityRings(prevM,prior.details?.reported_type,!prevM.reach.get(role),prior.reported_motion?.speed_knots);
+        const prevSpeed=typeof prior.reported_motion?.speed_knots==='number'&&Number.isFinite(prior.reported_motion.speed_knots)?prior.reported_motion.speed_knots:fallbackSpeed;
+        const prevRings=proximityRings(prevM,prior.details?.reported_type,!prevM.reach.get(role),prevSpeed);
         const threshold=reason.tier==='inner'?prevRings?.inner:prevRings?.outer;
         if(positive(threshold)&&distanceNmi(u.position,p)>threshold)return true;
         continue;
@@ -453,10 +455,11 @@ export class ContactBubbles {
           if(last!==undefined&&at>=last&&at-last<cooldown)closingDeferred=true;
           else byBucket.set(bucket,at);
         }
+        const closingOnlyDeferred=Boolean(closingReason&&closingDeferred&&reasons.length===0);
         if(closingReason&&(!closingDeferred||reasons.length===0))reasons.push(closingReason);
 
         if(reasons.length){
-          const change=affiliationChanges.get(id)??(crossedRange(reasons,prior,previousUnits,c)?'entered_range':'newly_relevant');
+          const change=affiliationChanges.get(id)??(crossedRange(reasons,prior,previousUnits,s,c,readSpeed)?'entered_range':'newly_relevant');
           const ranged=reasons.some(r=>r.kind==='potential_target'||r.kind==='potential_threat');
           let salvoRepeat=false;
           // Coalesce staggered missile-salvo potential_target wakes per task group and ~30 nmi cell.
@@ -466,7 +469,7 @@ export class ContactBubbles {
             const last=byCell.get(cell);
             if(last!==undefined&&at>=last&&at-last<salvoCooldownSimS)salvoRepeat=true;
             else byCell.set(cell,at);
-          }else if(closingDeferred&&reasons.length===1){
+          }else if(closingOnlyDeferred){
             salvoRepeat=true;
           }
           emit({...plotEvent('contact_became_relevant',s,c,readSpeed),change,...(ranged?{range_factor:factor}:{}),reasons},owner,salvoRepeat,c);
