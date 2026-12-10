@@ -630,12 +630,12 @@ test('rollout completion never cuts back to the aircraft after the director has 
 });
 test('short finals rotate across acquired aircraft, keeping the deck camera on carriers and rollout in the same shot',()=>{
   for(const kind of [1,5]){const s=frame(),e=new FilmEditor();s.own_units[0].kind=kind;
-    for(const id of ['b','c','d','rejected'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
+    for(const id of ['b','c','d','e','rejected'])s.own_units.push({actor_id:id,kind:3});e.applied(e.observe(s,0)!.id,0);
     const first=e.detail('ship','short-final','rejected',5)!;e.unavailable(first.id,'rejected',5,true);
-    const moves=[];for(const [i,id] of ['air','b','c','d'].entries()){
+    const moves=[];for(const [i,id] of ['air','b','c','d','e'].entries()){
       const t=10+10*i,shot=e.detail('ship','short-final',id,t)!;assert.deepEqual([shot.subject,shot.other],[id,'ship']);moves.push(shot.move);
       e.applied(shot.id,t);assert.equal(e.native(id,'landing',t+2,i+1,'ship'),undefined);
-    }assert.deepEqual(moves,['air-landing','fly-by','approach-left','air-landing']);
+    }assert.deepEqual(moves,['air-landing','pass','approach-left','fly-by','air-landing']);
   }
 });
 test('legacy settings restore only the camera switch; chat has no director listener or output',async()=>{
@@ -897,15 +897,16 @@ test('takeoff and approach non-mount moves resolve at 13s and landing lookbacks 
   const heloApp=a.detail('ship','short-final','helo',10)!;assert.equal(heloApp.move,'pair');a.applied(heloApp.id,10);
   assert.equal(a.sceneDeadline,23);assert.ok(a.expire(23),'helo approach pair resolves at 13s');
   // Landing lookbacks are rare inserts across many approaches, not 1-in-3.
-  let mounts=0,flybys=0,landings=0;
+  let mounts=0,passes=0,landings=0;
   for(let i=0;i<30;i++){
     const le=new FilmEditor(),ls=frame();ls.session_id=`land-${i}`;ls.own_units[1]={...ls.own_units[1],speed_knots:130};
     le.applied(le.observe(ls,0)!.id,0);
     const shot=le.detail('ship','short-final','air',150)!;
-    if(shot.move==='air-mount-aft')mounts++;else if(shot.move==='fly-by')flybys++;else if(shot.move==='air-landing')landings++;
+    if(shot.move==='air-mount-aft')mounts++;else if(shot.move==='pass')passes++;else if(shot.move==='air-landing')landings++;
   }
   assert.ok(mounts>0&&mounts<=8,`landing air-mount-aft should be rare (got ${mounts}/30)`);
   assert.ok(landings>=20,'close chase remains primary on first landings');
+  assert.equal(passes,0,'first landing take starts with close chase before rotating to pass');
 });
 test('air-dropped parachute torpedoes wait until submerged for weapon-terminal and deep sub losses skip blank ocean',()=>{
   const s=frame(),e=new FilmEditor();
@@ -1149,4 +1150,84 @@ test('broadcast mode persists scope, preserves it on F6 toggle, and routes oppos
     const saved=JSON.parse(await readFile(join(dir,'cinematic.json'),'utf8'));
     assert.deepEqual(saved,{enabled:true,scope:'both'});
   }finally{socket?.destroy();await cinema.close();await rm(dir,{recursive:true,force:true});}
+});
+test('broadcast missile strikes prioritize anti-surface missiles over defending SAMs and preempt SAM holds',()=>{
+  const shipContact=(track_id:string,lat:number,lon:number):Row=>({
+    track_id,affiliation:3,location_kind:1,position_estimate:{latitude_deg:lat,longitude_deg:lon},
+    details:{track_state:1,identification:3,reported_type:'surface'},classification:{label:'Kirov'},
+  });
+  const missileContact=(track_id:string,lat:number,lon:number):Row=>({
+    track_id,affiliation:3,location_kind:1,position_estimate:{latitude_deg:lat,longitude_deg:lon},
+    details:{track_state:1,identification:3,reported_type:'missile',reported_height_ft:60},classification:{label:'ASM'},
+  });
+  const airContact=(track_id:string,lat:number,lon:number):Row=>({
+    track_id,affiliation:3,location_kind:1,position_estimate:{latitude_deg:lat,longitude_deg:lon},
+    details:{track_state:1,identification:3,reported_type:'aircraft',reported_height_ft:10000},classification:{label:'Tu-22M'},
+  });
+  const blue=(seq:number,sim:number,weapons:Row[],contacts:Row[]):Row=>({
+    session_id:'1'.repeat(32),scene_generation:1,snapshot_sequence:seq,simulation_s:sim,simulation_rate:1,
+    own_units:[{actor_id:'actor-1',kind:1,identity:{class_label:'Spruance',display_name:'USS Spruance'},speed_knots:20,position:{latitude_deg:1,longitude_deg:2},tactical_state:{is_leader:true}}],
+    contacts,own_weapons_in_flight:weapons,battlefield_events:[],
+  });
+  const red=(seq:number,sim:number,weapons:Row[],contacts:Row[]):Row=>({
+    session_id:'2'.repeat(32),scene_generation:1,snapshot_sequence:seq,simulation_s:sim,simulation_rate:1,
+    own_units:[{actor_id:'actor-1',kind:1,identity:{class_label:'Kirov',display_name:'Kirov'},speed_knots:20,position:{latitude_deg:2,longitude_deg:3},tactical_state:{is_leader:true}}],
+    contacts,own_weapons_in_flight:weapons,battlefield_events:[],
+  });
+
+  // 1. While an ASM is within 22s of a surface ship, defending SAMs targeting that incoming missile
+  // must not steal weapon-terminal before the ASM reaches its own 7.5s terminal window.
+  const e=new FilmEditor();
+  const b0=blue(1,10,[],[shipContact('track-1',2,3)]);
+  const r0=red(1,10,[],[missileContact('track-9',1.96,3)]);
+  e.applied(e.observe(b0,0,undefined,r0)!.id,0);
+  // Blue ASM 15s out (~0.045 deg -> 0.042 deg in 1s => ~14s remaining).
+  // Red SAM 3s from intercepting the ASM (~0.015 deg -> 0.010 deg in 1s => 2s remaining).
+  const asm1=(lat:number)=>({shot_id:'shot-101',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-1',position:{latitude_deg:lat,longitude_deg:3},height_m:20});
+  const sam1=(lat:number)=>({shot_id:'shot-201',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-9',position:{latitude_deg:lat,longitude_deg:3},height_m:20});
+  e.observe(blue(2,11,[asm1(1.955)],[shipContact('track-1',2,3)]),10,undefined,red(2,11,[sam1(1.970)],[missileContact('track-9',1.955,3)]));
+  const mid=e.observe(blue(3,12,[asm1(1.958)],[shipContact('track-1',2,3)]),11,undefined,red(3,12,[sam1(1.965)],[missileContact('track-9',1.958,3)]));
+  assert.equal(mid,undefined,'anti-missile SAM must not steal terminal camera while an ASM is within 22s of impact');
+  // Even a direct bridge terminal-ready cue for the defending SAM is suppressed during the inbound ASM phase.
+  assert.equal(e.detail('shot-201','terminal-ready','opp:actor-1',11.2),undefined,'bridge terminal-ready for defending SAM yields to inbound ASM');
+  // Once the ASM reaches <= 7.5s (0.018 deg remaining at 0.003 deg/s => 6s), ASM wins weapon-terminal cleanly.
+  const asmTerm=e.observe(blue(4,13,[asm1(1.982)],[shipContact('track-1',2,3)]),12,undefined,red(4,13,[sam1(1.984)],[missileContact('track-9',1.982,3)]))!;
+  assert.deepEqual([asmTerm.subject,asmTerm.reason,asmTerm.other],['shot-101','weapon-terminal','actor-1']);
+  e.applied(asmTerm.id,12);
+  // A second ASM must not interrupt the already-active ASM terminal hold.
+  const asm2={shot_id:'shot-102',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-1',position:{latitude_deg:1.985,longitude_deg:3},height_m:20};
+  e.observe(blue(5,14,[asm1(1.985),asm2],[shipContact('track-1',2,3)]),13,undefined,red(5,14,[],[]));
+  assert.equal(e.detail('shot-102','terminal-ready','actor-1',13.5),undefined,'second ASM must not break an active ASM terminal hold');
+
+  // 2. If the camera is already holding a SAM terminal chase (or its post-crossing witness hold),
+  // an anti-surface missile entering weapon-terminal preempts it immediately.
+  for(const inWitness of [false,true]){
+    const e2=new FilmEditor();
+    const samAir=(lat:number)=>({shot_id:'shot-202',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-air',position:{latitude_deg:lat,longitude_deg:3},height_m:1000});
+    e2.applied(e2.observe(blue(1,10,[],[shipContact('track-1',2,3)]),0,undefined,red(1,10,[],[airContact('track-air',1.95,3)]))!.id,0);
+    // First, no ASM is inbound yet: the SAM vs aircraft wins weapon-terminal normally.
+    e2.observe(blue(2,11,[],[shipContact('track-1',2,3)]),5,undefined,red(2,11,[samAir(1.98)],[airContact('track-air',1.95,3)]));
+    const samShot=e2.observe(blue(3,12,[],[shipContact('track-1',2,3)]),6,undefined,red(3,12,[samAir(1.97)],[airContact('track-air',1.95,3)]))!;
+    assert.deepEqual([samShot.subject,samShot.reason],['shot-202','weapon-terminal']);
+    e2.applied(samShot.id,6);
+    if(inWitness)e2.witness(samShot.id,'shot-202',7,false);
+    // Now an ASM enters its terminal phase: it preempts both the SAM terminal hold and its witness hold.
+    e2.observe(blue(4,13,[asm1(1.985)],[shipContact('track-1',2,3)]),8,undefined,red(4,13,[samAir(1.96)],[airContact('track-air',1.95,3)]));
+    const preempt=e2.observe(blue(5,14,[asm1(1.992)],[shipContact('track-1',2,3)]),9,undefined,red(5,14,[samAir(1.955)],[airContact('track-air',1.95,3)]))!;
+    assert.deepEqual([preempt.subject,preempt.reason],['shot-101','weapon-terminal'],inWitness?'ASM preempts SAM witness hold':'ASM preempts SAM terminal hold');
+  }
+
+  // 3. Even when a SAM is exact-matched to the launcher currently on air, a competing ASM still outscores it.
+  const e3=new FilmEditor();
+  e3.applied(e3.observe(blue(1,10,[],[shipContact('track-1',2,3)]),0,undefined,red(1,10,[],[airContact('track-air',1.95,3)]))!.id,0);
+  const redLaunch=e3.detail('opp:actor-1','missile-release','shot-203',5)!;
+  e3.applied(redLaunch.id,5);
+  const sam3={shot_id:'shot-203',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-air',position:{latitude_deg:1.96,longitude_deg:3},height_m:1000};
+  e3.observe(blue(2,11,[asm1(1.99)],[shipContact('track-1',2,3)]),6,undefined,red(2,11,[sam3],[airContact('track-air',1.95,3)]));
+  e3.collect(()=>{
+    e3.detail('shot-203','terminal-ready','opp:actor-1',7.5);
+    e3.detail('shot-101','terminal-ready','actor-1',7.5);
+  });
+  const won=e3.expire(7.5)!;
+  assert.deepEqual([won.subject,won.reason],['shot-101','weapon-terminal'],'ASM beats exact-matched SAM in simultaneous terminal competition');
 });

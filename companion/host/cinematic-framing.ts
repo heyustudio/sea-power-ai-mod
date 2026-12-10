@@ -3,7 +3,7 @@ import {isWeaponChase,motionSeed,type FilmBeat,type Move} from '../shared/cinema
 export type Profile='surface'|'air'|'helo'|'sub'|'fixed';
 type Seen=Move|'aftermath';
 export const departures=['departure-right','pass','air-mount-aft','departure-quarter'] as const;
-export const arrivals=['air-landing','fly-by','approach-left'] as const;
+export const arrivals=['air-landing','pass','approach-left','fly-by'] as const;
 export const airLaunches=['air-profile','air-launch-wide','air-profile','air-release','air-maneuver'] as const;
 const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-profile','fly-by','air-wide','air-portrait','overhead','wingman','underside'],helo:['air-profile','air-portrait'],sub:['orbit','sub-silhouette','tracking'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
@@ -43,7 +43,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
     history=history.map(m=>isWeaponChase(m)?chase:m); // Keep the separate pass in rotation.
   }
   else if(air&&reason==='takeoff'){const i=take%departures.length;choices=[...departures.slice(i),...departures.slice(0,i)];}
-  else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)];}
+  else if(air&&reason==='approach'){const i=take%arrivals.length;choices=[...arrivals.slice(i),...arrivals.slice(0,i)];history=history.slice(0,1);}
   else if((air||helo)&&reason==='launch'){
     const move=airLaunches[take%airLaunches.length];return helo&&move==='air-maneuver'?'air-release':move;
   }
