@@ -121,6 +121,10 @@ export class MissionEvents {
           const kept=cleaned.fallbackOwners.filter(o=>active.has(o));
           cleaned={...cleaned,fallbackOwners:kept.length?kept:undefined};
         }
+        if(cleaned.theaterOnly&&cleaned.event.kind==='contact_became_relevant'){
+          const event=retainContactEvidence(cleaned.event,id=>next[id]===undefined);
+          return event?[{...cleaned,event}]:[];
+        }
         if(!cleaned.owner||!changed.has(cleaned.owner))return [cleaned];
         const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
         return event?[{...cleaned,event}]:[];
@@ -362,7 +366,10 @@ export class MissionEvents {
           add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       }
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
-      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner,salvoRepeat)=>add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})}));
+      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner,salvoRepeat)=>
+        owner===undefined
+          ?add(event,{theater:true,theaterOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})})
+          :add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})}));
       for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
@@ -428,7 +435,11 @@ export class MissionEvents {
         const present=new Set(s.own_units.map((u:Row)=>u.actor_id));
         for(const id of this.landWarnings.keys())if(!present.has(id))this.landWarnings.delete(id);
       }
-    }else for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
+    }else{
+      for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
+      this.bubbles.seedOwner(s,undefined,this.owners);
+      for(const owner of new Set(Object.values(this.owners)))if(owner&&owner!=='Player')this.bubbles.seedOwner(s,owner,this.owners);
+    }
     const presentPending=new Set<string>();
     for(const u of s.own_units??[]){
       if(u.player_controlled===true||u.tactical_state?.damage_state==='destroyed')continue;
