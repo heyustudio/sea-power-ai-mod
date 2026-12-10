@@ -143,12 +143,18 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     ...(roster?{formation_roster:roster}:{}),...(routeId?{target_task_id:routeId}:{})};
 }
 
-export function wakeOnArrivalPoints(s:Row,a:RoutePlan):Point[]{
-  const points:Point[]=[];
+export function plannedRouteLegs(s:Row,a:RoutePlan):{point:Point;wake:boolean}[]{
+  const legs:{point:Point;wake:boolean}[]=[];
   for(const entry of a.legs){
-    if('sonobuoy_line' in entry||entry.wake_on_arrival!==true)continue;
-    const p=resolvePoint(s,entry.point);
-    if(p)points.push(p);
+    if('sonobuoy_line' in entry){
+      const from=resolvePoint(s,entry.sonobuoy_line.start),to=resolvePoint(s,entry.sonobuoy_line.end);
+      if(!from||!to)continue;
+      const drops=sonobuoyDropPoints(from,to,entry.sonobuoy_line.spacing_nmi,8-legs.length-1);
+      legs.push({point:from,wake:false},...drops.map(point=>({point,wake:false})));
+    }else{
+      const p=resolvePoint(s,entry.point);
+      if(p)legs.push({point:p,wake:entry.wake_on_arrival===true&&!entry.attack});
+    }
   }
-  return points;
+  return legs;
 }

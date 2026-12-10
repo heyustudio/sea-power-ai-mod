@@ -40,7 +40,7 @@ import {analysisJobs,restoreAnalysisWorkers,workerOwner} from './analysis-worker
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isGroundedAircraft,isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
-import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput,wakeOnArrivalPoints} from './native-route.ts';
+import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput,plannedRouteLegs} from './native-route.ts';
 import {resolveProfile,taskRoles,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {simulationPausedMessage,type LiveSession} from './live.ts';
@@ -582,10 +582,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
     }
     const owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const readyDeckIds=new Set(triggers.filter(e=>e.kind==='deck_group_ready'&&typeof e.deck_actor_id==='string').map(e=>e.deck_actor_id as string));
     const cursor=cursors.get(recipientId),scopeKey=readScopeKey(s);
-    // Event context keeps flight decks summarized and omits unchanged static schemas already in the conversation's baseline.
+    // Event context keeps flight decks summarized (except decks waking via deck_group_ready) and omits unchanged static schemas already in the conversation's baseline.
     const units=Object.fromEntries(activeUnitList.map(raw=>{
-      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,true),owners);
+      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,!readyDeckIds.has(raw.actor_id)),owners);
       return [raw.actor_id,compactEventUnit(full,cursor?.knownUnit(scopeKey,raw.actor_id))];
     }));
     const relevantContacts=trackIds.size?(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id)):[];
@@ -745,12 +746,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const taskMessage=defineTool({name:'send_message',description:'Message Theater only when it needs to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—Theater already sees the shared plot and events. Check your pending messages before repeating a request.',parameters:obj(messageFields),replay:'unsafe',execute:executeMessage});
   const liveActorIds=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
   const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,(name,linkId)=>{
-    const s=fresh(),wakePoints=wakeOnArrivalPoints(s,a);
-    const activeLegPoint=s.own_units.find((u:Row)=>u.actor_id===a.actor_id)?.native_route?.[0]?.point;
-    return live.issueMovement(session,a.actor_id,name,linkId,randomUUID(),routeCommand(s,a,formationMembers(s,a.actor_id))).then(receipt=>{
-      if(receipt.stage<9)missionEvents.setWaypointWakes(a.actor_id,wakePoints,a.keep_active_leg===true,activeLegPoint,typeof receipt.task_id==='string'?receipt.task_id:undefined);
-      return receipt;
-    });
+    const s=fresh(),body=routeCommand(s,a,formationMembers(s,a.actor_id)),wakeLegs=plannedRouteLegs(s,a);
+    const prevWakes=missionEvents.snapshotWaypointWakes(a.actor_id);
+    missionEvents.setWaypointWakes(a.actor_id,wakeLegs,a.keep_active_leg===true,body.target_task_id);
+    try{
+      return live.issueMovement(session,a.actor_id,name,linkId,randomUUID(),body).then(receipt=>{
+        if(receipt.stage===3||receipt.stage===4||receipt.stage===8)missionEvents.confirmWaypointWakes(a.actor_id,typeof receipt.task_id==='string'?receipt.task_id:undefined);
+        else missionEvents.restoreWaypointWakes(a.actor_id,prevWakes);
+        return receipt;
+      },error=>{missionEvents.restoreWaypointWakes(a.actor_id,prevWakes);throw error;});
+    }catch(error){missionEvents.restoreWaypointWakes(a.actor_id,prevWakes);throw error;}
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
     for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);lastUnitEventSeq.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
@@ -865,7 +870,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const owned=unit?.owned_tasks?.find((t:Row)=>t.kind===1);
       if(!owned)throw Error('Unit has no active commander route to release');
       return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:3,target_task_id:owned.task_id}).then(receipt=>{
-        if(receipt.stage<9)missionEvents.clearWaypointWakes(action.actor_id);
+        if(receipt.stage===9)missionEvents.clearWaypointWakes(action.actor_id);
         return receipt;
       });
     });
@@ -873,12 +878,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'refuel-aircraft',setting_value:'start',target_actor_id:action.tanker_id}));
     if(action.op==='cancel_rtb')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>live.cancelRtb(session,action.actor_id,name,linkId));
     if(action.op==='return_to_base'||action.op==='return_to_station')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>
-      action.op==='return_to_base'
-        ?live.returnToBase(session,action.actor_id,name,linkId,action.base_actor_id,action.speed).then(receipt=>{
-          if(receipt.stage<9)missionEvents.clearWaypointWakes(action.actor_id);
-          return receipt;
-        })
-        :live.returnToStation(session,action.actor_id,name,linkId));
+      (action.op==='return_to_base'
+        ?live.returnToBase(session,action.actor_id,name,linkId,action.base_actor_id,action.speed)
+        :live.returnToStation(session,action.actor_id,name,linkId)).then(receipt=>{
+        if(receipt.stage===8)missionEvents.clearWaypointWakes(action.actor_id);
+        return receipt;
+      }));
     if(action.op==='release_engagement')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>{
       const unit=fresh().own_units.find((u:Row)=>u.actor_id===action.actor_id);
       const engagements=(unit?.owned_tasks??[]).filter((t:Row)=>t.kind===5);

@@ -11,11 +11,13 @@ import {distanceNmi,validPoint,type Point} from './point-ref.ts';
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;theaterOnly?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;landedOwner?:string;skipOwner?:string;plannedActors?:string[];loopStep?:boolean;wakeRequested?:boolean;salvoRepeat?:boolean};
+type Routing={actors?:string[];theater?:boolean;theaterOnly?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;landedOwner?:string;fallbackOwners?:string[];skipOwner?:string;plannedActors?:string[];loopStep?:boolean;wakeRequested?:boolean;salvoRepeat?:boolean};
 type Alert=Routing & {event:MissionEvent};
 type Warning={key:string;deferredFor?:string|null};
 type LandWarningState={active:boolean;lastAt:number;lastDist:number};
-type ActiveSalvo={owner?:string;weapon_name:string;shots:Set<string>;activeShots:Set<string>;hitShots:Set<string>;interceptedShots:Set<string>;destroyedTracks:Set<string>;launcher_ids:string[];track_ids:string[];last_s:number};
+type WaypointWakeLeg={point:Point;wake:boolean};
+export type WaypointWakeSnapshot={taskId?:string;legs:WaypointWakeLeg[]}|undefined;
+type ActiveSalvo={owner?:string;weapon_name:string;shots:Set<string>;shotLaunchers:Map<string,string>;activeShots:Set<string>;hitShots:Set<string>;interceptedShots:Set<string>;destroyedTracks:Set<string>;launcher_ids:string[];track_ids:string[];last_s:number;earlyInterceptFlushed:boolean;emptySinceSeq?:number;emptySinceAt?:number};
 const localEvents=new Set(['own_unit_hit','own_unit_destroyed','own_aircraft_took_off','own_aircraft_landed','final_waypoint_reached','waypoint_finished_unconfirmed']);
 const routeEvents=new Set(['waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 const strategicEvents=new Set(['own_unit_destroyed','own_aircraft_landed']);
@@ -46,10 +48,12 @@ const isBingoFuel=(u:Row)=>/^bingofuel$/i.test(String(u.platform_controls?.activ
 
 function isOffensiveSalvoWeapon(w:Row,targetType?:string){
   if(targetType==='missile'||targetType==='torpedo'||targetType==='aircraft'||targetType==='helicopter')return false;
+  const label=typeof w.weapon_type==='string'?w.weapon_type:'';
+  if(/\b(?:projectile|shell|gun|ciws|cannon|autocannon|rocket|sonobuoy|chaff|flare|noisemaker|fuel\s*tank|paratrooper)\b/i.test(label))return false;
   const kind=filmStore(w.weapon_domain,w.weapon_type);
   if(kind==='rocket')return false;
-  if(!kind&&(w.weapon_domain!==undefined||typeof w.weapon_type==='string'))return false;
-  const label=typeof w.weapon_type==='string'?w.weapon_type:'';
+  const offensiveLabel=/\b(?:bomb|lgb|cluster|depth\s*charge|rbu|asroc|mortar|missile|torpedo|asm|ashm|agm|ssm|slcm|alcm|tlam|arm)\b/i.test(label);
+  if(!kind&&!offensiveLabel&&(w.weapon_domain!==undefined||typeof w.weapon_type==='string'))return false;
   if(targetType!=='surface'&&targetType!=='land'&&/\b(?:sam|aam|anti[- ]?air)\b/i.test(label))return false;
   return true;
 }
@@ -100,6 +104,10 @@ export class MissionEvents {
     }
     if(changed.size){this.bubbles.retainOwners(next,changed);
       const active=new Set(Object.values(next));
+      for(const key of this.lastSalvoAt.keys()){
+        const prefix=key.slice(0,key.indexOf(':'));
+        if(prefix&&changed.has(prefix))this.lastSalvoAt.delete(key);
+      }
       this.alerts=this.alerts.flatMap(a=>{
         const warning=this.warnings.get(a.event),actor=a.event.actor_id;
         if(warning&&next[actor]!==this.owners[actor]){
@@ -108,7 +116,11 @@ export class MissionEvents {
             this.heardWarnings.add(a.event);
           else warning.deferredFor=undefined;
         }
-        const cleaned=a.landedOwner&&!active.has(a.landedOwner)?{...a,landedOwner:undefined}:a;
+        let cleaned=a.landedOwner&&!active.has(a.landedOwner)?{...a,landedOwner:undefined}:a;
+        if(cleaned.fallbackOwners?.length){
+          const kept=cleaned.fallbackOwners.filter(o=>active.has(o));
+          cleaned={...cleaned,fallbackOwners:kept.length?kept:undefined};
+        }
         if(!cleaned.owner||!changed.has(cleaned.owner))return [cleaned];
         const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
         return event?[{...cleaned,event}]:[];
@@ -137,21 +149,29 @@ export class MissionEvents {
   private pendingIntercepts=new Map<string,{owner?:string;weapon_name:string;count:number;launcher_ids:string[];track_ids:string[];first_s:number;last_s:number}>();
   private lastInterceptAt=new Map<string,number>();
   private readyDeckGroups=new Set<string>();
-  private waypointWakes=new Map<string,{taskId?:string;points:Point[]}>();
+  private waypointWakes=new Map<string,{taskId?:string;legs:WaypointWakeLeg[]}>();
   private lastBingoAt=new Map<string|undefined,Map<string,number>>();
   private activeSalvos=new Map<string,ActiveSalvo>();
   private shotSalvo=new Map<string,string>();
   private lastSalvoAt=new Map<string,number>();
   seedGroupBubbles(owner:string,s:Row){this.bubbles.seedOwner(s,owner,this.owners);}
-  setWaypointWakes(actorId:string,points:Point[],keepActiveLeg=false,activeLegPoint?:Point,taskId?:string){
+  snapshotWaypointWakes(actorId:string):WaypointWakeSnapshot{
+    const entry=this.waypointWakes.get(actorId);
+    return entry?{taskId:entry.taskId,legs:entry.legs.map(l=>({point:l.point,wake:l.wake}))}:undefined;
+  }
+  restoreWaypointWakes(actorId:string,saved:WaypointWakeSnapshot){
+    if(saved)this.waypointWakes.set(actorId,{taskId:saved.taskId,legs:saved.legs.map(l=>({point:l.point,wake:l.wake}))});
+    else this.waypointWakes.delete(actorId);
+  }
+  confirmWaypointWakes(actorId:string,taskId?:string){
+    const entry=this.waypointWakes.get(actorId);
+    if(entry&&taskId)entry.taskId=taskId;
+  }
+  setWaypointWakes(actorId:string,legs:WaypointWakeLeg[],keepActiveLeg=false,taskId?:string){
     const prev=this.waypointWakes.get(actorId);
-    const kept:Point[]=[];
-    if(keepActiveLeg&&prev&&activeLegPoint&&validPoint(activeLegPoint)){
-      const match=prev.points.find(p=>distanceNmi(p,activeLegPoint)<=waypointWakeMatchNmi);
-      if(match)kept.push(match);
-    }
-    const next=[...kept,...points];
-    if(next.length)this.waypointWakes.set(actorId,{taskId,points:next});
+    const kept=keepActiveLeg&&prev?.legs.length?[prev.legs[0]]:[];
+    const next=[...kept,...legs];
+    if(next.some(l=>l.wake))this.waypointWakes.set(actorId,{taskId:taskId??(keepActiveLeg?prev?.taskId:undefined),legs:next});
     else this.waypointWakes.delete(actorId);
   }
   clearWaypointWakes(actorId:string){this.waypointWakes.delete(actorId);}
@@ -256,7 +276,12 @@ export class MissionEvents {
       if(a.theaterOnly)continue;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
-      else if(a.actors){for(const id of a.actors){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}if(a.landedOwner&&a.landedOwner!=='Player'&&Object.values(this.owners).includes(a.landedOwner))this.taskEvictions.set(a.landedOwner,a.id);}
+      else if(a.actors||a.fallbackOwners){
+        for(const id of a.actors??[]){const owner=this.owners[id];if(owner)this.taskEvictions.set(owner,a.id);}
+        const active=new Set(Object.values(this.owners));
+        if(a.landedOwner&&a.landedOwner!=='Player'&&active.has(a.landedOwner))this.taskEvictions.set(a.landedOwner,a.id);
+        for(const owner of a.fallbackOwners??[])if(owner!=='Player'&&active.has(owner))this.taskEvictions.set(owner,a.id);
+      }
       else this.allTasksEviction=a.id;
     }
   }
@@ -369,8 +394,9 @@ export class MissionEvents {
         if((u.kind===3||u.kind===4)&&u.player_controlled!==true&&u.tactical_state?.damage_state!=='destroyed'&&!isGroundedAircraft(u)&&
           isBingoFuel(u)&&!isBingoFuel(prior)&&!isReturningToBase(prior)){
           const owner=this.owners[id];
-          const fid=u.tactical_state?.formation_id;
-          const bucket=fid&&u.tactical_state?.following_formation!==false?`formation:${fid}`:`actor:${id}`;
+          const fid=prior.tactical_state?.formation_id??u.tactical_state?.formation_id;
+          const following=prior.tactical_state?.following_formation??u.tactical_state?.following_formation;
+          const bucket=fid&&following!==false?`formation:${fid}`:`actor:${id}`;
           let byOwner=this.lastBingoAt.get(owner);
           const prevAt=byOwner?.get(bucket);
           const repeat=prevAt!==undefined&&at>=prevAt&&at-prevAt<bingoCooldownSimS;
@@ -415,7 +441,7 @@ export class MissionEvents {
         presentPending.add(key);
         if(launchable&&g.phase==='ready'&&!this.readyDeckGroups.has(key)){
           this.readyDeckGroups.add(key);
-          if(same&&enabled){
+          if(same&&enabled&&!rewind){
             add({kind:'deck_group_ready',simulation_s:at,deck_actor_id:u.actor_id,name:u.identity?.display_name,
               launch_id:g.launch_id,aircraft_name:g.name,loadout_name:g.loadout_name,count:g.count},
               {theater:true,theaterOnly:true});
@@ -427,7 +453,7 @@ export class MissionEvents {
     const contactTypes=new Map<string,string|undefined>();
     for(const c of s.contacts??[])contactTypes.set(c.track_id,c.details?.reported_type);
     const playerControlled=new Set<string>();
-    for(const frame of [before,s])for(const u of frame?.own_units??[])if(u.player_controlled===true)playerControlled.add(u.actor_id);
+    for(const u of s.own_units??[])if(u.player_controlled===true)playerControlled.add(u.actor_id);
     const rememberShot=(shotId:unknown,weaponName:unknown,targetTrack:unknown)=>{
       if(typeof shotId!=='string'||!shotId)return;
       const tid=typeof targetTrack==='string'&&targetTrack?targetTrack:undefined;
@@ -439,6 +465,24 @@ export class MissionEvents {
     };
     const hasInFlight=Array.isArray(s.own_weapons_in_flight);
     const currentShots=new Set<string>();
+    if(same&&enabled&&!rewind&&playerControlled.size&&this.activeSalvos.size){
+      for(const [key,salvo] of [...this.activeSalvos]){
+        for(const [sid,lid] of [...salvo.shotLaunchers]){
+          if(!playerControlled.has(lid))continue;
+          salvo.shotLaunchers.delete(sid);
+          salvo.shots.delete(sid);
+          salvo.activeShots.delete(sid);
+          salvo.hitShots.delete(sid);
+          salvo.interceptedShots.delete(sid);
+          this.shotSalvo.delete(sid);
+        }
+        salvo.launcher_ids=salvo.launcher_ids.filter(lid=>!playerControlled.has(lid));
+        if(salvo.shots.size===0||salvo.launcher_ids.length===0){
+          for(const sid of salvo.shots)this.shotSalvo.delete(sid);
+          this.activeSalvos.delete(key);
+        }
+      }
+    }
     for(const w of s.own_weapons_in_flight??[]){
       rememberShot(w.shot_id,w.name,w.target_track_id);
       if(!same||!enabled||rewind||typeof w.shot_id!=='string'||!w.shot_id||typeof w.launcher_id!=='string'||!w.launcher_id||playerControlled.has(w.launcher_id))continue;
@@ -449,6 +493,8 @@ export class MissionEvents {
         const salvo=this.activeSalvos.get(existingKey);
         if(salvo){
           salvo.activeShots.add(w.shot_id);
+          salvo.emptySinceSeq=undefined;
+          salvo.emptySinceAt=undefined;
           salvo.last_s=at;
           if(tid&&!salvo.track_ids.includes(tid))salvo.track_ids.push(tid);
         }
@@ -461,11 +507,14 @@ export class MissionEvents {
       const key=`${owner??''}:${weaponName}`;
       let salvo=this.activeSalvos.get(key);
       if(!salvo){
-        salvo={owner,weapon_name:weaponName,shots:new Set(),activeShots:new Set(),hitShots:new Set(),interceptedShots:new Set(),destroyedTracks:new Set(),launcher_ids:[],track_ids:[],last_s:at};
+        salvo={owner,weapon_name:weaponName,shots:new Set(),shotLaunchers:new Map(),activeShots:new Set(),hitShots:new Set(),interceptedShots:new Set(),destroyedTracks:new Set(),launcher_ids:[],track_ids:[],last_s:at,earlyInterceptFlushed:false};
         this.activeSalvos.set(key,salvo);
       }
       salvo.shots.add(w.shot_id);
+      salvo.shotLaunchers.set(w.shot_id,w.launcher_id);
       salvo.activeShots.add(w.shot_id);
+      salvo.emptySinceSeq=undefined;
+      salvo.emptySinceAt=undefined;
       if(!salvo.launcher_ids.includes(w.launcher_id))salvo.launcher_ids.push(w.launcher_id);
       if(tid&&!salvo.track_ids.includes(tid))salvo.track_ids.push(tid);
       salvo.last_s=at;
@@ -476,8 +525,14 @@ export class MissionEvents {
         for(const sid of salvo.activeShots)if(!currentShots.has(sid))salvo.activeShots.delete(sid);
       }
     }
-    const snapshotDestroyed=new Set<string>();
     const last=this.nativeSequence;
+    const snapshotDestroyed=new Set<string>();
+    for(const event of s.battlefield_events??[]){
+      if(event.sequence>last&&Number.isSafeInteger(event.sequence)&&event.kind==='contact_destroyed'&&typeof event.track_id==='string'&&event.track_id)
+        snapshotDestroyed.add(event.track_id);
+    }
+    const presentActors=new Set<string>((s.own_units??[]).map((u:Row)=>u.actor_id));
+    const activeOwnerSet=new Set(Object.values(this.owners));
     for(const event of s.battlefield_events??[]){
       if(event.sequence<=last||!Number.isSafeInteger(event.sequence))continue;
       this.nativeSequence=Math.max(this.nativeSequence,event.sequence);
@@ -487,21 +542,32 @@ export class MissionEvents {
         if(event.kind==='own_unit_destroyed'&&typeof event.actor_id==='string'&&event.actor_id)this.destroyedActors.add(event.actor_id);
       }
       if(event.kind==='contact_destroyed'&&event.track_id){
-        snapshotDestroyed.add(event.track_id);
-        for(const salvo of this.activeSalvos.values())if(salvo.track_ids.includes(event.track_id))salvo.destroyedTracks.add(event.track_id);
         // The tracker/engagement can vanish in the same snapshot as the kill.
         // Retain only exact actor/track associations, not class or position guesses.
         const relevant=new Set<string>();
+        const fallbackOwners=new Set<string>();
         for(const frame of [before,s])for(const unit of frame?.own_units??[])
           if(activeTargetTracks(unit).includes(event.track_id))relevant.add(unit.actor_id);
-        add(event,{actors:[...relevant]});
+        for(const salvo of this.activeSalvos.values()){
+          if(!salvo.track_ids.includes(event.track_id))continue;
+          salvo.destroyedTracks.add(event.track_id);
+          let hasLive=false;
+          for(const lid of salvo.launcher_ids){
+            if(presentActors.has(lid)||this.owners[lid]){relevant.add(lid);hasLive=true;}
+          }
+          if(!hasLive&&salvo.owner&&salvo.owner!=='Player'&&activeOwnerSet.has(salvo.owner))fallbackOwners.add(salvo.owner);
+        }
+        add(event,{actors:[...relevant],...(fallbackOwners.size?{fallbackOwners:[...fallbackOwners]}:{})});
       }
       else if(event.kind==='weapon_hit'&&typeof event.shot_id==='string'&&event.shot_id){
         const key=this.shotSalvo.get(event.shot_id);
         const salvo=key!==undefined?this.activeSalvos.get(key):undefined;
         if(salvo){
           salvo.hitShots.add(event.shot_id);
-          if(typeof event.track_id==='string'&&event.track_id&&!salvo.track_ids.includes(event.track_id))salvo.track_ids.push(event.track_id);
+          if(typeof event.track_id==='string'&&event.track_id){
+            if(!salvo.track_ids.includes(event.track_id))salvo.track_ids.push(event.track_id);
+            if(snapshotDestroyed.has(event.track_id))salvo.destroyedTracks.add(event.track_id);
+          }
         }
       }
       else if(event.kind==='own_weapon_intercepted'&&typeof event.launcher_id==='string'&&event.launcher_id){
@@ -539,18 +605,19 @@ export class MissionEvents {
       else if(event.kind==='own_unit_hit'&&event.actor_id&&event.launcher_id)add(event,{actors:[event.actor_id,event.launcher_id]});
       else if(event.task_id?.startsWith('route-')&&event.actor_id&&routeEvents.has(event.kind)){
         let wakeRequested=false;
-        if(event.kind==='waypoint_arrived'&&validPoint(event.waypoint)){
+        if(event.kind==='final_waypoint_reached'){
+          this.waypointWakes.delete(event.actor_id);
+        }else if(validPoint(event.waypoint)){
           const entry=this.waypointWakes.get(event.actor_id);
           if(entry&&(!entry.taskId||entry.taskId===event.task_id)){
-            const idx=entry.points.findIndex(p=>distanceNmi(p,event.waypoint)<=waypointWakeMatchNmi);
+            const idx=entry.legs.findIndex(l=>distanceNmi(l.point,event.waypoint)<=waypointWakeMatchNmi);
             if(idx>=0){
-              entry.points.splice(idx,1);
-              if(!entry.points.length)this.waypointWakes.delete(event.actor_id);
-              wakeRequested=true;
+              const matched=entry.legs[idx];
+              entry.legs.splice(0,idx+1);
+              if(!entry.legs.some(l=>l.wake))this.waypointWakes.delete(event.actor_id);
+              if(event.kind==='waypoint_arrived'&&matched.wake)wakeRequested=true;
             }
           }
-        }else if(event.kind==='final_waypoint_reached'){
-          this.waypointWakes.delete(event.actor_id);
         }
         add(wakeRequested?{...event,wake_on_arrival:true}:event,{actors:[event.actor_id],loopStep:loopArrival(event,s,same?before:undefined),...(wakeRequested?{wakeRequested:true}:{})});
       }
@@ -564,6 +631,7 @@ export class MissionEvents {
         add(name?{...event,name}:event,{actors:[event.actor_id].filter(Boolean),theater:strategicEvents.has(event.kind),...(landedOwner?{landedOwner}:{})});
       }
     }
+    const wokeInterceptKeys=new Set<string>();
     if(same&&enabled&&this.pendingIntercepts.size){
       const inFlightKeys=new Set<string>();
       for(const w of s.own_weapons_in_flight??[]){
@@ -574,7 +642,9 @@ export class MissionEvents {
         this.pendingIntercepts.delete(key);
         const lastAt=this.lastInterceptAt.get(key);
         const repeat=lastAt!==undefined&&entry.last_s>=lastAt&&entry.last_s-lastAt<interceptCooldownSimS;
-        if(!repeat)this.lastInterceptAt.set(key,entry.last_s);
+        if(!repeat){this.lastInterceptAt.set(key,entry.last_s);wokeInterceptKeys.add(key);}
+        const activeSalvo=this.activeSalvos.get(key);
+        if(activeSalvo&&activeSalvo.activeShots.size>0)activeSalvo.earlyInterceptFlushed=true;
         const bundled:MissionEvent={kind:'own_weapon_intercepted',simulation_s:entry.last_s,weapon_name:entry.weapon_name,
           count:entry.count,launcher_id:entry.launcher_ids[0],
           ...(entry.launcher_ids.length>1?{launcher_ids:entry.launcher_ids}:{}),
@@ -585,20 +655,27 @@ export class MissionEvents {
     if(same&&enabled&&!rewind&&hasInFlight&&this.activeSalvos.size){
       for(const [key,salvo] of [...this.activeSalvos]){
         if(salvo.activeShots.size>0)continue;
-        this.activeSalvos.delete(key);
-        for(const sid of salvo.shots)this.shotSalvo.delete(sid);
         const launched=salvo.shots.size;
         const hits=salvo.hitShots.size;
         const intercepted=salvo.interceptedShots.size;
         const unresolved=Math.max(0,launched-hits-intercepted);
-        // Pure interception already wakes via own_weapon_intercepted; total target kill via contact_destroyed.
-        if(intercepted>=launched)continue;
+        // Hold 1 snapshot when rounds disappear without hit/intercept events in case Blastzone/intercept hooks land on the next tick.
+        if(unresolved>0&&salvo.emptySinceSeq===undefined){
+          salvo.emptySinceSeq=s.snapshot_sequence;
+          salvo.emptySinceAt=at;
+          continue;
+        }
+        this.activeSalvos.delete(key);
+        for(const sid of salvo.shots)this.shotSalvo.delete(sid);
+        // Pure interception already wakes via own_weapon_intercepted unless an earlier mid-salvo flush throttled the final batch.
+        if(intercepted>=launched&&!(salvo.earlyInterceptFlushed&&!wokeInterceptKeys.has(key)))continue;
         if(salvo.track_ids.length>0&&salvo.track_ids.every(tid=>salvo.destroyedTracks.has(tid)||snapshotDestroyed.has(tid)))continue;
+        const resolvedAt=salvo.emptySinceAt??at;
         const lastAt=this.lastSalvoAt.get(key);
-        const repeat=lastAt!==undefined&&at>=lastAt&&at-lastAt<salvoCooldownSimS;
-        if(!repeat)this.lastSalvoAt.set(key,at);
+        const repeat=lastAt!==undefined&&resolvedAt>=lastAt&&resolvedAt-lastAt<salvoCooldownSimS;
+        if(!repeat)this.lastSalvoAt.set(key,resolvedAt);
         const resolved:MissionEvent={
-          kind:'salvo_resolved',simulation_s:at,weapon_name:salvo.weapon_name,
+          kind:'salvo_resolved',simulation_s:resolvedAt,weapon_name:salvo.weapon_name,
           count:launched,hits,
           ...(intercepted>0?{intercepted}:{}),
           ...(unresolved>0?{unresolved}:{}),
@@ -606,7 +683,12 @@ export class MissionEvents {
           ...(salvo.launcher_ids.length>1?{launcher_ids:salvo.launcher_ids}:{}),
           ...(salvo.track_ids.length?{track_id:salvo.track_ids[0],...(salvo.track_ids.length>1?{track_ids:salvo.track_ids}:{})}:{}),
         };
-        add(resolved,{actors:salvo.launcher_ids,...(repeat?{salvoRepeat:true}:{})});
+        const hasLiveLauncher=salvo.launcher_ids.some(lid=>presentActors.has(lid)||this.owners[lid]);
+        if(!hasLiveLauncher&&salvo.owner&&salvo.owner!=='Player'&&activeOwnerSet.has(salvo.owner)){
+          add(resolved,{taskOnly:true,fallbackOwners:[salvo.owner],...(repeat?{salvoRepeat:true}:{})});
+        }else{
+          add(resolved,{actors:salvo.launcher_ids,...(repeat?{salvoRepeat:true}:{})});
+        }
       }
     }
     this.trim();
@@ -628,7 +710,7 @@ export class MissionEvents {
       const warning=isThreatWarning(a.event);
       if(warning?this.heardWarnings.has(a.event):a.id<=cursor)continue;
       if(theater&&a.taskOnly||!theater&&a.theaterOnly||a.owner&&a.owner!==owner||a.skipOwner&&a.skipOwner===owner)continue;
-      const e=a.event,owned=!a.actors||(theater&&a.theater)||a.actors.some(owns)||(owner!==undefined&&a.landedOwner===owner);
+      const e=a.event,owned=(!a.actors&&!a.fallbackOwners)||(theater&&a.theater)||(a.actors?.some(owns)===true)||(owner!==undefined&&(a.landedOwner===owner||a.fallbackOwners?.includes(owner)===true));
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){

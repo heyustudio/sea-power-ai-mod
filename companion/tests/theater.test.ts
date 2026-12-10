@@ -1360,21 +1360,22 @@ test('Theater receives deck_group_ready and task group wakes on plan wake_on_arr
   });
   const theater=await openTheater(live,dir,models,defaults,session,()=>0);
   try{
-    const openDone=Promise.all([waitReply('Theater'),waitReply('Strike')]);
-    await theater.send('Assign Strike.','assign-event-gaps');
-    await openDone;
+    const opening=Promise.all([waitReply('Theater'),waitReply('Strike')]);
+    advance(30,'preparing');
+    await opening;
     assert.equal(sentBodies.length,1);
     assert.deepEqual(sentBodies[0].route_legs,[{point:ip},{point:target}],'wire payload strips wake_on_arrival');
 
-    // Deck group becomes ready -> wakes Theater with launch_id/aircraft_name/loadout_name, NOT Strike.
+    // Deck group becomes ready -> wakes Theater with launch_id/aircraft_name/loadout_name AND pending_groups in event_context, NOT Strike.
     const strikeCountBeforeDeck=strikePrompts.length;
     const deckWoke=waitReply('Theater');
     advance(40,'ready');
     await deckWoke;
     await new Promise(r=>setTimeout(r,40));
     assert.equal(strikePrompts.length,strikeCountBeforeDeck,'Strike must not wake for Theater deck_group_ready');
-    const deckNotice=JSON.parse(theaterPrompts.at(-1)!.split('\n')[1]).triggering_events[0];
-    assert.deepEqual(deckNotice,{kind:'deck_group_ready',simulation_s:40,deck_actor_id:'ddg-1',name:'Spruance',launch_id:'l-1',aircraft_name:'SH-60B',loadout_name:'ASW',count:1});
+    const deckPacket=JSON.parse(theaterPrompts.at(-1)!.split('\n')[1]);
+    assert.deepEqual(deckPacket.triggering_events[0],{kind:'deck_group_ready',simulation_s:40,deck_actor_id:'ddg-1',name:'Spruance',launch_id:'l-1',aircraft_name:'SH-60B',loadout_name:'ASW',count:1});
+    assert.equal(deckPacket.event_context.units['ddg-1'].flight_deck.pending_groups[0].launch_id,'l-1','deck_group_ready event_context includes full pending_groups for the ready deck');
 
     // Jet reaches IP (plain leg marked wake_on_arrival: true) -> wakes Strike immediately.
     const ipWoke=waitReply('Strike');
