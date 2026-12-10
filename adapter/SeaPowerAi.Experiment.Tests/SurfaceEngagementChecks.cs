@@ -547,6 +547,7 @@ namespace SeaPower
         public DeckQueueFixture? _flightDeck;
         public readonly System.Collections.Generic.List<DeckRole> _unitRoles=new System.Collections.Generic.List<DeckRole>();
         public AerialRefuelingEquipment? _aerialRefuelingEquipment;
+        public readonly System.Collections.Generic.List<SupplySystem> _supplySystems=new System.Collections.Generic.List<SupplySystem>();
         public readonly System.Collections.Generic.List<WeaponSystem> _weaponSystems=new System.Collections.Generic.List<WeaponSystem>();
         public readonly System.Collections.Generic.List<WeaponSystemGun> _gunWeapons=new System.Collections.Generic.List<WeaponSystemGun>();
         public readonly System.Collections.Generic.List<WeaponSystemChaff> _chaffWeapons=new System.Collections.Generic.List<WeaponSystemChaff>();
@@ -651,6 +652,15 @@ namespace SeaPower
         public bool CanReceive {get;set;}
         public static bool TryGetCompatibleSystem(ObjectBase tanker,ObjectBase receiver,out AerialRefuelingSystemType system)
         {system=AerialRefuelingSystemType.Boom;return tanker._obp._aerialRefuelingEquipment?.CanTanker==true&&receiver._obp._aerialRefuelingEquipment?.CanReceive==true;}
+    }
+    public sealed class SupplySystem : BaseSystem
+    {
+        public bool IsAerialRefuelSystem {get;set;}
+        public float FuelCargoCurrent {get;set;}
+        public float FuelCargoCapacity {get;set;}
+        public bool CanRefuel=>IsAerialRefuelSystem && FuelCargoCurrent>0.0001f;
+        public Aircraft? _activeAerialRefuelReceiver;
+        public readonly System.Collections.Generic.List<Aircraft> _aerialRefuelReceivers=new System.Collections.Generic.List<Aircraft>();
     }
     public sealed class JamTask
     {

@@ -260,6 +260,7 @@ public sealed partial class NativeSurfaceNavigation
             source.ResolveControlledActor(scene,receiverId) is not object receiver || source.ResolveControlledActor(scene,tankerId) is not object tanker)return false;
         if(RefuelReceiverBlock(receiver) is string blocked){reason=blocked;return false;}
         if(!platformMovement!.Ready(tanker)||!routeBinding.IsTanker(tanker)||!routeBinding.Compatible(tanker,receiver))return false;
+        if(!routeBinding.TankerHasFuel(tanker)){reason="tanker_out_of_fuel";return false;}
         routeBinding.Refuel(receiver,tanker);
         if(!routeBinding.Refueling(receiver)){reason="native_refuel_order_unconfirmed";return false;}
         reason="native_setting_order_returned_check_observation";return true;
@@ -267,6 +268,9 @@ public sealed partial class NativeSurfaceNavigation
 
     public bool CanTanker(object actor)=>routeBinding?.IsTanker(actor)==true;
     public bool CanReceiveFuel(object actor)=>routeBinding?.CanReceive(actor)==true;
+    public bool IsRefueling(object actor)=>routeBinding?.Refueling(actor)==true;
+    public AerialRefuelStatus? ReceiverRefuelStatus(object actor)=>routeBinding?.ReadReceiverStatus(actor,source.OwnActorId);
+    public TankerRefuelStatus? TankerStatus(object actor)=>CanTanker(actor)?routeBinding?.ReadTankerStatus(actor,source.OwnActorId):null;
     internal bool CanOrderRefuel(long scene,object actor)=>source.CommandsOwnedPlatform(scene)&&RefuelReceiverBlock(actor)==null;
 
     private string? RefuelReceiverBlock(object receiver)
@@ -364,9 +368,13 @@ public sealed partial class NativeSurfaceNavigation
                 leg.AltitudeFeet!=null&&!source.IsAircraft(actor) || leg.DepthFeet!=null&&!submarine.IsInstanceOfType(actor) ||
                 (leg.Finish=="return_to_base" && !source.IsAircraft(actor)) || (leg.Finish=="return_to_station" && binding.Role!=FormationControl.Follower) ||
                 !routeBinding.Fits(actor,leg)) {reason="native_route_setting_not_fitted";return false;}
-            if(leg.TankerId is string tankerId && (!routeBinding.CanReceive(actor)||
-                source.ResolveControlledActor(command.SceneGeneration,tankerId) is not object tanker||!routeBinding.IsTanker(tanker)||!routeBinding.Compatible(tanker,actor)))
-            {reason="native_refuel_unavailable";return false;}
+            if(leg.TankerId is string tankerId)
+            {
+                if(!routeBinding.CanReceive(actor)||source.ResolveControlledActor(command.SceneGeneration,tankerId) is not object tanker||
+                    !routeBinding.IsTanker(tanker)||!routeBinding.Compatible(tanker,actor))
+                {reason="native_refuel_unavailable";return false;}
+                if(!routeBinding.TankerHasFuel(tanker)){reason="tanker_out_of_fuel";return false;}
+            }
             object? absolute=leg.Point==null?null:MakePoint(leg.Point,leg.AltitudeFeet??-leg.DepthFeet??0d);
             var anchor=leg.Relative==null?null:source.RetainCleanupAuthority(command.SceneGeneration,leg.Relative.ReferenceActorId);
             if (leg.Relative!=null && (anchor==null || !platformMovement!.IsAlive(anchor.Actor))) {reason="relative_anchor_unavailable";return false;}
@@ -743,7 +751,16 @@ public sealed partial class NativeSurfaceNavigation
     {
         if(FindLeg(task) is not { } work||!work.Leg.Finished||work.Leg.RefuelRequested||work.Leg.Order.TankerId is not string tanker)return false;
         work.Leg.RefuelRequested=true;
-        if(TryRefuel(work.Route.Scene,work.Route.ActorId,tanker,out _))return true;
+        if(TryRefuel(work.Route.Scene,work.Route.ActorId,tanker,out _))
+        {
+            // Stock Order.setOrder(Refuel) calls UserRootNode.AddTaskNow<RefuelTask>() while the
+            // finishing waypoint is still executing, causing UserRootNode.OnExecute to restart at
+            // index 0 without calling RemoveFinishedConnections on the completed leg. Delete the
+            // exact finished terminal leg now (preserving any new steering) so the route retires cleanly.
+            if(SameRoot(work.Route)&&IndexOf(RootConnections(work.Route.Root),task)>=0)
+                RemoveLegs(work.Route,new List<QueuedLeg>{work.Leg},out _,preserveOtherSteering:true);
+            return true;
+        }
         work.Route.Interrupted=true;return false;
     }
 }

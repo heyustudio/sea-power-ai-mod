@@ -36,7 +36,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-42';
+export const bridgeRevision='companion-43';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^sensor-(?:tow-)?\d+$/.test(String(s.setting_id??''))&&
@@ -508,7 +508,9 @@ export class LiveSession extends EventEmitter{
         if(!('target_formation_roster' in body)||!body.target_formation_roster.includes(body.target_actor_id))throw Error('Current destination formation required');
       }else if(body.setting_id==='refuel-aircraft'){
         if(!canOrderRefuel(unit))throw Error('Receiver cannot currently accept a refuel order');
-        if(!('target_actor_id' in body)||!row.own_units.some((u:Row)=>u.actor_id===body.target_actor_id&&u.tactical_state?.can_tanker))throw Error('Owned airborne tanker required');
+        const tanker='target_actor_id' in body?row.own_units.find((u:Row)=>u.actor_id===body.target_actor_id&&u.tactical_state?.can_tanker):undefined;
+        if(!tanker)throw Error('Owned airborne tanker required');
+        if(tanker.tactical_state?.tanker?.can_refuel===false)throw Error('Selected tanker has no transferable fuel cargo');
       }else if('formation_roster' in body){
         if(!body.formation_roster?.includes(actor)||!unit.tactical_state?.formation_id)throw Error('Current native formation required');
       }else if(body.setting_id==='return-to-station'){

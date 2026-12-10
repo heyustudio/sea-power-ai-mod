@@ -33,6 +33,8 @@ public sealed class UnitTacticalState : StrictMessage
     [DataMember(Name="formation_mode",EmitDefaultValue=false)] public string? FormationMode {get;set;}
     [DataMember(Name="can_tanker",EmitDefaultValue=false)] public bool CanTanker {get;set;}
     [DataMember(Name="can_receive_fuel",EmitDefaultValue=false)] public bool CanReceiveFuel {get;set;}
+    [DataMember(Name="refuel",EmitDefaultValue=false)] public AerialRefuelStatus? Refuel {get;set;}
+    [DataMember(Name="tanker",EmitDefaultValue=false)] public TankerRefuelStatus? Tanker {get;set;}
     [DataMember(Name="in_flight",EmitDefaultValue=false)] public bool? InFlight {get;set;}
     [DataMember(Name="fuel_remaining_pct",EmitDefaultValue=false)] public double? FuelRemainingPercent {get;set;}
     [DataMember(Name="fuel_range",EmitDefaultValue=false)] public AircraftFuelRange? FuelRange {get;set;}
@@ -71,6 +73,25 @@ public sealed class CourseTerrain : StrictMessage
     [DataMember(Name="distance_to_land_on_course_nmi",EmitDefaultValue=false)] public double? DistanceNauticalMiles {get;set;}
     [DataMember(Name="intersection",EmitDefaultValue=false)] public GeoPoint? Intersection {get;set;}
     [DataMember(Name="observed_simulation_s",EmitDefaultValue=false)] public double? ObservedSimulationSeconds {get;set;}
+}
+
+[DataContract]
+public sealed class AerialRefuelStatus : StrictMessage
+{
+    [DataMember(Name="tanker_id",IsRequired=true)] public string TankerId {get;set;}="";
+    [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
+    [DataMember(Name="queue_position",EmitDefaultValue=false)] public int? QueuePosition {get;set;}
+    [DataMember(Name="active_receiver_id",EmitDefaultValue=false)] public string? ActiveReceiverId {get;set;}
+}
+
+[DataContract]
+public sealed class TankerRefuelStatus : StrictMessage
+{
+    public const int MaximumQueue=32;
+    [DataMember(Name="can_refuel",IsRequired=true)] public bool CanRefuel {get;set;}
+    [DataMember(Name="fuel_cargo_pct",EmitDefaultValue=false)] public double? FuelCargoPercent {get;set;}
+    [DataMember(Name="active_receiver_id",EmitDefaultValue=false)] public string? ActiveReceiverId {get;set;}
+    [DataMember(Name="queue_actor_ids",EmitDefaultValue=false)] public string[]? QueueActorIds {get;set;}
 }
 
 [DataContract]

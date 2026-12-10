@@ -590,6 +590,19 @@ public static class ContractValidation
                         !Point(terrain.Intersection) || terrain.ObservedSimulationSeconds is not double observed || !Finite(observed),
                     "clear" or "unknown"=>terrain.DistanceNauticalMiles!=null || terrain.Intersection!=null || terrain.ObservedSimulationSeconds!=null,
                     _=>true}))) return "invalid_course_terrain";
+            if (unit.TacticalState?.Refuel is AerialRefuelStatus refuel &&
+                (unit.Kind!=UnitKind.Aircraft || refuel.ExtensionData!=null || !Token(refuel.TankerId) ||
+                    refuel.Phase is not ("active" or "queued") ||
+                    (refuel.QueuePosition is int pos && pos<1) ||
+                    (refuel.ActiveReceiverId is string activeReceiver && !Token(activeReceiver))))
+                return "invalid_aerial_refuel_status";
+            if (unit.TacticalState?.Tanker is TankerRefuelStatus tanker &&
+                (unit.Kind!=UnitKind.Aircraft || tanker.ExtensionData!=null ||
+                    (tanker.FuelCargoPercent is double cargo && (!Finite(cargo) || cargo is <0 or >100)) ||
+                    (tanker.ActiveReceiverId is string tankerReceiver && !Token(tankerReceiver)) ||
+                    (tanker.QueueActorIds is string[] refuelQueue &&
+                        (refuelQueue.Length>TankerRefuelStatus.MaximumQueue || Array.Exists(refuelQueue,id=>!Token(id))))))
+                return "invalid_tanker_refuel_status";
             if (unit.TacticalState?.FuelRemainingPercent is double fuelPercent &&
                 (unit.Kind is not (UnitKind.Aircraft or UnitKind.Helicopter) || !Finite(fuelPercent) || fuelPercent is <0 or >100 ||
                     unit.TacticalState.FuelRange?.Basis=="unlimited")) return "invalid_aircraft_fuel_percent";

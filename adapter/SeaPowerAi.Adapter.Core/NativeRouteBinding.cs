@@ -19,7 +19,8 @@ public sealed partial class NativeSurfaceNavigation
         private readonly object tight;
         private readonly Type aircraft,refuelSystem;
         private readonly object refuel;
-        private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType;
+        private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType,orderTarget;
+        private readonly Member? supplySystems,isAerialRefuelSystem,supplyCanRefuel,fuelCargoCurrent,fuelCargoCapacity,activeAerialReceiver,aerialRefuelReceivers;
         private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition,attackAmmo,attackCount;
         private readonly Member stationPosition,rotationOverride,overrideEnabled,overrideRotates,rotateStations,pattern,spacing,east,up,north;
         private readonly Member airRadar,surfaceRadar,sonar,tow;
@@ -125,7 +126,17 @@ public sealed partial class NativeSurfaceNavigation
             canRefuel=equipment.ValueType.GetMethod("TryGetCompatibleSystem",new[]{actor,actor,refuelSystem.MakeByRefType()})!;
             var order=game.GetType("SeaPower.Order+Type",true)!;refuel=Enum.Parse(order,"Refuel");
             setOrder=actor.GetMethod("setOrder",new[]{order,actor,typeof(bool)})!;
-            currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
+            currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
+            supplySystems=TryBind(parameters.ValueType,"_supplySystems");
+            if (supplySystems!=null && game.GetType("SeaPower.SupplySystem",false) is Type supplyType)
+            {
+                isAerialRefuelSystem=Bind(supplyType,"IsAerialRefuelSystem");
+                supplyCanRefuel=Bind(supplyType,"CanRefuel");
+                fuelCargoCurrent=Bind(supplyType,"FuelCargoCurrent");
+                fuelCargoCapacity=Bind(supplyType,"FuelCargoCapacity");
+                activeAerialReceiver=Bind(supplyType,"_activeAerialRefuelReceiver");
+                aerialRefuelReceivers=Bind(supplyType,"_aerialRefuelReceivers");
+            }
             plotTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
             attackTriggered=Bind(attackType,"_isEngageTriggered");
             attackAmmo=Bind(attackType,"_ammunitionName");attackCount=Bind(attackType,"_salvo");
@@ -166,6 +177,49 @@ public sealed partial class NativeSurfaceNavigation
         public bool Compatible(object tanker,object receiver)=>(bool)canRefuel.Invoke(null,new[]{tanker,receiver,Activator.CreateInstance(refuelSystem)})!;
         public void Refuel(object receiver,object tanker)=>setOrder.Invoke(receiver,new[]{refuel,tanker,(object)false});
         public bool Refueling(object receiver)=>currentOrder.Read(receiver) is object value&&orderValue.Read(value) is object order&&Equals(orderType.Read(order),refuel);
+        public object? RefuelTarget(object receiver)=>currentOrder.Read(receiver) is object value&&orderValue.Read(value) is object order&&Equals(orderType.Read(order),refuel)?orderTarget.Read(order):null;
+        public object? AerialSupplySystem(object tanker)
+        {
+            if (supplySystems==null || isAerialRefuelSystem==null || parameters.Read(tanker) is not object data || supplySystems.Read(data) is not IList list) return null;
+            for (int i=0;i<list.Count;i++)
+                if (list[i] is object system && Equals(isAerialRefuelSystem.Read(system),true)) return system;
+            return null;
+        }
+        public bool TankerHasFuel(object tanker)=>AerialSupplySystem(tanker) is not object system || Equals(supplyCanRefuel!.Read(system),true);
+        public TankerRefuelStatus? ReadTankerStatus(object tanker,Func<object,string?> ownActorId)
+        {
+            if (AerialSupplySystem(tanker) is not object system) return null;
+            bool can=Equals(supplyCanRefuel!.Read(system),true);
+            double? cargoPct=null;
+            if (NativePlayerObservationSource.FiniteNumber(fuelCargoCurrent!.Read(system)) is double current &&
+                NativePlayerObservationSource.FiniteNumber(fuelCargoCapacity!.Read(system)) is double capacity)
+                cargoPct=capacity>0 ? Math.Round(Math.Max(0,Math.Min(100,100*current/capacity)),1) : 0;
+            string? activeId=activeAerialReceiver!.Read(system) is object active ? ownActorId(active) : null;
+            string[]? queueIds=null;
+            if (aerialRefuelReceivers!.Read(system) is IList receivers && receivers.Count>0)
+            {
+                var ids=new List<string>(Math.Min(TankerRefuelStatus.MaximumQueue,receivers.Count));
+                for (int i=0;i<receivers.Count && ids.Count<TankerRefuelStatus.MaximumQueue;i++)
+                    if (receivers[i] is object member && ownActorId(member) is string id) ids.Add(id);
+                if (ids.Count>0) queueIds=ids.ToArray();
+            }
+            return new TankerRefuelStatus {CanRefuel=can,FuelCargoPercent=cargoPct,ActiveReceiverId=activeId,QueueActorIds=queueIds};
+        }
+        public AerialRefuelStatus? ReadReceiverStatus(object receiver,Func<object,string?> ownActorId)
+        {
+            if (RefuelTarget(receiver) is not object tanker || ownActorId(tanker) is not string tankerId) return null;
+            bool active=false;int? position=null;string? activeId=null;
+            if (AerialSupplySystem(tanker) is object system)
+            {
+                object? current=activeAerialReceiver!.Read(system);
+                active=ReferenceEquals(current,receiver);
+                if (!active && current!=null) activeId=ownActorId(current);
+                if (aerialRefuelReceivers!.Read(system) is IList receivers)
+                    for (int i=0;i<receivers.Count;i++)
+                        if (ReferenceEquals(receivers[i],receiver)) {position=i+1;break;}
+            }
+            return new AerialRefuelStatus {TankerId=tankerId,Phase=active ? "active" : "queued",QueuePosition=position,ActiveReceiverId=active ? null : activeId};
+        }
         public IEnumerable Stations(object group)=>(IEnumerable)stations.Read(group)!;
         public object? StationUnit(object? station)=>station==null?null:stationUnit.Read(station);
         public object? Leader(object group)=>leaderStation.Read(group) is object station?StationUnit(station):null;

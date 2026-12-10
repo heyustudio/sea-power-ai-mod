@@ -582,7 +582,8 @@ public sealed partial class NativeSurfaceNavigation
             if (actor.PlatformControls is PlatformControls platform)
             {
                 platform.Waypoints=ProjectWaypoints(nativeActor,rootTasks);
-                platform.Activity=human ? "Manual override" : route && platform.Waypoints?.Length>0 && commandPosition.Read(nativeActor)!=null ?
+                platform.Activity=human ? "Manual override" : routeBinding?.Refueling(nativeActor)==true ? "Refueling" :
+                    route && platform.Waypoints?.Length>0 && commandPosition.Read(nativeActor)!=null ?
                     "Heading to waypoint" : state?.Name;
             }
             actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
