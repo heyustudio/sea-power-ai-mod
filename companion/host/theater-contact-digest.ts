@@ -53,6 +53,7 @@ function sameSector(a:Notice,b:Notice){
 function coversInfo(heard:Notice,next:Notice){
   if(!sameSector(heard,next))return false;
   if(!unidentifiedAir(next)&&next.band!==null&&heard.band!==next.band)return false;
+  if(next.fastAir&&!heard.fastAir)return false;
   if(next.affiliation===3&&heard.affiliation!==3)return false;
   if(heard.identification<next.identification)return false;
   if(next.identification>=2&&next.label&&heard.label!==next.label)return false;
@@ -155,6 +156,7 @@ export class TheaterContactDigest {
     if(!events.length)return false;
     let nearFirst=Infinity,nearLast=-Infinity,farFirst=Infinity,farLast=-Infinity;
     for(const e of events){
+      if(e.kind==='contact_became_relevant')return true;
       const f=this.facts.get(e);
       if(!f)return true;
       if(singleUnknownAir(f))continue;

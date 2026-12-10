@@ -1108,4 +1108,82 @@ test('TheaterContactDigest does not suppress fast solo unknown aircraft (>=500 k
   }]},true);
   const batch=events.pending(c0,id=>id==='recon',true).immediate;
   assert.equal(events.theaterDigest.shouldWake(batch),true,'fast solo unknown aircraft (>=500 kts) wakes Theater so it can be marked hostile');
+
+  // An established slow unknown air cluster must not suppress a newly arriving fast (>=500 kt) unknown aircraft in the same sector.
+  const c1=events.cursor;
+  const slow1={...contact('slow-1',1,0,1),age_sim_s:1,uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:220}};
+  const slow2={...contact('slow-2',1.02,0,1),age_sim_s:1,uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:220}};
+  events.observe({...base,simulation_s:20,snapshot_sequence:3,contacts:[slow1,slow2]},true);
+  const b1=events.pending(c1,id=>id==='recon',true).immediate;
+  events.theaterDigest.delivered(b1,20);
+  events.observe({...base,simulation_s:30,snapshot_sequence:4,contacts:[slow1,slow2,{...slow1,track_id:'slow-3',position_estimate:point(1.01)}]},true);
+  events.theaterDigest.delivered(events.pending(c1,id=>id==='recon',true).immediate,30);
+  const c2=events.cursor;
+  events.observe({...base,simulation_s:40,snapshot_sequence:5,contacts:[slow1,slow2,{...contact('fast-2',1.01,0,1),age_sim_s:1,uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:620}}]},true);
+  assert.equal(events.theaterDigest.shouldWake(events.pending(c2,id=>id==='recon',true).immediate),true,
+    'established slow unknown air sector must not cover a fast (>=500 kt) unknown aircraft');
+});
+
+test('closing_threat handles 1 Hz slow ship closure, takeoff baseline, free_air peer isolation, distant Theater anchors, dead-unit tier recompute, and self-mark suppression',()=>{
+  const events=new MissionEvents();
+  const ddg={actor_id:'ddg',kind:1,position:point(0),surface_weapons:{known:true,entries:[]}};
+  const e2cWest={actor_id:'e2c-w',kind:3,position:point(0),tactical_state:{in_flight:true,activity:'Loitering'}};
+  const e2cEast={actor_id:'e2c-e',kind:3,position:point(3),tactical_state:{in_flight:true,activity:'Loitering'}}; // 180 nmi east
+  const f14Free={actor_id:'f14-free',kind:3,position:point(0.2),tactical_state:{in_flight:true,doctrine:'free_air'},
+    surface_weapons:{known:true,entries:[{weapon_id:'aim9',available_rounds:4,weapon_type:'Missile',target_roles:'AAW',reference_range_nmi:10}]}};
+  const f14Tight={actor_id:'f14-tight',kind:3,position:point(0),tactical_state:{in_flight:true,doctrine:'tight'},
+    surface_weapons:{known:true,entries:[{weapon_id:'aim9',available_rounds:4,weapon_type:'Missile',target_roles:'AAW',reference_range_nmi:10}]}};
+  let seq=0;
+  const obs=(t:number,own_units:Row[],contacts:Row[])=>{
+    const c=events.cursor;
+    events.observe({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units,contacts},true);
+    return c;
+  };
+  const hShip=(id:string,distNmi:number)=>({track_id:id,affiliation:3,location_kind:1,position_estimate:point(distNmi/60),age_sim_s:1,
+    uncertainty_radius_nmi:0.1,details:{identification:1,track_state:1,reported_type:'surface'}});
+  const hAir=(id:string,lon:number,lat:number,aff=3)=>({track_id:id,affiliation:aff,location_kind:1,position_estimate:{latitude_deg:lat,longitude_deg:lon},age_sim_s:1,
+    uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:600},details:{identification:1,track_state:1,reported_type:'aircraft'}});
+
+  events.setOwners({ddg:'SAG','f14-free':'CAP','f14-tight':'CAP'});
+  obs(0,[ddg,e2cWest,e2cEast,f14Free,f14Tight],[]);
+
+  // 1) 1 Hz slow ship (15 kts = 0.0042 nmi/s) creeping across 30 nmi outer ring wakes reliably.
+  let wokeSlow=false;
+  for(let i=0;i<=20;i++){
+    const c=obs(10+i,[ddg],[hShip('slow-dd',30.03-i*0.0042)]);
+    const imm=events.pending(c,id=>id==='ddg',false,undefined,'SAG').immediate;
+    if(imm.some(e=>e.kind==='contact_became_relevant'&&e.reasons[0]?.kind==='closing_threat'))wokeSlow=true;
+  }
+  assert.equal(wokeSlow,true,'15 kt hostile ship closing at 1 Hz triggers closing_threat');
+
+  // 2) Suppressed free_air fighter does not block non-suppressed tight peer in the same group.
+  obs(100,[f14Free,f14Tight],[hAir('bandit-cap',50/60,0)]); // 38nm from f14-free (suppressed), 50nm from f14-tight
+  const cCap=obs(110,[f14Free,f14Tight],[hAir('bandit-cap',38/60,0)]); // now 38nm from f14-tight (<=40nm outer)
+  const capWakes=events.pending(cCap,id=>id==='f14-free'||id==='f14-tight',false,undefined,'CAP').immediate;
+  assert.equal(capWakes.length,1,'tight peer still wakes despite free_air wingmate inside ring earlier');
+  assert.deepEqual(capWakes[0].reasons[0].exposed_actor_ids,['f14-tight']);
+
+  // 3) Distant Theater assets (180 nmi apart) do not suppress each other's north-octant inner raids.
+  obs(200,[e2cWest,e2cEast],[hAir('north-w',0,45/60),hAir('north-e',3,45/60)]);
+  const cW=obs(210,[e2cWest,e2cEast],[hAir('north-w',0,30/60),hAir('north-e',3,45/60)]);
+  assert.equal(events.pending(cW,id=>id==='e2c-w'||id==='e2c-e',true).immediate.filter(e=>e.kind==='contact_became_relevant').length,1);
+  const cE=obs(220,[e2cWest,e2cEast],[hAir('north-w',0,30/60),hAir('north-e',3,30/60)]);
+  const eWakes=events.pending(cE,id=>id==='e2c-w'||id==='e2c-e',true).immediate.filter(e=>e.kind==='contact_became_relevant');
+  assert.equal(eWakes.length,1,'distant Theater asset 180 nmi away is not suppressed by raidCooldowns');
+  assert.deepEqual(eWakes[0].reasons[0].exposed_actor_ids,['e2c-e']);
+
+  // 4) Takeoff while hostile is already inside 35 nmi does not silently swallow the tier; next closing tick wakes.
+  const jetDeck={actor_id:'new-aew',kind:3,position:point(6),tactical_state:{in_flight:false,activity:'NoMotionController'}};
+  const jetAir={actor_id:'new-aew',kind:3,position:point(6),tactical_state:{in_flight:true,activity:'Loitering'}};
+  obs(300,[jetDeck],[hAir('ambush',6+30/60,0)]);
+  const cTakeoff=obs(310,[jetAir],[hAir('ambush',6+28/60,0)]);
+  assert.equal(events.pending(cTakeoff,id=>id==='new-aew',true).immediate.filter(e=>e.kind==='contact_became_relevant').length,0,'first airborne tick establishes baseline');
+  const cNext=obs(315,[jetAir],[hAir('ambush',6+25/60,0)]);
+  assert.equal(events.pending(cNext,id=>id==='new-aew',true).immediate.filter(e=>e.kind==='contact_became_relevant').length,1,'next closing tick after takeoff wakes immediately');
+
+  // 5) Theater self-marking an unknown aircraft hostile inside 60 nmi does not cause Theater to self-wake 1s later.
+  obs(400,[e2cWest],[hAir('self-mark',50/60,0,0)]);
+  events.recordContactMark('self-mark','hostile',401,undefined);
+  const cMark=obs(402,[e2cWest],[hAir('self-mark',50/60,0,3)]);
+  assert.equal(events.pending(cMark,id=>id==='e2c-w',true).immediate.filter(e=>e.track_id==='self-mark').length,0,'Theater does not self-wake on its own mark_contact');
 });

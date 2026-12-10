@@ -6,7 +6,10 @@ import type {MissionEvent} from './mission-events.ts';
 
 const factor=1.2, exitFactor=factor*1.1;
 const proximityExitFactor=1.25;
-const closingEpsilonNmi=0.05;
+const closingMinDropNmi=0.05;
+const closingRollDropNmi=0.1;
+const closingWindowMaxSimS=45;
+const closingReverseTolNmi=0.01;
 const unitRoles:Record<number,string>={1:'ASuW',2:'ASW',3:'AAW',4:'AAW',5:'Land'};
 const missileRole='intercept_missile';
 const plotRoles:Record<string,string>={surface:'ASuW',submarine:'ASW',aircraft:'AAW',helicopter:'AAW',missile:missileRole,land:'Land'};
@@ -71,12 +74,14 @@ function member(u:Row){
 
 type Member=ReturnType<typeof member>;
 type Tier=0|1|2;
+type RangeRef={anchor:number;anchorAt:number;latest:number;latestAt:number};
+type TierRecord={tier:1|2;vulnerable:boolean};
 type Entry={
   targets:Map<string,string>;
   threats:Set<string>;
   visualAt:Map<string,number>;
-  proximityTier:Map<string,Tier>;
-  prevDist:Map<string,number>;
+  proximityTier:Map<string,TierRecord>;
+  rangeRef:Map<string,RangeRef>;
   maxArmedTier:Tier;
   maxVulnerableTier:Tier;
   last:number;
@@ -138,27 +143,56 @@ export function retainContactEvidence(event:MissionEvent,owns:(actor:string)=>bo
   return {...plot,reasons,...(reasons.some(r=>r.kind==='potential_target'||r.kind==='potential_threat')?{range_factor}:{})};
 }
 
+function recomputeTierMax(entry:Entry){
+  let armed:Tier=0,vulnerable:Tier=0;
+  for(const rec of entry.proximityTier.values()){
+    if(rec.vulnerable){if(rec.tier>vulnerable)vulnerable=rec.tier;}
+    else{if(rec.tier>armed)armed=rec.tier;}
+  }
+  entry.maxArmedTier=armed;
+  entry.maxVulnerableTier=vulnerable;
+}
+
 function retainMembers(entry:Entry,owns:(actor:string)=>boolean){
-  for(const holders of [entry.targets,entry.threats,entry.visualAt,entry.proximityTier,entry.prevDist])
+  for(const holders of [entry.targets,entry.threats,entry.visualAt,entry.proximityTier,entry.rangeRef])
     for(const actor of holders.keys())if(!owns(actor))holders.delete(actor);
+  recomputeTierMax(entry);
 }
 
 function makeEntry(at:number):Entry{
-  return {targets:new Map(),threats:new Set(),visualAt:new Map(),proximityTier:new Map(),prevDist:new Map(),maxArmedTier:0,maxVulnerableTier:0,last:at};
+  return {targets:new Map(),threats:new Set(),visualAt:new Map(),proximityTier:new Map(),rangeRef:new Map(),maxArmedTier:0,maxVulnerableTier:0,last:at};
 }
 
 function entryHasState(entry:Entry){
-  return entry.targets.size>0||entry.threats.size>0||entry.visualAt.size>0||entry.proximityTier.size>0||entry.prevDist.size>0;
+  return entry.targets.size>0||entry.threats.size>0||entry.visualAt.size>0||entry.proximityTier.size>0||entry.rangeRef.size>0;
 }
 
-function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,isTheater:boolean,freshHostile:boolean){
+/** Rolling range-closure detector that handles 5 kt subs as well as 1200 kt jets while rejecting jitter and reversal. */
+function observeClosing(entry:Entry,actorId:string,distance:number,at:number,freshHostile:boolean){
+  const ref=entry.rangeRef.get(actorId);
+  if(!ref){
+    entry.rangeRef.set(actorId,{anchor:distance,anchorAt:at,latest:distance,latestAt:at});
+    return freshHostile;
+  }
+  const closing=freshHostile||(distance<ref.anchor-closingMinDropNmi&&distance<=ref.latest+closingReverseTolNmi);
+  if(distance>ref.anchor){
+    // Moving away or jittering outward: reset anchor to the new high-water mark.
+    ref.anchor=distance;ref.anchorAt=at;
+  }else if(at-ref.anchorAt>=closingWindowMaxSimS||ref.anchor-distance>=closingRollDropNmi){
+    // Roll anchor forward once sustained closure or time window elapses so reversals are detected promptly.
+    ref.anchor=ref.latest;ref.anchorAt=ref.latestAt;
+  }
+  ref.latest=distance;ref.latestAt=at;
+  return closing;
+}
+
+function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,isTheater:boolean,freshHostile:boolean,seeding:boolean){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[],proximity:[]};
   const reportedType=c.details?.reported_type;
   const missile=reportedType==='missile',land=reportedType==='land';
   const plottedLand=land&&!!reportedContactPoint(c);
   const possible:Row[]=c.details?.identification===3?c.classification?.possible_weapon_ranges??[]:[];
   const speedKnots=c.reported_motion?.speed_knots;
-  let liveArmedMax:Tier=0,liveVulnerableMax:Tier=0;
   for(const u of units){
     // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs
     // or already-plotted stationary land installations are not scout discoveries.
@@ -170,9 +204,7 @@ function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,ro
     const rings=proximityRings(u,reportedType,vulnerable,speedKnots);
     if(!own&&!other&&!rings)continue;
     const distance=distanceNmi(u.position,fix);
-    const prevDist=entry.prevDist.get(u.id);
-    entry.prevDist.set(u.id,distance);
-    const closing=freshHostile||(prevDist!==undefined&&distance<prevDist-closingEpsilonNmi);
+    const closing=observeClosing(entry,u.id,distance,at,freshHostile);
 
     if(!isTheater){
       const ownRatio=own?distance/own.nmi:Infinity;
@@ -194,33 +226,38 @@ function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,ro
     }
 
     if(rings){
-      const prevTier:Tier=entry.proximityTier.get(u.id)??0;
-      let nextTier:Tier=prevTier;
-      if(rings.inner>0&&distance<=rings.inner){
-        nextTier=2;
-      }else if(distance<=rings.outer){
-        if(rings.inner>0&&prevTier===2&&distance<=rings.inner*proximityExitFactor)nextTier=2;
-        else nextTier=1;
-      }else{
-        if(rings.inner>0&&prevTier===2&&distance<=rings.inner*proximityExitFactor)nextTier=2;
-        else if(prevTier>=1&&distance<=rings.outer*proximityExitFactor)nextTier=1;
-        else nextTier=0;
+      // Evaluate armed suppression BEFORE updating proximityTier so suppressed units never raise maxArmedTier.
+      const autoEngagingAir=u.air&&!vulnerable&&(reportedType==='aircraft'||reportedType==='helicopter')&&(u.doctrine==='free'||u.doctrine==='free_air'||u.doctrine==='free_air_surface');
+      const suppressArmed=!vulnerable&&(u.activeTargets.has(c.track_id)||autoEngagingAir);
+      if(suppressArmed){
+        entry.proximityTier.delete(u.id);
+        continue;
       }
-      if(nextTier>0)entry.proximityTier.set(u.id,nextTier);
+      const prevRec=entry.proximityTier.get(u.id);
+      const prevTier:Tier=prevRec?.tier??0;
+      let geomTier:Tier=prevTier;
+      if(rings.inner>0&&distance<=rings.inner){
+        geomTier=2;
+      }else if(distance<=rings.outer){
+        if(rings.inner>0&&prevTier===2&&distance<=rings.inner*proximityExitFactor)geomTier=2;
+        else geomTier=1;
+      }else{
+        if(rings.inner>0&&prevTier===2&&distance<=rings.inner*proximityExitFactor)geomTier=2;
+        else if(prevTier>=1&&distance<=rings.outer*proximityExitFactor)geomTier=1;
+        else geomTier=0;
+      }
+      // Only latch upward transitions when actually closing (or explicitly seeding a baseline / self-mark).
+      // Downgrades via exit hysteresis always apply.
+      const nextTier:Tier=geomTier>prevTier&&!closing&&!seeding?prevTier:geomTier;
+      if(nextTier>0)entry.proximityTier.set(u.id,{tier:nextTier as 1|2,vulnerable});
       else entry.proximityTier.delete(u.id);
-      if(vulnerable){if(nextTier>liveVulnerableMax)liveVulnerableMax=nextTier;}
-      else{if(nextTier>liveArmedMax)liveArmedMax=nextTier;}
       if(nextTier>0){
-        // Armed combatants already targeting this track—or armed fighters already on Weapons Free vs Air—do not need closing nudges.
-        const autoEngagingAir=u.air&&!vulnerable&&(reportedType==='aircraft'||reportedType==='helicopter')&&(u.doctrine==='free'||u.doctrine==='free_air'||u.doctrine==='free_air_surface');
-        const suppressArmed=!vulnerable&&(u.activeTargets.has(c.track_id)||autoEngagingAir);
-        if(!suppressArmed){
-          evidence.proximity.push({actor_id:u.id,vulnerable,tier:nextTier as 1|2,distance,closing,escalated:nextTier>prevTier,position:u.position});
-        }
+        evidence.proximity.push({actor_id:u.id,vulnerable,tier:nextTier as 1|2,distance,closing,escalated:nextTier>prevTier,position:u.position});
       }
     }
   }
-  return {evidence,liveArmedMax,liveVulnerableMax};
+  recomputeTierMax(entry);
+  return evidence;
 }
 
 function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string,Row>,c:Row){
@@ -235,7 +272,13 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
     }
     for(const id of reason.exposed_actor_ids??[]){
       const u=previousUnits.get(id);if(!u||!validPoint(u.position))continue;
-      if(reason.kind==='closing_threat')return true;
+      if(reason.kind==='closing_threat'){
+        const prevM=member(u);
+        const prevRings=proximityRings(prevM,prior.details?.reported_type,!prevM.reach.get(role),prior.reported_motion?.speed_knots);
+        const threshold=reason.tier==='inner'?prevRings?.inner:prevRings?.outer;
+        if(positive(threshold)&&distanceNmi(u.position,p)>threshold)return true;
+        continue;
+      }
       const old=prior.classification?.possible_weapon_ranges?.find((w:Row)=>w.target_role===unitRoles[u.kind]&&w.weapon_name===reason.possible_weapon_name);
       if(positive(old?.range_nmi)&&distanceNmi(u.position,p)>factor*old.range_nmi)return true;
     }
@@ -271,10 +314,8 @@ export class ContactBubbles {
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
       if(!fix&&!observers.size)continue;
       const entry=tracks.get(c.track_id)??makeEntry(at);
-      const {evidence,liveArmedMax,liveVulnerableMax}=groupEvidence(units,c,observers,entry,role,fix,isTheater,false);
+      const evidence=groupEvidence(units,c,observers,entry,role,fix,at,isTheater,false,true);
       for(const actor of evidence.visual)entry.visualAt.set(actor,at);
-      entry.maxArmedTier=liveArmedMax;
-      entry.maxVulnerableTier=liveVulnerableMax;
       entry.last=at;
       if(entryHasState(entry))tracks.set(c.track_id,entry);
     }
@@ -296,17 +337,24 @@ export class ContactBubbles {
       this.missileSalvos.delete(who);
       this.raidCooldowns.delete(who);
       if(!active.has(who)){this.groups.delete(who);continue;}
-      for(const entry of this.groups.get(who)?.values()??[])retainMembers(entry,id=>owners[id]===who);
+      const tracks=this.groups.get(who);
+      if(tracks)for(const [id,entry] of [...tracks]){
+        retainMembers(entry,actor=>owners[actor]===who);
+        if(!entryHasState(entry))tracks.delete(id);
+      }
     }
     // Retain Theater-held unit entries when units are assigned away from Theater.
     const theaterTracks=this.groups.get(theaterBubbleKey);
     if(theaterTracks){
       this.raidCooldowns.delete(theaterBubbleKey);
-      for(const entry of theaterTracks.values())retainMembers(entry,id=>owners[id]===undefined);
+      for(const [id,entry] of [...theaterTracks]){
+        retainMembers(entry,actor=>owners[actor]===undefined);
+        if(!entryHasState(entry))theaterTracks.delete(id);
+      }
     }
   }
 
-  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string|undefined,salvoRepeat?:boolean)=>void){
+  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string|undefined,salvoRepeat?:boolean,contact?:Row)=>void,selfMarkedBy?:Map<string,string|undefined>){
     const groups=new Map<string,Member[]>();
     const present=new Set<string>();
     for(const u of s.own_units){
@@ -323,13 +371,15 @@ export class ContactBubbles {
       const id=c.track_id,prior=before.get(id);
       if(c.affiliation!==3){for(const tracks of this.groups.values())tracks.delete(id);continue;}
       const fix=freshFix(c),role=plotRoles[c.details?.reported_type];
-      const freshHostile=affiliationChanges.has(id);
+      const hasAffChange=affiliationChanges.has(id);
       const observers=new Set<string>();
       if(c.details?.detections_known)for(const d of c.details.detections??[])
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
       for(const [key,units] of groups){
         const isTheater=key===theaterBubbleKey;
         const owner=isTheater?undefined:key;
+        const selfMarked=!!selfMarkedBy?.has(id)&&selfMarkedBy.get(id)===owner;
+        const freshHostile=hasAffChange&&!selfMarked;
         let tracks=this.groups.get(key);if(!tracks){tracks=new Map();this.groups.set(key,tracks);}
         const old=tracks.get(id);
         if(old)retainMembers(old,actor=>present.has(actor));
@@ -337,11 +387,10 @@ export class ContactBubbles {
         const entry=old??makeEntry(at);
         const wasTarget=entry.targets.size>0,wasWeaponThreat=entry.threats.size>0||entry.visualAt.size>0;
         const prevArmedTier=entry.maxArmedTier,prevVulnerableTier=entry.maxVulnerableTier;
-        const {evidence,liveArmedMax,liveVulnerableMax}=groupEvidence(units,c,observers,entry,role,fix,isTheater,freshHostile);
+        // When a commander marks a contact hostile itself, latch its current proximity tier silently so it does not self-wake 1s later.
+        const evidence=groupEvidence(units,c,observers,entry,role,fix,at,isTheater,freshHostile,selfMarked);
         const {own_weapons,exposed,visual,proximity}=evidence;
         for(const actor of visual)entry.visualAt.set(actor,at);
-        entry.maxArmedTier=liveArmedMax;
-        entry.maxVulnerableTier=liveVulnerableMax;
         entry.last=at;
         if(entryHasState(entry))tracks.set(id,entry);else tracks.delete(id);
 
@@ -353,14 +402,14 @@ export class ContactBubbles {
 
         // Tiered closing-proximity wake: fires on escalation into outer/inner rings while closing
         // (or fresh hostile inside ring), with separate tracking for vulnerable vs armed assets.
-        const vulnerableEscalated=liveVulnerableMax>prevVulnerableTier;
-        const armedEscalated=liveArmedMax>prevArmedTier;
+        const vulnerableEscalated=entry.maxVulnerableTier>prevVulnerableTier;
+        const armedEscalated=entry.maxArmedTier>prevArmedTier;
         const alreadyWaking=reasons.length>0;
         let closingReason:Row|undefined;
         let closingTier:1|2|undefined;
         let closingVuln=false;
         let closingAnchor:Row|undefined;
-        if(proximity.length&&(vulnerableEscalated||armedEscalated)){
+        if(!selfMarked&&proximity.length&&(vulnerableEscalated||armedEscalated)){
           const qualifying=proximity.filter(h=>h.closing&&h.escalated&&
             (h.vulnerable?h.tier>prevVulnerableTier:(h.tier>prevArmedTier&&!alreadyWaking)));
           if(qualifying.length){
@@ -368,12 +417,12 @@ export class ContactBubbles {
             const atTier=proximity.filter(h=>h.tier>=maxTier||(h.vulnerable&&h.tier>prevVulnerableTier));
             const exposedIds=atTier.map(h=>h.actor_id);
             const vulnIds=atTier.filter(h=>h.vulnerable).map(h=>h.actor_id);
-            let nearest=atTier[0];
-            for(const h of atTier)if(h.distance<nearest.distance)nearest=h;
-            const minDist=Math.round(nearest.distance*10)/10;
+            let nearestQualifying=qualifying[0];
+            for(const h of qualifying)if(h.distance<nearestQualifying.distance)nearestQualifying=h;
+            const minDist=Math.round(Math.min(...atTier.map(h=>h.distance))*10)/10;
             closingTier=maxTier;
-            closingVuln=vulnIds.length>0;
-            closingAnchor=nearest.position;
+            closingVuln=qualifying.some(h=>h.vulnerable);
+            closingAnchor=nearestQualifying.position;
             closingReason={
               kind:'closing_threat',
               tier:maxTier===2?'inner':'outer',
@@ -397,16 +446,16 @@ export class ContactBubbles {
             if(last!==undefined&&at>=last&&at-last<salvoCooldownSimS)salvoRepeat=true;
             else byCell.set(cell,at);
           }else if(closingReason&&reasons.length===1&&fix&&closingTier!==undefined&&closingAnchor){
-            // Coalesce multi-aircraft raids crossing the same tier from the same 45-degree bearing octant.
+            // Coalesce multi-aircraft raids crossing the same tier from the same 45-degree bearing octant near the same ~60 nmi anchor cell.
             const octant=bearingOctant(closingAnchor,fix);
             const cooldown=closingTier===2?innerRaidCooldownSimS:outerRaidCooldownSimS;
-            const bucket=`${closingTier}:${closingVuln?'v':'a'}:${octant}`;
+            const bucket=`${closingTier}:${closingVuln?'v':'a'}:${octant}:${Math.round(closingAnchor.latitude_deg)}:${Math.round(closingAnchor.longitude_deg)}`;
             let byBucket=this.raidCooldowns.get(key);if(!byBucket){byBucket=new Map();this.raidCooldowns.set(key,byBucket);}
             const last=byBucket.get(bucket);
             if(last!==undefined&&at>=last&&at-last<cooldown)salvoRepeat=true;
             else byBucket.set(bucket,at);
           }
-          emit({...plotEvent('contact_became_relevant',s,c),change,...(ranged?{range_factor:factor}:{}),reasons},owner,salvoRepeat);
+          emit({...plotEvent('contact_became_relevant',s,c),change,...(ranged?{range_factor:factor}:{}),reasons},owner,salvoRepeat,c);
         }
       }
     }
