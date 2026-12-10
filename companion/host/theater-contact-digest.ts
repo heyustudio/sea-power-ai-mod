@@ -6,7 +6,7 @@ import {reportedContactPoint} from './contacts.ts';
 import {distanceNmi,type Point} from './point-ref.ts';
 
 type Notice={
-  nearestId:string;ownedByTheater:boolean;type:string;affiliation:number;identification:number;label:string|null;band:string|null;
+  nearestId:string;ownedByTheater:boolean;type:string;affiliation:number;identification:number;label:string|null;band:string|null;fastAir:boolean;
   tight:boolean;timed:boolean;error:number;point:Point;distance:number;minAnyDistance:number;direction:number;count:number;
 };
 type Heard=Notice & {turn:number;at:number;established?:boolean};
@@ -17,13 +17,14 @@ const farRetentionSimS=900;
 const reopenSimS=180;
 const farReopenSimS=600;
 const closeDistanceNmi=20;
+const fastAirKnots=500;
 const fastSurfaceKnots=12;
 const taskAnchorMaxNmi=60;
 const farDistanceNmi=100;
 const freshAge=(v:unknown):boolean=>typeof v==='number'&&Number.isFinite(v)&&v>=0&&v<=10;
 const unidentifiedAir=(n:Pick<Notice,'type'|'affiliation'|'identification'>)=>
   (n.type==='aircraft'||n.type==='helicopter')&&n.affiliation===0&&n.identification<=1;
-const singleUnknownAir=(n:Notice)=>unidentifiedAir(n)&&n.count<2;
+const singleUnknownAir=(n:Notice)=>unidentifiedAir(n)&&n.count<2&&!n.fastAir;
 const slowUnknownSurface=(type:string,affiliation:number,identification:number,speed:unknown)=>
   type==='surface'&&affiliation===0&&identification<=1&&!(typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastSurfaceKnots);
 const noticeRetention=(n:Pick<Notice,'minAnyDistance'|'type'>)=>n.minAnyDistance>farDistanceNmi||n.type==='land'?farRetentionSimS:retentionSimS;
@@ -52,6 +53,7 @@ function sameSector(a:Notice,b:Notice){
 function coversInfo(heard:Notice,next:Notice){
   if(!sameSector(heard,next))return false;
   if(!unidentifiedAir(next)&&next.band!==null&&heard.band!==next.band)return false;
+  if(next.fastAir&&!heard.fastAir)return false;
   if(next.affiliation===3&&heard.affiliation!==3)return false;
   if(heard.identification<next.identification)return false;
   if(next.identification>=2&&next.label&&heard.label!==next.label)return false;
@@ -123,7 +125,9 @@ export class TheaterContactDigest {
     const origin=nearest.position,rad=Math.PI/180,lon=((point.longitude_deg-origin.longitude_deg+540)%360)-180;
     const direction=Math.atan2(lon*Math.cos((point.latitude_deg+origin.latitude_deg)*rad/2),point.latitude_deg-origin.latitude_deg)/rad;
     const label=identification>=2&&typeof c.classification?.label==='string'?c.classification.label:null;
-    this.facts.set(e,{nearestId:anchor,ownedByTheater,type,affiliation,identification,label,band,tight,timed,error,point,distance,minAnyDistance,direction,count});
+    const speed=c.reported_motion?.speed_knots;
+    const fastAir=type==='aircraft'&&typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastAirKnots;
+    this.facts.set(e,{nearestId:anchor,ownedByTheater,type,affiliation,identification,label,band,fastAir,tight,timed,error,point,distance,minAnyDistance,direction,count});
   }
   private matchHistory(f:Notice,at:number){
     const far=f.minAnyDistance>farDistanceNmi;
@@ -152,6 +156,7 @@ export class TheaterContactDigest {
     if(!events.length)return false;
     let nearFirst=Infinity,nearLast=-Infinity,farFirst=Infinity,farLast=-Infinity;
     for(const e of events){
+      if(e.kind==='contact_became_relevant')return true;
       const f=this.facts.get(e);
       if(!f)return true;
       if(singleUnknownAir(f))continue;

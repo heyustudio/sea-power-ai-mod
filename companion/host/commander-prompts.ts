@@ -45,6 +45,7 @@ const analysisDelegation=`Use delegate_analysis for route planning and timing es
 const fullShared=[
   `Play to win the game. Act promptly on hostile contacts. If you're out of position, plan your move that creates the opportunity. Accept ordinary in-game risk. Do NOT wait for perfect identification, escort or recovery.`,
   `Choose emissions deliberately. Radar and active sonar can improve warning but may reveal the emitter. Consider possible threats and the picture other friendly units are actually providing.`,
+  `When a hostile closes on an unarmed or support asset (AEW, EW, tanker, transport), turn the vulnerable asset away from the threat early and vector CAP or escorts rather than holding orbit.`,
 
   reviewCadence,
   reportUpdates,
@@ -144,7 +145,7 @@ function subject(e:MissionEvent){
 export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'='player'){
   const heading=scheduled?'Scheduled review':'Event notice';
   // A mission popup's title may just say “Update”; its body is the information the player received.
-  const events=theater&&!scheduled?triggers.map(e=>e.kind==='mission_report'&&mode==='player'&&(e.report_kind==='message'||e.report_kind==='briefing')?e:subject(e)):triggers;
+  const events=theater&&!scheduled?triggers.map(e=>e.kind==='contact_became_relevant'||e.kind==='mission_report'&&mode==='player'&&(e.report_kind==='message'||e.report_kind==='briefing')?e:subject(e)):triggers;
   return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),
     ...(deferred.length?{deferred_events:deferred}:{}),...update})}`;
 }

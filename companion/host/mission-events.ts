@@ -121,6 +121,10 @@ export class MissionEvents {
           const kept=cleaned.fallbackOwners.filter(o=>active.has(o));
           cleaned={...cleaned,fallbackOwners:kept.length?kept:undefined};
         }
+        if(cleaned.theaterOnly&&cleaned.event.kind==='contact_became_relevant'){
+          const event=retainContactEvidence(cleaned.event,id=>next[id]===undefined);
+          return event?[{...cleaned,event}]:[];
+        }
         if(!cleaned.owner||!changed.has(cleaned.owner))return [cleaned];
         const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
         return event?[{...cleaned,event}]:[];
@@ -330,6 +334,7 @@ export class MissionEvents {
     if(same&&enabled){
       const tracks=new Map<string,Row>(before.contacts.map((c:Row)=>[c.track_id,c] as const));
       const affiliationChanges=new Map<string,string>();
+      const selfMarkedBy=new Map<string,string|undefined>();
       // Remember the plan at the event time as well as at delivery. Native work
       // can finish in the very snapshot in which its contact changes or disappears.
       const planned=new Map<string,string[]>();
@@ -347,6 +352,7 @@ export class MissionEvents {
         if(affiliation==='hostile'&&last!=='hostile')affiliationChanges.set(id,last===undefined?'first_reported_hostile':'became_hostile');
         const isNew=last===undefined&&(affiliation==='hostile'||affiliation==='unknown'&&identification!=='identified');
         const markedSelf=!isNew&&!!old&&old.affiliation!==c.affiliation?this.consumeContactMark(id,affiliation,at):undefined;
+        if(markedSelf&&affiliation==='hostile')selfMarkedBy.set(id,markedSelf.owner);
         const changed=affiliation==='hostile'&&(!old||reportedAffiliation(old)!=='hostile')&&!markedSelf||
           identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral';
         const material=old&&(old.affiliation!==c.affiliation||old.details?.identification!==c.details?.identification||old.details?.reported_type!==c.details?.reported_type||
@@ -362,7 +368,14 @@ export class MissionEvents {
           add({kind:usableFix(c)?'target_fix_regained':'target_fix_lost',simulation_s:at,track_id:c.track_id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       }
       const actors=new Map<string,Row>(before.own_units.map((u:Row)=>[u.actor_id,u]));
-      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner,salvoRepeat)=>add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})}));
+      this.bubbles.observe(s,discontinuity?new Map():tracks,actors,this.owners,affiliationChanges,(event,owner,salvoRepeat,contact)=>{
+        if(owner===undefined){
+          add(event,{theater:true,theaterOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})});
+          if(contact)digestCandidates.push({event,contact});
+        }else{
+          add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})});
+        }
+      },selfMarkedBy);
       for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
@@ -428,7 +441,11 @@ export class MissionEvents {
         const present=new Set(s.own_units.map((u:Row)=>u.actor_id));
         for(const id of this.landWarnings.keys())if(!present.has(id))this.landWarnings.delete(id);
       }
-    }else for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
+    }else{
+      for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
+      this.bubbles.seedOwner(s,undefined,this.owners);
+      for(const owner of new Set(Object.values(this.owners)))if(owner&&owner!=='Player')this.bubbles.seedOwner(s,owner,this.owners);
+    }
     const presentPending=new Set<string>();
     for(const u of s.own_units??[]){
       if(u.player_controlled===true||u.tactical_state?.damage_state==='destroyed')continue;
@@ -752,10 +769,13 @@ export class MissionEvents {
         immediate.length=0;immediate.push(...nextImmediate);
       }
     }
-    // An entry already includes the same observation's identification and plot facts.
-    if(immediate.some(e=>e.kind==='contact_became_relevant')){
-      const entries=new Set(immediate.filter(e=>e.kind==='contact_became_relevant').map(e=>`${e.track_id}:${e.simulation_s}`));
-      return {immediate:immediate.filter(e=>!(e.kind==='contact_new'||e.kind==='contact_changed'||e.kind==='target_fix_regained')||!entries.has(`${e.track_id}:${e.simulation_s}`)),deferred};
+    // An entry already includes the same observation's identification and plot facts (and for Theater,
+    // a raid-throttled closing_threat suppresses its paired contact_new/contact_changed on that tick).
+    const relevantEntries=new Set<string>();
+    for(const e of immediate)if(e.kind==='contact_became_relevant')relevantEntries.add(`${e.track_id}:${e.simulation_s}`);
+    if(theater)for(const e of deferred)if(e.kind==='contact_became_relevant')relevantEntries.add(`${e.track_id}:${e.simulation_s}`);
+    if(relevantEntries.size){
+      return {immediate:immediate.filter(e=>!(e.kind==='contact_new'||e.kind==='contact_changed'||e.kind==='target_fix_regained')||!relevantEntries.has(`${e.track_id}:${e.simulation_s}`)),deferred};
     }
     return {immediate,deferred};
   }

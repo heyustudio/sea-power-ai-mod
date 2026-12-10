@@ -1386,3 +1386,45 @@ test('Theater receives deck_group_ready and task group wakes on plan wake_on_arr
     assert.equal(ipEvent.wake_on_arrival,true);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('Theater wakes with full closing_threat reasons and exposed unit in event_context when hostile closes on Theater AEW',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-theater-aew-')),session='theater-aew';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Theater AEW fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const e2c={actor_id:'e2c-1',kind:3,identity:{display_name:'E-2C Hawkeye'},position:{latitude_deg:0,longitude_deg:0},
+    tactical_state:{in_flight:true,activity:'Loitering'}};
+  const bandit=(lon:number)=>({track_id:'track-mig',affiliation:3,location_kind:1,position_estimate:{latitude_deg:0,longitude_deg:lon},
+    age_sim_s:1,uncertainty_radius_nmi:0.1,reported_motion:{speed_knots:650},details:{identification:1,track_state:1,reported_type:'aircraft'}});
+  let seq=0;
+  const advance=(t:number,contacts:Row[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts,own_units:[e2c],battlefield_events:[]};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,[bandit(90/60)]);
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const theaterPrompts:string[]=[];
+  fake.setResponses(Array.from({length:6},()=>(context)=>{
+    theaterPrompts.push(String(context.messages.at(-1)?.content??''));
+    return fauxAssistantMessage('Turning E-2C away.');
+  }));
+  const waitTheater=()=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error('No Theater reply'));},3000);
+    function listen(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const opening=waitTheater();
+    advance(30,[bandit(80/60)]);
+    await opening;
+
+    // Bandit closes inside 60 nmi of Theater-held E-2C -> wakes Theater with full closing_threat reasons AND e2c-1 in event_context.
+    const woke=waitTheater();
+    advance(40,[bandit(55/60)]);
+    await woke;
+    const packet=JSON.parse(theaterPrompts.at(-1)!.split('\n')[1]);
+    assert.equal(packet.triggering_events[0].kind,'contact_became_relevant');
+    assert.deepEqual(packet.triggering_events[0].reasons,[{kind:'closing_threat',tier:'outer',exposed_actor_ids:['e2c-1'],vulnerable_actor_ids:['e2c-1'],min_distance_nmi:55}]);
+    assert.ok(packet.event_context.units['e2c-1'],'event_context includes exposed Theater AEW unit');
+    assert.ok(packet.event_context.contacts['track-mig'],'event_context includes closing hostile track');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

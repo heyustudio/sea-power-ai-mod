@@ -556,7 +556,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(Array.isArray(e.members))for(const m of e.members)addActor(m);
       if(typeof e.track_id==='string')trackIds.add(e.track_id);
       if(Array.isArray(e.track_ids))for(const tid of e.track_ids)if(typeof tid==='string')trackIds.add(tid);
-      if(Array.isArray(e.reasons))for(const r of e.reasons)if(Array.isArray(r?.own_weapons))for(const w of r.own_weapons)addActor(w?.actor_id);
+      if(Array.isArray(e.reasons))for(const r of e.reasons){
+        if(Array.isArray(r?.own_weapons))for(const w of r.own_weapons)addActor(w?.actor_id);
+        if(Array.isArray(r?.exposed_actor_ids))for(const aid of r.exposed_actor_ids)addActor(aid);
+        if(Array.isArray(r?.vulnerable_actor_ids))for(const aid of r.vulnerable_actor_ids)addActor(aid);
+        if(Array.isArray(r?.observer_actor_ids))for(const aid of r.observer_actor_ids)addActor(aid);
+      }
     }
     const activeUnitList=[...unitIds].map(id=>rawUnits.get(id)).filter((u):u is Row=>!!u);
     const unitPoints=activeUnitList.map(u=>u.position).filter(validPoint);
