@@ -1315,3 +1315,73 @@ test('inoperable or player-controlled decks never stall landing batches and land
   events.setOwners({p2:'CAP'});
   assert.deepEqual(events.pending(0,id=>id==='p2',false,undefined,'CAP').immediate,[]);
 });
+
+test('Theater receives deck_group_ready and task group wakes on plan wake_on_arrival leg',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-event-gaps-')),session='event-gaps';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Event gaps fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const ip={latitude_deg:15,longitude_deg:25},target={latitude_deg:16,longitude_deg:26};
+  const sentBodies:Row[]=[];
+  live.issueMovement=async(_s,_a,_t,_l,command_id,body)=>{sentBodies.push(body as Row);return {command_id,task_id:'route-1',stage:4,reason_code:'native_route_queued',simulation_s:live.snapshot?.simulation_s??0};};
+  const ddg=(phase:string)=>({actor_id:'ddg-1',kind:1,identity:{display_name:'Spruance'},position:{latitude_deg:14,longitude_deg:24},
+    tactical_state:{flight_deck:{deck_kind:'helipad',pending_groups:[{launch_id:'l-1',name:'SH-60B',loadout_name:'ASW',count:1,phase,launch_allowed:false}]}}});
+  const jet=()=>({actor_id:'jet-1',kind:3,identity:{display_name:'A-6E 1'},position:{latitude_deg:14,longitude_deg:24},
+    tactical_state:{in_flight:true,activity:'Loitering'}});
+  let seq=0;
+  const advance=(t:number,phase:string,battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units:[ddg(phase),jet()],battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,'preparing');
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const theaterPrompts:string[]=[],strikePrompts:string[]=[];
+  let assigned=false,planned=false;
+  fake.setResponses(Array.from({length:12},()=>(context,_,__,model)=>{
+    const last=context.messages.at(-1);
+    const text=String(last?.content??'');
+    if(model.id===defaults.theater.model){
+      theaterPrompts.push(text);
+      if(!assigned){
+        assigned=true;
+        return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Strike',role:'strike',actors:['ddg-1','jet-1'],order:'Strike target.'}),{stopReason:'toolUse'});
+      }
+      return fauxAssistantMessage('Deck checked.');
+    }
+    strikePrompts.push(text);
+    if(!planned&&last?.role==='user'){
+      planned=true;
+      return fauxAssistantMessage(fauxToolCall('plan',{actor_id:'jet-1',legs:[{point:ip,wake_on_arrival:true},{point:target}]}),{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Roger.');
+  }));
+  const waitReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const openDone=Promise.all([waitReply('Theater'),waitReply('Strike')]);
+    await theater.send('Assign Strike.','assign-event-gaps');
+    await openDone;
+    assert.equal(sentBodies.length,1);
+    assert.deepEqual(sentBodies[0].route_legs,[{point:ip},{point:target}],'wire payload strips wake_on_arrival');
+
+    // Deck group becomes ready -> wakes Theater with launch_id/aircraft_name/loadout_name, NOT Strike.
+    const strikeCountBeforeDeck=strikePrompts.length;
+    const deckWoke=waitReply('Theater');
+    advance(40,'ready');
+    await deckWoke;
+    await new Promise(r=>setTimeout(r,40));
+    assert.equal(strikePrompts.length,strikeCountBeforeDeck,'Strike must not wake for Theater deck_group_ready');
+    const deckNotice=JSON.parse(theaterPrompts.at(-1)!.split('\n')[1]).triggering_events[0];
+    assert.deepEqual(deckNotice,{kind:'deck_group_ready',simulation_s:40,deck_actor_id:'ddg-1',name:'Spruance',launch_id:'l-1',aircraft_name:'SH-60B',loadout_name:'ASW',count:1});
+
+    // Jet reaches IP (plain leg marked wake_on_arrival: true) -> wakes Strike immediately.
+    const ipWoke=waitReply('Strike');
+    advance(60,'ready',[{sequence:1,kind:'waypoint_arrived',actor_id:'jet-1',task_id:'route-1',simulation_s:60,waypoint:ip}]);
+    await ipWoke;
+    const ipEvent=JSON.parse(strikePrompts.at(-1)!.split('\n')[1]).triggering_events[0];
+    assert.equal(ipEvent.kind,'waypoint_arrived');
+    assert.equal(ipEvent.wake_on_arrival,true);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

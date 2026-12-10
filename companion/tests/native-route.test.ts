@@ -10,7 +10,7 @@ import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import {defaults} from './fixture-settings.ts';
 import {MissionEvents} from '../host/mission-events.ts';
-import {routeCommand} from '../host/native-route.ts';
+import {routeCommand,validatePlanInput,wakeOnArrivalPoints} from '../host/native-route.ts';
 import type {Row} from '../shared/replay.ts';
 
 test('plan replaces an existing commander route immediately by default, or keeps the active leg when requested',()=>{
@@ -258,4 +258,49 @@ test('routine sonobuoy drop triggers stay deferred while weapon attack triggers 
   events.observe({...base,simulation_s:30,own_units:[{...helo,native_route:[]}],battlefield_events:[withAction,revised]},true);
   assert.deepEqual(events.pending(c2,id=>id==='helo',false,undefined,'ASW').immediate,[withAction,revised],
     'a reused route ID and point do not identify a trigger as a buoy drop');
+});
+
+test('wake_on_arrival strips from wire legs, rejects loops, wakes plain intermediate arrivals, and preserves active leg on keep_active_leg',()=>{
+  const p1={latitude_deg:10,longitude_deg:20},p2={latitude_deg:11,longitude_deg:21},p3={latitude_deg:12,longitude_deg:22};
+  const unit={actor_id:'strike-1',kind:3,owned_tasks:[{kind:1,task_id:'route-7'}],native_route:[{point:p1},{point:p2}]};
+  const snap={session_id:'link',scene_generation:1,simulation_s:1,contacts:[],own_units:[unit]};
+
+  // Validation rejects wake_on_arrival on looping patrols.
+  assert.throws(()=>validatePlanInput({actor_id:'strike-1',loop:true,legs:[{point:p1,wake_on_arrival:true},{point:p2}]}),/wake_on_arrival/);
+
+  // Wire body omits wake_on_arrival while wakeOnArrivalPoints resolves requested legs.
+  const plan={actor_id:'strike-1',legs:[{point:p1,wake_on_arrival:true},{point:p2}]};
+  validatePlanInput(plan);
+  const wire=routeCommand(snap,plan);
+  assert.deepEqual(wire.route_legs,[{point:p1},{point:p2}],'wire payload must not include wake_on_arrival');
+  assert.deepEqual(wakeOnArrivalPoints(snap,plan),[p1]);
+
+  const events=new MissionEvents();
+  events.setOwners({'strike-1':'Strike'});
+  events.observe(snap,true);
+  events.setWaypointWakes('strike-1',[p1],false,undefined,'route-7');
+
+  // Revising future legs with keep_active_leg keeps p1 and adds p3.
+  events.setWaypointWakes('strike-1',[p3],true,p1,'route-7');
+
+  // Arriving at p1 (plain navigation leg with no waypoint_actions) wakes immediately with wake_on_arrival: true.
+  const c0=events.cursor;
+  const arr1={sequence:1,kind:'waypoint_arrived',actor_id:'strike-1',task_id:'route-7',simulation_s:10,waypoint:p1};
+  events.observe({...snap,simulation_s:10,battlefield_events:[arr1]},true);
+  assert.deepEqual(events.pending(c0,id=>id==='strike-1',false,undefined,'Strike'),{
+    immediate:[{...arr1,wake_on_arrival:true}],deferred:[],
+  });
+
+  // Arriving at unmarked plain leg p2 remains deferred.
+  const c1=events.cursor;
+  const arr2={sequence:2,kind:'waypoint_arrived',actor_id:'strike-1',task_id:'route-7',simulation_s:20,waypoint:p2};
+  events.observe({...snap,simulation_s:20,battlefield_events:[arr2]},true);
+  assert.deepEqual(events.pending(c1,id=>id==='strike-1',false,undefined,'Strike'),{immediate:[],deferred:[arr2]});
+
+  // Clearing wakes (e.g., release_route / RTB) stops p3 from waking.
+  events.clearWaypointWakes('strike-1');
+  const c2=events.cursor;
+  const arr3={sequence:3,kind:'waypoint_arrived',actor_id:'strike-1',task_id:'route-7',simulation_s:30,waypoint:p3};
+  events.observe({...snap,simulation_s:30,battlefield_events:[arr3]},true);
+  assert.deepEqual(events.pending(c2,id=>id==='strike-1',false,undefined,'Strike'),{immediate:[],deferred:[arr3]});
 });

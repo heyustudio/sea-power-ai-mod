@@ -817,3 +817,166 @@ test('ongoing gunfire warnings and unchanged-damage hits back off progressively 
   assert.deepEqual(events.pending(c,()=>true,false,undefined,'TU').immediate.map(e=>e.kind),['own_unit_damage_changed','own_unit_hit'],
     'damage escalation wakes immediately and resets the hit backoff streak');
 });
+
+test('deck_group_ready wakes only Theater on ready transitions, ignores opening/held/player decks, and respects launches_disabled',()=>{
+  const events=new MissionEvents();
+  const ddg=(groups:Row[],extra:Row={})=>({actor_id:'ddg-1',kind:1,identity:{display_name:'Spruance'},position:point(0),
+    tactical_state:{flight_deck:{deck_kind:'helipad',pending_groups:groups,...extra}}});
+  const playerCv=(groups:Row[])=>({actor_id:'cv-p',kind:1,player_controlled:true,identity:{display_name:'Player CV'},position:point(0),
+    tactical_state:{flight_deck:{deck_kind:'carrier',pending_groups:groups}}});
+  let seq=0;
+  const frame=(t:number,units:Row[])=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units:units,contacts:[]});
+  events.setOwners({'ddg-1':'SAG'});
+
+  // Opening baseline has launch-0 already ready -> seeded, does not fire a spurious wake.
+  const ready0={launch_id:'launch-0',name:'SH-60B',loadout_name:'ASW',count:1,phase:'ready',launch_allowed:false};
+  const prep1={launch_id:'launch-1',name:'SH-60B',loadout_name:'Surface Search',count:1,phase:'preparing',launch_allowed:false};
+  events.observe(frame(0,[ddg([ready0,prep1]),playerCv([])]),true);
+  assert.deepEqual(events.pending(0,()=>false,true).immediate,[]);
+
+  // launch-1 transitions to ready -> wakes Theater ONLY (NOT SAG which owns ddg-1).
+  const c0=events.cursor;
+  const ready1={...prep1,phase:'ready'};
+  events.observe(frame(60,[ddg([ready0,ready1]),playerCv([{launch_id:'p-1',name:'F-14A',loadout_name:'CAP',count:2,phase:'ready',launch_allowed:false}])]),true);
+  assert.deepEqual(events.pending(c0,()=>false,true).immediate,[
+    {kind:'deck_group_ready',simulation_s:60,deck_actor_id:'ddg-1',name:'Spruance',launch_id:'launch-1',aircraft_name:'SH-60B',loadout_name:'Surface Search',count:1},
+  ]);
+  assert.deepEqual(events.pending(c0,id=>id==='ddg-1',false,undefined,'SAG').immediate,[],'delegated ship owner must not wake for Theater-only deck readiness');
+
+  // Leaving launch-1 held across a launches_disabled flicker does not re-fire; a new group ready while launches_disabled wakes once launches re-enable.
+  const ready2={launch_id:'launch-2',name:'SH-60B',loadout_name:'ASW',count:1,phase:'ready',launch_allowed:false};
+  const c1=events.cursor;
+  events.observe(frame(90,[ddg([ready0,ready1,ready2],{launches_disabled:true})]),true);
+  assert.deepEqual(events.pending(c1,()=>false,true).immediate,[],'launches_disabled holds deck_group_ready until authorizable');
+  const c2=events.cursor;
+  events.observe(frame(120,[ddg([ready0,ready1,ready2],{launches_disabled:false})]),true);
+  assert.deepEqual(events.pending(c2,()=>false,true).immediate.map(e=>e.launch_id),['launch-2'],'only newly authorizable group wakes; previously held groups stay silent');
+
+  // Overflowing the ring with Theater-only deck events never forces an unrelated task group into gap recovery.
+  const taskCursor=events.cursor;
+  for(let i=0;i<140;i++){
+    events.observe(frame(200+i,[ddg([{launch_id:`spam-${i}`,name:'SH-60B',loadout_name:'ASW',count:1,phase:'ready',launch_allowed:false}])]),true);
+  }
+  assert.equal(events.hasGap(taskCursor,'SAG'),false,'theaterOnly eviction must not force task group gap recovery');
+  assert.equal(events.hasGap(taskCursor),true,'Theater still sees gap when its own events evict');
+});
+
+test('salvo_resolved coalesces offensive ASM/torpedo/bomb outcomes, skips pure intercepts/kills and defensive AAW/gunfire',()=>{
+  const events=new MissionEvents();
+  const ship=(actor_id:string,extra:Row={})=>({actor_id,kind:1,position:point(0),...extra});
+  const surfaceTarget={track_id:'track-ship',affiliation:3,location_kind:1,position_estimate:point(0.5),age_sim_s:0.5,details:{identification:3,track_state:1,reported_type:'surface'}};
+  const airTarget={track_id:'track-air',affiliation:3,location_kind:1,position_estimate:point(0.3),age_sim_s:0.5,details:{identification:3,track_state:1,reported_type:'aircraft'}};
+  const missileTarget={track_id:'track-msl',affiliation:3,location_kind:1,position_estimate:point(0.1),age_sim_s:0.5,details:{identification:3,track_state:1,reported_type:'missile'}};
+  const frame=(seq:number,inFlight:Row[],bfEvents:Row[]=[])=>({session_id:'link',scene_generation:1,simulation_s:seq,snapshot_sequence:seq,
+    own_units:[ship('a'),ship('b'),ship('p',{player_controlled:true})],contacts:[surfaceTarget,airTarget,missileTarget],own_weapons_in_flight:inFlight,battlefield_events:bfEvents});
+  events.setOwners({a:'SAG',b:'SAG',p:'Player'});
+  events.observe(frame(1,[]),true);
+
+  // 1) Multi-ship ASM salvo: 1 hit (target survives), 1 miss -> held until both finish, then ONE salvo_resolved to SAG (not Theater).
+  const c0=events.cursor;
+  const asm=(shot_id:string,launcher_id:string)=>({shot_id,launcher_id,name:'RGM-84A',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-ship'});
+  events.observe(frame(10,[asm('h1','a'),asm('h2','b')]),true);
+  events.observe(frame(15,[asm('h2','b')],[{sequence:1,kind:'weapon_hit',simulation_s:15,shot_id:'h1',launcher_id:'a',track_id:'track-ship'}]),true);
+  assert.deepEqual(events.pending(c0,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[],'held while h2 is still in flight');
+  events.observe(frame(20,[]),true);
+  assert.deepEqual(events.pending(c0,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate,[
+    {kind:'salvo_resolved',simulation_s:20,weapon_name:'RGM-84A',count:2,hits:1,unresolved:1,launcher_id:'a',launcher_ids:['a','b'],track_id:'track-ship'},
+  ]);
+  assert.deepEqual(events.pending(c0,()=>false,true).immediate,[],'delegated salvo_resolved does not wake Theater');
+
+  // 2) Repeat salvo_resolved within 45s cooldown is deferred.
+  const c1=events.cursor;
+  events.observe(frame(40,[asm('h3','a')]),true);
+  events.observe(frame(45,[]),true);
+  const cd=events.pending(c1,id=>id==='a',false,new Set(),'SAG');
+  assert.deepEqual(cd.immediate,[]);
+  assert.equal(cd.deferred.filter(e=>e.kind==='salvo_resolved').length,1);
+
+  // 3) Target confirmed destroyed in the same snapshot suppresses redundant salvo_resolved.
+  const c2=events.cursor;
+  const torp={shot_id:'t1',launcher_id:'a',name:'Mk 48',weapon_domain:'torpedo',weapon_type:'Torpedo',target_track_id:'track-ship'};
+  events.observe(frame(100,[torp]),true);
+  events.observe(frame(110,[],[
+    {sequence:2,kind:'weapon_hit',simulation_s:110,shot_id:'t1',launcher_id:'a',track_id:'track-ship'},
+    {sequence:3,kind:'contact_destroyed',simulation_s:110,track_id:'track-ship'},
+  ]),true);
+  assert.deepEqual(events.pending(c2,id=>id==='a',false,new Set(['track-ship']),'SAG').immediate.map(e=>e.kind),['contact_destroyed'],
+    'contact_destroyed suppresses duplicate salvo_resolved');
+
+  // 4) Pure interception suppresses salvo_resolved (own_weapon_intercepted already wakes); mixed intercept+hit emits both.
+  const c3=events.cursor;
+  events.observe(frame(200,[asm('m1','a'),asm('m2','a')]),true);
+  events.observe(frame(210,[],[
+    {sequence:4,kind:'own_weapon_intercepted',simulation_s:210,shot_id:'m1',launcher_id:'a',weapon_name:'RGM-84A'},
+    {sequence:5,kind:'weapon_hit',simulation_s:210,shot_id:'m2',launcher_id:'a',track_id:'track-ship'},
+  ]),true);
+  const mixed=events.pending(c3,id=>id==='a',false,new Set(),'SAG').immediate;
+  assert.deepEqual(mixed.map(e=>e.kind),['own_weapon_intercepted','salvo_resolved']);
+  assert.deepEqual(mixed[1],{kind:'salvo_resolved',simulation_s:210,weapon_name:'RGM-84A',count:2,hits:1,intercepted:1,launcher_id:'a',track_id:'track-ship'});
+
+  // 5) Defensive SAMs vs air/missile, AAMs vs air, gun shells, rockets, and player-controlled shots are excluded; anti-surface SM-2 and bombs are included.
+  const c4=events.cursor;
+  events.observe(frame(300,[
+    {shot_id:'sam-air',launcher_id:'a',name:'RIM-66C',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-air'},
+    {shot_id:'sam-msl',launcher_id:'a',name:'RIM-66C',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-msl'},
+    {shot_id:'aam-air',launcher_id:'a',name:'AIM-54A',weapon_domain:'missile',weapon_type:'AR AAM',target_track_id:'track-air'},
+    {shot_id:'shell-1',launcher_id:'a',name:'127mm',weapon_domain:'unknown',weapon_type:'Projectile',target_track_id:'track-ship'},
+    {shot_id:'player-asm',launcher_id:'p',name:'RGM-84A',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-ship'},
+  ]),true);
+  events.observe(frame(310,[]),true);
+  assert.deepEqual(events.pending(c4,id=>id==='a'||id==='b'||id==='p',false,new Set(),'SAG').immediate,[],'defensive AAW, gunfire, and player shots do not emit salvo_resolved');
+
+  const c5=events.cursor;
+  events.observe(frame(350,[
+    {shot_id:'sm2-asuw',launcher_id:'a',name:'RIM-66C',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-ship'},
+    {shot_id:'bomb-1',launcher_id:'b',name:'Mk 82',weapon_domain:'unknown',weapon_type:'Bomb'},
+  ]),true);
+  events.observe(frame(360,[]),true);
+  assert.deepEqual(events.pending(c5,id=>id==='a'||id==='b',false,new Set(),'SAG').immediate.map(e=>[e.kind,e.weapon_name,e.unresolved]),[
+    ['salvo_resolved','RIM-66C',1],
+    ['salvo_resolved','Mk 82',1],
+  ]);
+});
+
+test('own_aircraft_bingo_fuel wakes on unexpected BingoFuel, suppresses already-RTB aircraft, and coalesces formation peers',()=>{
+  const events=new MissionEvents();
+  const air=(actor_id:string,activity:string,extra:Row={})=>({
+    actor_id,kind:3,identity:{display_name:actor_id},position:point(0),
+    tactical_state:{in_flight:true,activity,fuel_remaining_pct:18.5,formation_id:'f-cap',following_formation:true,...extra},
+  });
+  let seq=0;
+  const frame=(t:number,units:Row[])=>({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units:units,contacts:[]});
+  events.setOwners({f1:'CAP',f2:'CAP',f3:'CAP',f4:'CAP',fp:'Player'});
+  events.observe(frame(1,[
+    air('f1','CAP',{is_leader:true,following_formation:undefined}),
+    air('f2','CAP'),
+    air('f3','CAP',{following_formation:false}),
+    air('f4','ReturnToBase',{formation_id:'f-other'}),
+    {...air('fp','CAP',{formation_id:'f-p'}),player_controlled:true},
+  ]),true);
+
+  // f1 hits BingoFuel -> wakes CAP; f4 (already RTB) and fp (player-controlled) stay silent.
+  const c0=events.cursor;
+  events.observe(frame(10,[
+    air('f1','BingoFuel',{is_leader:true,following_formation:undefined}),
+    air('f2','CAP'),
+    air('f3','CAP',{following_formation:false}),
+    air('f4','BingoFuel',{formation_id:'f-other'}),
+    {...air('fp','BingoFuel',{formation_id:'f-p'}),player_controlled:true},
+  ]),true);
+  assert.deepEqual(events.pending(c0,id=>id!=='fp',false,undefined,'CAP').immediate,[
+    {kind:'own_aircraft_bingo_fuel',simulation_s:10,actor_id:'f1',name:'f1',fuel_remaining_pct:18.5},
+  ]);
+
+  // Wingman f2 in the same formation hitting BingoFuel 5s later is deferred; detached f3 wakes independently.
+  const c1=events.cursor;
+  events.observe(frame(15,[
+    air('f1','BingoFuel',{is_leader:true,following_formation:undefined}),
+    air('f2','BingoFuel'),
+    air('f3','BingoFuel',{following_formation:false}),
+    air('f4','BingoFuel',{formation_id:'f-other'}),
+  ]),true);
+  const p1=events.pending(c1,id=>id!=='fp',false,undefined,'CAP');
+  assert.deepEqual(p1.immediate.map(e=>e.actor_id),['f3'],'detached wingman wakes independently');
+  assert.deepEqual(p1.deferred.map(e=>e.actor_id),['f2'],'in-formation peer within cooldown stays deferred');
+});

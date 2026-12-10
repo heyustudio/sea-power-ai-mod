@@ -33,6 +33,7 @@ const waypoint=obj({
   attack:opt(attack),
   finish:opt(oneOf(['return_to_base','refuel'],{description:'Final-leg arrival order: return_to_base starts recovery (blocks new routes); refuel requires tanker_id before BingoFuel.'})),
   tanker_id:opt(tankerId),
+  wake_on_arrival:opt(bool({description:'Wake you on arrival at this intermediate waypoint (final legs and waypoints with arrival actions already wake).'})),
 });
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:oneOf([1,2,4,5,8,10])},
   {description:'Unit-scope aircraft with sonobuoy_line option; approach and each drop count toward the 8-leg limit.'})});
@@ -54,7 +55,7 @@ type Attack=StaticObject<typeof salvo>&Target<Static<typeof pointRef>>;
 type WaypointLeg=Omit<Static<typeof waypoint>,'attack'|'point'>&{point:Static<typeof pointRef>;attack?:Attack};
 type RoutePlan=WaypointToolInput&{legs:(WaypointLeg|Static<typeof line>)[]};
 type WireAttack=StaticObject<typeof salvo>&Target<Point>;
-type ResolvedLeg=Omit<WaypointLeg,'point'|'attack'>&{point:Point;attack?:WireAttack};
+type ResolvedLeg=Omit<WaypointLeg,'point'|'attack'|'wake_on_arrival'>&{point:Point;attack?:WireAttack};
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;replace_active_leg?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string};
 
 export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan{
@@ -74,8 +75,8 @@ export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan{
       throw Error(`Leg ${n}: towed_duration_s requires towed_sonar: true`);
     if(entry.finish==='refuel'&&!entry.tanker_id)throw Error(`Leg ${n}: finish: refuel requires tanker_id`);
     if(entry.finish!=='refuel'&&entry.tanker_id!==undefined)throw Error(`Leg ${n}: tanker_id is only allowed when finish is refuel`);
-    if(a.loop&&(entry.attack!==undefined||entry.finish!==undefined))
-      throw Error(`Leg ${n}: loop: true only allows navigation legs (no attack or finish)`);
+    if(a.loop&&(entry.attack!==undefined||entry.finish!==undefined||entry.wake_on_arrival===true))
+      throw Error(`Leg ${n}: loop: true only allows navigation legs (no attack, finish, or wake_on_arrival)`);
   }
 }
 
@@ -103,7 +104,7 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     if(!a.legs.length)throw Error('Provide legs, or keep_active_leg: true with legs: [] to clear future legs');
     if(existing){routeId=existing;replaceActive=true;}
   }
-  if(a.loop&&(a.legs.length<2||a.legs.some(l=>!('point' in l)||l.attack||l.finish)))throw Error('A loop needs at least two navigation legs, with no attack or terminal order');
+  if(a.loop&&(a.legs.length<2||a.legs.some(l=>!('point' in l)||l.attack||l.finish||l.wake_on_arrival)))throw Error('A loop needs at least two navigation legs, with no attack, terminal order, or wake_on_arrival');
   const fix=(ref:Parameters<typeof resolvePoint>[1])=>{const p=resolvePoint(s,ref);if(!p)throw Error('Waypoint requires a current published point');return p;};
   const track=(id:string)=>{if(!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===id)))throw Error('Waypoint action requires a current positioned track');};
   const fitted=(id:string)=>unit.surface_weapons?.entries?.find((w:Row)=>w.weapon_id===id);
@@ -122,7 +123,7 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
   const legs=expanded.map((leg,i):ResolvedLeg=>{
     if(i<expanded.length-1&&leg.finish)throw Error('A finish order must be on the final leg');
     if(leg.finish==='refuel'?!leg.tanker_id:leg.tanker_id!==undefined)throw Error('A planned refuel requires a tanker_id');
-    const {attack,...rest}=leg;let payload:WireAttack|undefined;
+    const {attack,wake_on_arrival:_,...rest}=leg;let payload:WireAttack|undefined;
     if(rest.altitude_ft!==undefined&&![3,4].includes(unit.kind))throw Error('altitude_ft applies only to aircraft');
     if(rest.vertical!==undefined&&unit.kind!==2)throw Error('vertical applies only to submarines; use altitude_ft for aircraft');
     if(attack){
@@ -140,4 +141,14 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
   });
   return {kind:1,navigation_policy:1,route_legs:legs,...(a.loop?{route_loop:true as const}:{}),...(replaceActive?{replace_active_leg:true as const}:{}),...wireMovementScope(effectiveScope),
     ...(roster?{formation_roster:roster}:{}),...(routeId?{target_task_id:routeId}:{})};
+}
+
+export function wakeOnArrivalPoints(s:Row,a:RoutePlan):Point[]{
+  const points:Point[]=[];
+  for(const entry of a.legs){
+    if('sonobuoy_line' in entry||entry.wake_on_arrival!==true)continue;
+    const p=resolvePoint(s,entry.point);
+    if(p)points.push(p);
+  }
+  return points;
 }
