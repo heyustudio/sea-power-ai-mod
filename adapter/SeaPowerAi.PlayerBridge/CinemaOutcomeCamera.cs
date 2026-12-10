@@ -24,7 +24,8 @@ internal sealed class CinemaOutcomeCamera
     internal bool Shooting=>hold.Active;
     internal bool ShootingAntiSurface=>hold.Active&&planted!=null&&IsAntiSurface(planted.Weapon,planted.Partner);
     internal bool Following(WeaponBase w)=>following!=null&&ReferenceEquals(following.Weapon,w);
-    internal static bool IsAntiSurface(WeaponBase w,ObjectBase? partner){
+    internal static bool IsAntiSurface(WeaponBase? w,ObjectBase? partner){
+        if(w==null)return false;
         if(w is Torpedo or Bomb)return true;
         if(w is not Missile)return false;
         if(partner!=null&&!partner.IsDespawned)return partner is Vessel or LandUnit;
@@ -101,7 +102,7 @@ internal sealed class CinemaOutcomeCamera
             if(!hold.Active&&ReadyInWater(current.Weapon)&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
         if(clock<nextReview)return;nextReview=clock+.16f;
         bool hasInboundAsm=following!=null&&Valid(following.Weapon)&&following.Weapon is Missile&&IsAntiSurface(following.Weapon,following.Partner)||
-            hold.Active&&planted!=null&&Valid(planted.Weapon)&&planted.Weapon is Missile&&IsAntiSurface(planted.Weapon,planted.Partner);
+            hold.Active&&planted!=null&&planted.Weapon is Missile&&IsAntiSurface(planted.Weapon,planted.Partner);
         for(int i=0;i<slots.Length;i++){var r=slots[i];if(r==null)continue;if(!Valid(r.Weapon)){slots[i]=null;continue;}
             if(r==following||!ReadyInWater(r.Weapon))continue;Sample(r);
             if(!hasInboundAsm&&r.Weapon is Missile&&IsAntiSurface(r.Weapon,r.Partner)&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&
