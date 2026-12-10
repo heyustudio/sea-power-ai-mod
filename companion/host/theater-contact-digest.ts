@@ -68,7 +68,7 @@ export class TheaterContactDigest {
   private turn=0;
   clear(){this.history=[];this.facts=new WeakMap();}
 
-  capture(e:MissionEvent,c:Row,s:Row,owners:Ownership,bubbleOwners?:readonly string[]){
+  capture(e:MissionEvent,c:Row,s:Row,owners:Ownership,bubbleOwners?:readonly string[],estimatedSpeedKnots?:number){
     const type=c.details?.reported_type;
     if(!trackedTypes.has(type))return;
     const fix=digestFix(c);
@@ -98,8 +98,11 @@ export class TheaterContactDigest {
         if(bubbleOwners?.includes(owner)&&gap<bubbleDist){nearestBubble=u;bubbleDist=gap;nearestBubbleOwner=owner;}
       }
     }
+    const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
+      ?c.reported_motion.speed_knots
+      :(typeof estimatedSpeedKnots==='number'&&Number.isFinite(estimatedSpeedKnots)?estimatedSpeedKnots:undefined);
     const affiliation=c.affiliation??0,identification=c.details?.identification??0;
-    const closeBypass=type!=='land'&&(!slowUnknownSurface(type,affiliation,identification,c.reported_motion?.speed_knots)
+    const closeBypass=type!=='land'&&(!slowUnknownSurface(type,affiliation,identification,speed)
       ?minTheaterDistance<=closeDistanceNmi:minTheaterSurfaceDistance<=closeDistanceNmi);
     if(closeBypass)return;
     let nearest:Row|undefined,distance=Infinity,anchor='',ownedByTheater=true;
@@ -125,7 +128,6 @@ export class TheaterContactDigest {
     const origin=nearest.position,rad=Math.PI/180,lon=((point.longitude_deg-origin.longitude_deg+540)%360)-180;
     const direction=Math.atan2(lon*Math.cos((point.latitude_deg+origin.latitude_deg)*rad/2),point.latitude_deg-origin.latitude_deg)/rad;
     const label=identification>=2&&typeof c.classification?.label==='string'?c.classification.label:null;
-    const speed=c.reported_motion?.speed_knots;
     const fastAir=type==='aircraft'&&typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastAirKnots;
     this.facts.set(e,{nearestId:anchor,ownedByTheater,type,affiliation,identification,label,band,fastAir,tight,timed,error,point,distance,minAnyDistance,direction,count});
   }

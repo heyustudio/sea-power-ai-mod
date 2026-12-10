@@ -134,11 +134,11 @@ export const openingMarker='\nOpening scenario: ';
 
 // Compact subjects for notices that don't need the whole report.
 function subject(e:MissionEvent){
-  const {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,hits,intercepted,unresolved,launch_id,aircraft_name,loadout_name,fuel_remaining_pct,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
+  const {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,hits,intercepted,unresolved,launch_id,aircraft_name,loadout_name,fuel_remaining_pct,estimated_speed_knots,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,wake_on_arrival,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander}=e;
   const headline=typeof e.text==='string'?e.text.trim().split('\n',1)[0].slice(0,120):undefined;
-  return {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,hits,intercepted,unresolved,launch_id,aircraft_name,loadout_name,fuel_remaining_pct,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
+  return {kind,simulation_s,track_id,track_ids,actor_id,launcher_id,launcher_ids,deck_actor_id,weapon_name,count,hits,intercepted,unresolved,launch_id,aircraft_name,loadout_name,fuel_remaining_pct,estimated_speed_knots,objective_id,name,label,reported_type,affiliation,affiliation_basis,identification,state,report_kind,task_id,reason,headline,
     damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,wake_on_arrival,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander};
 }

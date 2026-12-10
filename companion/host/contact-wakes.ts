@@ -36,10 +36,20 @@ const outerRaidCooldownSimS=120;
 const innerRaidCooldownSimS=60;
 
 export function freshFix(c:Row){return c.details?.track_state===1 && freshAge(c.age_sim_s) && !c.bearing_sector ? reportedContactPoint(c) : undefined;}
-export function plotEvent(kind:string,s:Row,c:Row):MissionEvent{
+export type ReadContactSpeed=(s:Row,c:Row)=>number|undefined;
+function contactSpeed(s:Row,c:Row,readSpeed?:ReadContactSpeed):number|undefined{
+  const reported=c.reported_motion?.speed_knots;
+  if(typeof reported==='number'&&Number.isFinite(reported))return reported;
+  const est=readSpeed?.(s,c);
+  return typeof est==='number'&&Number.isFinite(est)?est:undefined;
+}
+export function plotEvent(kind:string,s:Row,c:Row,readSpeed?:ReadContactSpeed):MissionEvent{
   const {hail_attempted:_,...facts}=contactFacts(c);
+  const reported=c.reported_motion?.speed_knots;
+  const estimated=!(typeof reported==='number'&&Number.isFinite(reported))?readSpeed?.(s,c):undefined;
   return {kind,simulation_s:s.simulation_s,snapshot_sequence:s.snapshot_sequence,track_id:c.track_id,...facts,...contactGeometry(c,true),
-    age_sim_s:c.age_sim_s??null,reported_height_ft:c.details?.reported_height_ft,reported_speed_knots:c.reported_motion?.speed_knots};
+    age_sim_s:c.age_sim_s??null,reported_height_ft:c.details?.reported_height_ft,reported_speed_knots:reported,
+    ...(typeof estimated==='number'&&Number.isFinite(estimated)?{estimated_speed_knots:estimated}:{})};
 }
 
 function unitActiveTargets(u:Row):Set<string>{
@@ -186,13 +196,13 @@ function observeClosing(entry:Entry,actorId:string,distance:number,at:number,fre
   return closing;
 }
 
-function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,isTheater:boolean,freshHostile:boolean,seeding:boolean){
+function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,isTheater:boolean,freshHostile:boolean,seeding:boolean,readSpeed?:ReadContactSpeed){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[],proximity:[]};
   const reportedType=c.details?.reported_type;
   const missile=reportedType==='missile',land=reportedType==='land';
   const plottedLand=land&&!!reportedContactPoint(c);
   const possible:Row[]=c.details?.identification===3?c.classification?.possible_weapon_ranges??[]:[];
-  const speedKnots=c.reported_motion?.speed_knots;
+  const speedKnots=contactSpeed(s,c,readSpeed);
   for(const u of units){
     // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs
     // or already-plotted stationary land installations are not scout discoveries.
@@ -260,10 +270,11 @@ function groupEvidence(units:Member[],c:Row,observers:Set<string>,entry:Entry,ro
   return evidence;
 }
 
-function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string,Row>,c:Row){
+function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string,Row>,s:Row,c:Row,readSpeed?:ReadContactSpeed){
   if(!prior||prior.affiliation!==3||prior.details?.reported_type!==c.details?.reported_type)return false;
   const p=freshFix(prior);if(!p)return false;
   const role=plotRoles[c.details.reported_type];
+  const fallbackSpeed=contactSpeed(s,c,readSpeed);
   for(const reason of reasons){
     for(const pair of reason.own_weapons??[]){
       const u=previousUnits.get(pair.actor_id);if(!u)continue;
@@ -274,7 +285,8 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
       const u=previousUnits.get(id);if(!u||!validPoint(u.position))continue;
       if(reason.kind==='closing_threat'){
         const prevM=member(u);
-        const prevRings=proximityRings(prevM,prior.details?.reported_type,!prevM.reach.get(role),prior.reported_motion?.speed_knots);
+        const prevSpeed=typeof prior.reported_motion?.speed_knots==='number'&&Number.isFinite(prior.reported_motion.speed_knots)?prior.reported_motion.speed_knots:fallbackSpeed;
+        const prevRings=proximityRings(prevM,prior.details?.reported_type,!prevM.reach.get(role),prevSpeed);
         const threshold=reason.tier==='inner'?prevRings?.inner:prevRings?.outer;
         if(positive(threshold)&&distanceNmi(u.position,p)>threshold)return true;
         continue;
@@ -293,7 +305,7 @@ export class ContactBubbles {
   clear(){this.groups.clear();this.missileSalvos.clear();this.raidCooldowns.clear();}
 
   /** Latch contacts already present in a group's (or Theater's) opening baseline without emitting wakes. */
-  seedOwner(s:Row,owner:string|undefined,owners:Ownership){
+  seedOwner(s:Row,owner:string|undefined,owners:Ownership,readSpeed?:ReadContactSpeed){
     const key=owner??theaterBubbleKey;
     const isTheater=owner===undefined;
     const units:Member[]=[];
@@ -314,7 +326,7 @@ export class ContactBubbles {
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
       if(!fix&&!observers.size)continue;
       const entry=tracks.get(c.track_id)??makeEntry(at);
-      const evidence=groupEvidence(units,c,observers,entry,role,fix,at,isTheater,false,true);
+      const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater,false,true,readSpeed);
       for(const actor of evidence.visual)entry.visualAt.set(actor,at);
       entry.last=at;
       if(entryHasState(entry))tracks.set(c.track_id,entry);
@@ -354,7 +366,7 @@ export class ContactBubbles {
     }
   }
 
-  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string|undefined,salvoRepeat?:boolean,contact?:Row)=>void,selfMarkedBy?:Map<string,string|undefined>){
+  observe(s:Row,before:Map<string,Row>,previousUnits:Map<string,Row>,owners:Ownership,affiliationChanges:Map<string,string>,emit:(event:MissionEvent,owner:string|undefined,salvoRepeat?:boolean,contact?:Row)=>void,selfMarkedBy?:Map<string,string|undefined>,readSpeed?:ReadContactSpeed){
     const groups=new Map<string,Member[]>();
     const present=new Set<string>();
     for(const u of s.own_units){
@@ -388,7 +400,7 @@ export class ContactBubbles {
         const wasTarget=entry.targets.size>0,wasWeaponThreat=entry.threats.size>0||entry.visualAt.size>0;
         const prevArmedTier=entry.maxArmedTier,prevVulnerableTier=entry.maxVulnerableTier;
         // When a commander marks a contact hostile itself, latch its current proximity tier silently so it does not self-wake 1s later.
-        const evidence=groupEvidence(units,c,observers,entry,role,fix,at,isTheater,freshHostile,selfMarked);
+        const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater,freshHostile,selfMarked,readSpeed);
         const {own_weapons,exposed,visual,proximity}=evidence;
         for(const actor of visual)entry.visualAt.set(actor,at);
         entry.last=at;
@@ -430,12 +442,24 @@ export class ContactBubbles {
               ...(vulnIds.length?{vulnerable_actor_ids:vulnIds}:{}),
               min_distance_nmi:minDist,
             };
-            reasons.push(closingReason);
           }
         }
+        let closingDeferred=false;
+        if(closingReason&&fix&&closingTier!==undefined&&closingAnchor){
+          // Always enforce octant+anchor raid cooldown on closing_threat, even when co-occurring with potential_target.
+          const octant=bearingOctant(closingAnchor,fix);
+          const cooldown=closingTier===2?innerRaidCooldownSimS:outerRaidCooldownSimS;
+          const bucket=`${closingTier}:${closingVuln?'v':'a'}:${octant}:${Math.round(closingAnchor.latitude_deg)}:${Math.round(closingAnchor.longitude_deg)}`;
+          let byBucket=this.raidCooldowns.get(key);if(!byBucket){byBucket=new Map();this.raidCooldowns.set(key,byBucket);}
+          const last=byBucket.get(bucket);
+          if(last!==undefined&&at>=last&&at-last<cooldown)closingDeferred=true;
+          else byBucket.set(bucket,at);
+        }
+        const closingOnlyDeferred=Boolean(closingReason&&closingDeferred&&reasons.length===0);
+        if(closingReason&&(!closingDeferred||reasons.length===0))reasons.push(closingReason);
 
         if(reasons.length){
-          const change=affiliationChanges.get(id)??(crossedRange(reasons,prior,previousUnits,c)?'entered_range':'newly_relevant');
+          const change=affiliationChanges.get(id)??(crossedRange(reasons,prior,previousUnits,s,c,readSpeed)?'entered_range':'newly_relevant');
           const ranged=reasons.some(r=>r.kind==='potential_target'||r.kind==='potential_threat');
           let salvoRepeat=false;
           // Coalesce staggered missile-salvo potential_target wakes per task group and ~30 nmi cell.
@@ -445,17 +469,10 @@ export class ContactBubbles {
             const last=byCell.get(cell);
             if(last!==undefined&&at>=last&&at-last<salvoCooldownSimS)salvoRepeat=true;
             else byCell.set(cell,at);
-          }else if(closingReason&&reasons.length===1&&fix&&closingTier!==undefined&&closingAnchor){
-            // Coalesce multi-aircraft raids crossing the same tier from the same 45-degree bearing octant near the same ~60 nmi anchor cell.
-            const octant=bearingOctant(closingAnchor,fix);
-            const cooldown=closingTier===2?innerRaidCooldownSimS:outerRaidCooldownSimS;
-            const bucket=`${closingTier}:${closingVuln?'v':'a'}:${octant}:${Math.round(closingAnchor.latitude_deg)}:${Math.round(closingAnchor.longitude_deg)}`;
-            let byBucket=this.raidCooldowns.get(key);if(!byBucket){byBucket=new Map();this.raidCooldowns.set(key,byBucket);}
-            const last=byBucket.get(bucket);
-            if(last!==undefined&&at>=last&&at-last<cooldown)salvoRepeat=true;
-            else byBucket.set(bucket,at);
+          }else if(closingOnlyDeferred){
+            salvoRepeat=true;
           }
-          emit({...plotEvent('contact_became_relevant',s,c),change,...(ranged?{range_factor:factor}:{}),reasons},owner,salvoRepeat,c);
+          emit({...plotEvent('contact_became_relevant',s,c,readSpeed),change,...(ranged?{range_factor:factor}:{}),reasons},owner,salvoRepeat,c);
         }
       }
     }

@@ -1187,3 +1187,87 @@ test('closing_threat handles 1 Hz slow ship closure, takeoff baseline, free_air 
   const cMark=obs(402,[e2cWest],[hAir('self-mark',50/60,0,3)]);
   assert.equal(events.pending(cMark,id=>id==='e2c-w',true).immediate.filter(e=>e.track_id==='self-mark').length,0,'Theater does not self-wake on its own mark_contact');
 });
+
+test('plot-estimated speed powers fastAir and supersonic closing_threat scaling; task salvo/bingo alerts never replay to Theater after release_units; raidCooldowns applies alongside potential_target',()=>{
+  const speeds=new Map<string,number>();
+  const events=new MissionEvents((_s,c)=>speeds.get(c.track_id));
+  const e2c={actor_id:'e2c',kind:3,position:point(0),tactical_state:{in_flight:true,activity:'Loitering'}};
+  const f14={actor_id:'f14',kind:3,position:point(0),tactical_state:{in_flight:true,doctrine:'tight'},
+    surface_weapons:{known:true,entries:[{weapon_id:'aim54',available_rounds:4,weapon_type:'Missile',target_roles:'AAW',reference_range_nmi:50}]}};
+  const a6={actor_id:'a6',kind:3,position:point(0),tactical_state:{in_flight:true,activity:'Loitering',fuel_remaining_pct:12},
+    surface_weapons:{known:true,entries:[{weapon_id:'cbu',available_rounds:4,weapon_type:'Bomb',target_roles:'ASuW,Land',reference_range_nmi:5}]}};
+  const units=[e2c,f14,a6];
+  events.setOwners({f14:'Strike',a6:'Strike'});
+  let seq=0;
+  const obs=(t:number,contacts:Row[],own_units=units,inFlight:Row[]=[],bfEvents:Row[]=[])=>{
+    const c=events.cursor;
+    events.observe({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units,contacts,own_weapons_in_flight:inFlight,battlefield_events:bfEvents},true);
+    return c;
+  };
+  const airNoNativeSpeed=(id:string,lon:number,aff=0)=>({track_id:id,affiliation:aff,location_kind:1,position_estimate:point(lon),
+    age_sim_s:1,uncertainty_radius_nmi:0.1,details:{identification:1,track_state:1,reported_type:'aircraft'}});
+
+  // Opening baseline seeds an already-fast unknown aircraft so it does not spuriously re-fire 1s later.
+  speeds.set('open-fast',610);
+  obs(0,[airNoNativeSpeed('open-fast',95/60,0)]);
+  assert.equal(events.pending(0,id=>id==='e2c',true).immediate.length,0);
+  const cAfterOpen=obs(2,[airNoNativeSpeed('open-fast',94/60,0)]);
+  assert.equal(events.pending(cAfterOpen,id=>id==='e2c',true).immediate.length,0,'opening-seeded fast unknown does not re-emit newlyFastUnknown');
+
+  // 1) Solo unknown aircraft without native reported_motion: suppressed at t=10 when speed unknown; wakes Theater at t=20 once estimated speed >= 500 kts, and stays quiet across a 1-tick dropout.
+  const c1=obs(10,[airNoNativeSpeed('unk-fast',90/60,0)]);
+  assert.equal(events.theaterDigest.shouldWake(events.pending(c1,id=>id==='e2c',true).immediate),false,'solo unknown without speed estimate stays deferred');
+  speeds.set('unk-fast',620);
+  const c2=obs(20,[airNoNativeSpeed('unk-fast',88/60,0)]);
+  const fastBatch=events.pending(c2,id=>id==='e2c',true).immediate;
+  assert.equal(fastBatch.length,1);
+  assert.equal(fastBatch[0].estimated_speed_knots,620);
+  assert.equal(events.theaterDigest.shouldWake(fastBatch),true,'solo unknown wakes Theater once plot-estimated speed >= 500 kts');
+  obs(22,[]);
+  const cBlink=obs(24,[airNoNativeSpeed('unk-fast',86/60,0)]);
+  assert.equal(events.pending(cBlink,id=>id==='e2c',true).immediate.filter(e=>e.track_id==='unk-fast').length,0,'intermittent track blink does not re-emit newlyFastUnknown');
+
+  // 2) Supersonic estimated speed (1200 kts, no native reported_motion) scales vulnerable-air outer ring to 80 nmi and attaches estimated_speed_knots.
+  speeds.set('fox',1200);
+  obs(30,[airNoNativeSpeed('fox',90/60,3)]);
+  const cFox=obs(40,[airNoNativeSpeed('fox',78/60,3)]);
+  const foxWake=events.pending(cFox,id=>id==='e2c',true).immediate.find(e=>e.kind==='contact_became_relevant');
+  assert.ok(foxWake,'1200 kt estimated speed expands vulnerable-air outer ring to 80 nmi');
+  assert.equal(foxWake.estimated_speed_knots,1200);
+
+  // 3) raidCooldowns applies to closing_threat even when co-occurring with potential_target (50 nmi * 1.2 = 60 nmi):
+  //    potential_target MUST stay immediate while redundant closing_threat is omitted!
+  speeds.set('w1',600);speeds.set('w2',600);speeds.set('w3',600);
+  obs(200,[airNoNativeSpeed('w1',70/60,3),airNoNativeSpeed('w2',70/60,3),airNoNativeSpeed('w3',70/60,3)]);
+  const cWave1=obs(210,[airNoNativeSpeed('w1',58/60,3),airNoNativeSpeed('w2',65/60,3),airNoNativeSpeed('w3',65/60,3)]);
+  const sWave1=events.pending(cWave1,id=>id==='f14'||id==='a6',false,undefined,'Strike').immediate;
+  assert.ok(sWave1.some(e=>e.track_id==='w1'&&e.reasons.some((r:Row)=>r.kind==='closing_threat')&&e.reasons.some((r:Row)=>r.kind==='potential_target')),
+    'first wave aircraft emits both potential_target and closing_threat');
+  const cWave2=obs(220,[airNoNativeSpeed('w1',56/60,3),airNoNativeSpeed('w2',58/60,3),airNoNativeSpeed('w3',58/60,3)]);
+  const sWave2=events.pending(cWave2,id=>id==='f14'||id==='a6',false,undefined,'Strike').immediate;
+  assert.deepEqual(sWave2.map(e=>e.track_id).sort(),['w2','w3'],'potential_target stays immediate even when co-occurring closing_threat is raid-cooled');
+  assert.equal(sWave2.filter(e=>e.reasons.some((r:Row)=>r.kind==='closing_threat')).length,0,
+    'subsequent wave aircraft within raidCooldown omit redundant closing_threat even when potential_target also fires');
+
+  // 4) Dead launcher before pruneDepartedActors still delivers salvo_resolved to surviving Strike group via fallbackOwners,
+  //    and task salvo/bingo alerts never replay to Theater after release_units.
+  const cDeadSalvo=obs(300,[],units,[{shot_id:'cbu-dead',launcher_id:'a6',name:'CBU-100',weapon_domain:'unknown',weapon_type:'Bomb'}]);
+  // a6 vanishes before pruneDepartedActors updates owners; salvo resolves on the same tick.
+  obs(310,[],[e2c,f14],[],[{sequence:1,kind:'weapon_hit',simulation_s:310,shot_id:'cbu-dead',launcher_id:'a6'}]);
+  events.setOwners({f14:'Strike'}); // pruneDepartedActors removes a6 before Strike reads pending
+  assert.equal(events.pending(cDeadSalvo,id=>id==='f14',false,undefined,'Strike').immediate.filter(e=>e.kind==='salvo_resolved').length,1,
+    'surviving Strike group still receives salvo_resolved even when launcher vanished before pruneDepartedActors');
+
+  events.setOwners({f14:'Strike',a6:'Strike'});
+  obs(400,[],units,[{shot_id:'cbu-1',launcher_id:'a6',name:'CBU-100',weapon_domain:'unknown',weapon_type:'Bomb'}]);
+  const theaterCursorBefore=events.cursor;
+  const a6Bingo={...a6,tactical_state:{in_flight:true,activity:'BingoFuel',fuel_remaining_pct:3.1}};
+  obs(410,[],[e2c,f14,a6Bingo],[],[{sequence:2,kind:'weapon_hit',simulation_s:410,shot_id:'cbu-1',launcher_id:'a6'}]);
+  const strikeAlerts=events.pending(theaterCursorBefore,id=>id==='f14'||id==='a6',false,undefined,'Strike').immediate;
+  assert.deepEqual(strikeAlerts.map(e=>e.kind).sort(),['own_aircraft_bingo_fuel','salvo_resolved']);
+  // Task group releases all units back to Theater; Theater must NOT retroactively replay those task alerts.
+  events.setOwners({});
+  const theaterAlerts=events.pending(theaterCursorBefore,()=>true,true).immediate;
+  assert.deepEqual(theaterAlerts.filter(e=>e.kind==='salvo_resolved'||e.kind==='own_aircraft_bingo_fuel'),[],
+    'released units must not replay prior task salvo_resolved or own_aircraft_bingo_fuel alerts to Theater');
+});

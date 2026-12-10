@@ -1,7 +1,7 @@
 import type {Row} from '../shared/replay.ts';
 import {reportedAffiliation,reportedAffiliationBasis,reportedIdentification,reportedContactPoint} from './contacts.ts';
 import type {Ownership} from '../shared/ownership.ts';
-import {ContactBubbles,retainContactEvidence} from './contact-wakes.ts';
+import {ContactBubbles,retainContactEvidence,type ReadContactSpeed} from './contact-wakes.ts';
 import {TheaterContactDigest} from './theater-contact-digest.ts';
 import {reportedReceipt} from '../shared/feed-display.ts';
 import {isReturningToBase} from '../shared/aircraft-recovery.ts';
@@ -32,6 +32,7 @@ const interceptBundleMaxSimS=30;
 const interceptCooldownSimS=45;
 const salvoCooldownSimS=45;
 const bingoCooldownSimS=60;
+const fastUnknownAirKnots=500;
 const waypointWakeMatchNmi=0.1;
 const targetFixSameKindCooldownSimS=60;
 const targetFixFlipCooldownSimS=30;
@@ -90,6 +91,8 @@ function loopArrival(event:MissionEvent,current:Row,previous:Row|undefined){
 /** Compare consecutive player-side observations, not agent reads. Retain short-lived facts while a turn is busy. */
 export class MissionEvents {
   readonly theaterDigest=new TheaterContactDigest();
+  private readonly readSpeed?:ReadContactSpeed;
+  constructor(readSpeed?:ReadContactSpeed){this.readSpeed=readSpeed;}
   private bubbles=new ContactBubbles();
   private owners:Ownership={};
   setOwners(next:Ownership){
@@ -126,8 +129,13 @@ export class MissionEvents {
           return event?[{...cleaned,event}]:[];
         }
         if(!cleaned.owner||!changed.has(cleaned.owner))return [cleaned];
-        const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
-        return event?[{...cleaned,event}]:[];
+        if(cleaned.event.kind==='contact_became_relevant'){
+          const event=retainContactEvidence(cleaned.event,id=>next[id]===cleaned.owner);
+          return event?[{...cleaned,event}]:[];
+        }
+        if(cleaned.actors&&!cleaned.fallbackOwners?.includes(cleaned.owner))
+          return cleaned.actors.some(id=>next[id]===cleaned.owner)?[cleaned]:[];
+        return active.has(cleaned.owner)?[cleaned]:[];
       });
       for(const owner of this.taskEvictions.keys())if(!active.has(owner))this.taskEvictions.delete(owner);
     }
@@ -158,7 +166,8 @@ export class MissionEvents {
   private activeSalvos=new Map<string,ActiveSalvo>();
   private shotSalvo=new Map<string,string>();
   private lastSalvoAt=new Map<string,number>();
-  seedGroupBubbles(owner:string,s:Row){this.bubbles.seedOwner(s,owner,this.owners);}
+  private fastUnknownNotified=new Set<string>();
+  seedGroupBubbles(owner:string,s:Row){this.bubbles.seedOwner(s,owner,this.owners,this.readSpeed);}
   snapshotWaypointWakes(actorId:string):WaypointWakeSnapshot{
     const entry=this.waypointWakes.get(actorId);
     return entry?{taskId:entry.taskId,legs:entry.legs.map(l=>({point:l.point,wake:l.wake}))}:undefined;
@@ -295,14 +304,14 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
     const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
     const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
       this.bubbles.clear();this.theaterDigest.clear();
     }
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
-    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();this.pendingMarks.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();}
+    if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();this.pendingMarks.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();this.shotInfo.clear();}
     const add=(event:MissionEvent,routing:Routing={})=>{
       if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
@@ -357,11 +366,18 @@ export class MissionEvents {
           identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral';
         const material=old&&(old.affiliation!==c.affiliation||old.details?.identification!==c.details?.identification||old.details?.reported_type!==c.details?.reported_type||
           old.classification?.label!==c.classification?.label||old.classification?.detail_label!==c.classification?.detail_label);
-        if(isNew||changed||material){
+        const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
+          ?c.reported_motion.speed_knots:this.readSpeed?.(s,c);
+        const newlyFastUnknown=affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'&&
+          typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots&&!this.fastUnknownNotified.has(id);
+        if(newlyFastUnknown)this.fastUnknownNotified.add(id);
+        if(isNew||changed||material||newlyFastUnknown){
           const event={kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
-            identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type};
-          add(event,{plotWake:isNew||changed?'watched':'task-watch',...(markedSelf?.owner&&!changed?{skipOwner:markedSelf.owner}:{}),plannedActors:planned.get(id)});
-          if(isNew||changed)digestCandidates.push({event,contact:c});
+            identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type,
+            ...(newlyFastUnknown&&!(typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots))?{estimated_speed_knots:speed}:{})};
+          const wake=isNew||changed||newlyFastUnknown;
+          add(event,{plotWake:wake?'watched':'task-watch',...(markedSelf?.owner&&!changed?{skipOwner:markedSelf.owner}:{}),plannedActors:planned.get(id)});
+          if(wake)digestCandidates.push({event,contact:c});
         }
         // A first fix on a brand-new hostile track is already covered by its contact notice.
         if(!(isNew&&changed)&&usableFix(c)!==(old?usableFix(old):false))
@@ -375,8 +391,8 @@ export class MissionEvents {
         }else{
           add(event,{owner,taskOnly:true,...(salvoRepeat?{salvoRepeat:true}:{})});
         }
-      },selfMarkedBy);
-      for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id));
+      },selfMarkedBy,this.readSpeed);
+      for(const {event,contact} of digestCandidates)this.theaterDigest.capture(event,contact,s,this.owners,this.bubbles.ownersOf(contact.track_id),this.readSpeed?.(s,contact));
       for(const c of s.contacts)tracks.delete(c.track_id);
       for(const [id,c] of tracks)if(usableFix(c)&&!destroyed.has(id))add({kind:'target_fix_lost',simulation_s:at,track_id:id},{plotWake:'task-watch',plannedActors:planned.get(id)});
       for(const u of s.own_units){
@@ -420,7 +436,7 @@ export class MissionEvents {
           const pct=u.tactical_state?.fuel_remaining_pct;
           add({kind:'own_aircraft_bingo_fuel',simulation_s:at,actor_id:id,name,
             ...(typeof pct==='number'&&Number.isFinite(pct)?{fuel_remaining_pct:pct}:{})},
-            {actors:[id],...(repeat?{salvoRepeat:true}:{})});
+            {actors:[id],...(owner&&owner!=='Player'?{owner,taskOnly:true}:{theaterOnly:true}),...(repeat?{salvoRepeat:true}:{})});
         }
         const state=u.tactical_state,old=prior.tactical_state;
         const band=state?.damage_state,oldBand=old?.damage_state,effects=state?.critical_effects as string[]|undefined;
@@ -442,9 +458,16 @@ export class MissionEvents {
         for(const id of this.landWarnings.keys())if(!present.has(id))this.landWarnings.delete(id);
       }
     }else{
-      for(const c of s.contacts)this.lastAffiliation.set(c.track_id,reportedAffiliation(c));
-      this.bubbles.seedOwner(s,undefined,this.owners);
-      for(const owner of new Set(Object.values(this.owners)))if(owner&&owner!=='Player')this.bubbles.seedOwner(s,owner,this.owners);
+      for(const c of s.contacts){
+        const affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
+        this.lastAffiliation.set(c.track_id,affiliation);
+        const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
+          ?c.reported_motion.speed_knots:this.readSpeed?.(s,c);
+        if(affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'&&
+          typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots)this.fastUnknownNotified.add(c.track_id);
+      }
+      this.bubbles.seedOwner(s,undefined,this.owners,this.readSpeed);
+      for(const owner of new Set(Object.values(this.owners)))if(owner&&owner!=='Player')this.bubbles.seedOwner(s,owner,this.owners,this.readSpeed);
     }
     const presentPending=new Set<string>();
     for(const u of s.own_units??[]){
@@ -548,6 +571,7 @@ export class MissionEvents {
       if(event.sequence>last&&Number.isSafeInteger(event.sequence)&&event.kind==='contact_destroyed'&&typeof event.track_id==='string'&&event.track_id)
         snapshotDestroyed.add(event.track_id);
     }
+    const livePresentActors=new Set<string>((s.own_units??[]).filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
     const presentActors=new Set<string>((s.own_units??[]).map((u:Row)=>u.actor_id));
     const activeOwnerSet=new Set(Object.values(this.owners));
     for(const event of s.battlefield_events??[]){
@@ -700,11 +724,14 @@ export class MissionEvents {
           ...(salvo.launcher_ids.length>1?{launcher_ids:salvo.launcher_ids}:{}),
           ...(salvo.track_ids.length?{track_id:salvo.track_ids[0],...(salvo.track_ids.length>1?{track_ids:salvo.track_ids}:{})}:{}),
         };
-        const hasLiveLauncher=salvo.launcher_ids.some(lid=>presentActors.has(lid)||this.owners[lid]);
-        if(!hasLiveLauncher&&salvo.owner&&salvo.owner!=='Player'&&activeOwnerSet.has(salvo.owner)){
-          add(resolved,{taskOnly:true,fallbackOwners:[salvo.owner],...(repeat?{salvoRepeat:true}:{})});
+        const liveTaskOwner=salvo.launcher_ids.filter(lid=>livePresentActors.has(lid)).map(lid=>this.owners[lid]).find(o=>o&&o!=='Player');
+        const hasLiveLauncher=salvo.launcher_ids.some(lid=>livePresentActors.has(lid));
+        if(liveTaskOwner){
+          add(resolved,{actors:salvo.launcher_ids,owner:liveTaskOwner,taskOnly:true,...(repeat?{salvoRepeat:true}:{})});
+        }else if(salvo.owner&&salvo.owner!=='Player'&&activeOwnerSet.has(salvo.owner)){
+          add(resolved,{owner:salvo.owner,taskOnly:true,fallbackOwners:[salvo.owner],...(repeat?{salvoRepeat:true}:{})});
         }else{
-          add(resolved,{actors:salvo.launcher_ids,...(repeat?{salvoRepeat:true}:{})});
+          add(resolved,{actors:salvo.launcher_ids,theaterOnly:true,...(!hasLiveLauncher?{theater:true}:{}),...(repeat?{salvoRepeat:true}:{})});
         }
       }
     }

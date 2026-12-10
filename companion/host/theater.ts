@@ -40,6 +40,7 @@ import {analysisJobs,restoreAnalysisWorkers,workerOwner} from './analysis-worker
 import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isGroundedAircraft,isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
+import {displayContactMotion} from '../shared/contact-motion.ts';
 import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput,plannedRouteLegs} from './native-route.ts';
 import {resolveProfile,taskRoles,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
@@ -313,7 +314,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const unit=unitsById?unitsById.get(actorId):s.own_units.find((u:Row)=>u.actor_id===actorId);
     return unit!==undefined&&unit.tactical_state?.damage_state!=='destroyed';
   });
-  const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),missionEvents=new MissionEvents(),eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
+  const clock=new ReviewClock(live.opposing?0.5:0),inFlight=new Map<ConversationId,number>(),
+    missionEvents=new MissionEvents((s,c)=>displayContactMotion(c,live.contactHistory.motion.read(s,c)).speedKnots),
+    eventCursors=new Map<ConversationId,number>();let stopped=false,dispatching=false;
   let playRun=withCancel(ctx),quiescing:Promise<void>|undefined,pauseFailed=false;
   const admitting=new Set<Promise<unknown>>();
   const playing=(epoch=live.playEpoch)=>!stopped&&!quiescing&&!pauseFailed&&live.playEnabled&&epoch===live.playEpoch&&live.state.session===session&&live.snapshot?.session_id===link;
