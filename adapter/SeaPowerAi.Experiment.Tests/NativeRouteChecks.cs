@@ -674,16 +674,30 @@ internal static class NativeRouteChecks
         var cap=new SeaPower.Aircraft();cap.StateMachine.CurrentState=new AircraftStates.Loitering();
         cap._obp._aerialRefuelingEquipment=new SeaPower.AerialRefuelingEquipment{CanReceive=true};
         var tanker=new SeaPower.Aircraft();tanker._obp._aerialRefuelingEquipment=new SeaPower.AerialRefuelingEquipment{CanTanker=true};
+        var tankerSupply=new SeaPower.SupplySystem{IsAerialRefuelSystem=true,FuelCargoCurrent=6000,FuelCargoCapacity=10000};
+        tanker._obp._supplySystems.Add(tankerSupply);
+        var wingReceiver=new SeaPower.Aircraft();wingReceiver._obp._aerialRefuelingEquipment=new SeaPower.AerialRefuelingEquipment{CanReceive=true};
         var a=new SeaPower.Vessel();var b=new SeaPower.Vessel();var c=new SeaPower.Vessel();var d=new SeaPower.Vessel();
         var g=new SeaPower.UnitFormation();g.AddUnit(a,true);g.AddUnit(b,false);
         var h=new SeaPower.UnitFormation();h.AddUnit(c,true);
-        foreach(var x in new SeaPower.ObjectBase[]{cap,tanker,a,b,c,d})world._taskforceUnits.Add(x);
+        var units=new SeaPower.ObjectBase[]{cap,tanker,a,b,c,d,wingReceiver};
+        foreach(var x in units)world._taskforceUnits.Add(x);
         var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"new-route-ops",allowSurfaceCommands:true,
             surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
         var nav=new NativeSurfaceNavigation(game,source,true);var controls=new NativePlatformControls(game,source);
         Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"new profile armed");
         var stores=new NativeSurfaceEngagement(game,source);var broker=new SurfaceCommandBroker(nav,stores,controls:controls);long wall=1000;
-        ObservationEnvelope Grab(){var s=source.Capture(wall).Observation!;controls.ProjectCapabilities(s);nav.ProjectCapabilities(s);stores.ProjectCapabilities(s);broker.Retain(s,wall);wall+=10;return s;}
+        ObservationEnvelope Grab()
+        {
+            var s=source.Capture(wall).Observation!;controls.ProjectCapabilities(s);nav.ProjectCapabilities(s);stores.ProjectCapabilities(s);
+            for(int i=0;i<units.Length && i<s.OwnUnits.Length;i++) if(s.OwnUnits[i].Kind==UnitKind.Aircraft)
+            {
+                var st=s.OwnUnits[i].TacticalState??(s.OwnUnits[i].TacticalState=new UnitTacticalState());
+                st.CanTanker=nav.CanTanker(units[i]);st.CanReceiveFuel=nav.CanReceiveFuel(units[i]);
+                st.Refuel=nav.ReceiverRefuelStatus(units[i]);st.Tanker=nav.TankerStatus(units[i]);
+            }
+            broker.Retain(s,wall);wall+=10;return s;
+        }
         CommandFeedback Apply(CommandEnvelope x){var q=broker.Submit(ContractJson.Encode(x),wall-9);if(q.Stage==FeedbackStage.Rejected)return q;
             Check(broker.ApplyNext(wall-8)&&broker.TryTakeFeedback(out _),"command crosses broker");return broker.Submit(ContractJson.Encode(x),wall-7);}
         var row=Grab();var ids=Array.ConvertAll(row.OwnUnits,u=>u.ActorId);
@@ -701,14 +715,36 @@ internal static class NativeRouteChecks
         Check(nav.PlannedCompletionActions(task,false)==null,"pending refuel is not a completion action");
         nav.ObservePlannedWaypointFinish(task,true);
         Check(nav.FinishPlannedRefuel(task)&&cap.CurrentOrder.Value?.OrderType==SeaPower.Order.Type.Refuel&&
-            string.Join(",",nav.PlannedCompletionActions(task,true)!)=="refuel"&&!nav.FinishPlannedRefuel(task),"waypoint reports stock refuel once the order starts");
+            cap._userRoot.outConnections.Count==0&&
+            string.Join(",",nav.PlannedCompletionActions(task,true)!)=="refuel"&&!nav.FinishPlannedRefuel(task),"waypoint reports stock refuel and deletes the completed leg so it is not stranded behind RefuelTask");
+        Check(broker.PollNative()&&broker.TryTakeFeedback(out var refuelRouteDone)&&refuelRouteDone!.ReasonCode=="native_route_finished_not_effect_proof",
+            "planned refuel route retires cleanly on arrival");
+        wingReceiver.setOrder(SeaPower.Order.Type.Refuel,tanker,false);
+        tankerSupply._aerialRefuelReceivers.Add(wingReceiver);tankerSupply._aerialRefuelReceivers.Add(cap);
+        tankerSupply._activeAerialRefuelReceiver=wingReceiver;
+        row=Grab();
+        Check(ContractValidation.Observation(row,forModelInput:true)==null,"refuel and tanker telemetry passes contract validation");
+        var capView=row.OwnUnits[0];var tankerView=row.OwnUnits[1];var wingView=row.OwnUnits[6];
+        Check(capView.PlatformControls?.Activity=="Refueling"&&capView.TacticalState?.Refuel is {Phase:"queued",QueuePosition:2} capRefuel&&
+            capRefuel.TankerId==ids[1]&&capRefuel.ActiveReceiverId==ids[6],"queued receiver reports Refueling activity, queue position, and active receiver ahead of it");
+        Check(wingView.PlatformControls?.Activity=="Refueling"&&wingView.TacticalState?.Refuel is {Phase:"active",QueuePosition:1,ActiveReceiverId:null} wingRefuel&&
+            wingRefuel.TankerId==ids[1],"active receiver reports Refueling activity and active phase");
+        Check(tankerView.TacticalState?.Tanker is {CanRefuel:true,FuelCargoPercent:60} tankerState&&
+            tankerState.ActiveReceiverId==ids[6]&&string.Join(",",tankerState.QueueActorIds!)==ids[6]+","+ids[0],
+            "tanker reports cargo fuel percent, active receiver, and ordered queue");
+        tankerSupply._aerialRefuelReceivers.Clear();tankerSupply._activeAerialRefuelReceiver=null;
+        wingReceiver.CurrentOrder.Value=new SeaPower.Order();
         CommandEnvelope Change(string id,string setting,int actor,int leader,string[]? origin,string[] target)
         {
             var cmd=SurfaceCommandBrokerChecks.Command(row,id);cmd.ActorId=ids[actor];cmd.Kind=CommandKind.SetPlatformSetting;cmd.Waypoints=null;
             cmd.NavigationPolicy=NavigationPolicy.Unspecified;cmd.SettingId=setting;cmd.SettingValue="start";cmd.FormationRoster=origin;
             cmd.TargetActorId=ids[leader];cmd.TargetFormationRoster=target;return cmd;
         }
-        cap.CurrentOrder.Value=new SeaPower.Order();row=Grab();
+        cap.CurrentOrder.Value=new SeaPower.Order();tankerSupply.FuelCargoCurrent=0;row=Grab();
+        Check(row.OwnUnits[1].TacticalState?.Tanker is {CanRefuel:false,FuelCargoPercent:0},"empty tanker reports zero cargo and can_refuel false");
+        var emptyRefuel=Change("empty-refuel","refuel-aircraft",0,1,null,Array.Empty<string>());emptyRefuel.TargetFormationRoster=null;
+        Check(Apply(emptyRefuel) is {Stage:FeedbackStage.Rejected,ReasonCode:"tanker_out_of_fuel"},"refuel rejects an empty tanker");
+        tankerSupply.FuelCargoCurrent=6000;row=Grab();
         var lateRefuel=Change("late-refuel","refuel-aircraft",0,1,null,Array.Empty<string>());lateRefuel.TargetFormationRoster=null;
         Check(broker.Submit(ContractJson.Encode(lateRefuel),wall-9).Stage==FeedbackStage.Queued,"refuel queued before bingo");
         cap.StateMachine.CurrentState=new AircraftStates.BingoFuel();cap.IsControllable=false;

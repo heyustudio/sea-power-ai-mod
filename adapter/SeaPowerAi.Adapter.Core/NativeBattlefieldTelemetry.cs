@@ -105,7 +105,16 @@ public sealed class NativeBattlefieldTelemetry
                 aircraftFuel.Capture(actor,state);
             }
             state.CanTanker=navigation?.CanTanker(actor)==true;state.CanReceiveFuel=navigation?.CanReceiveFuel(actor)==true;
-            if (unit.PlatformControls?.Activity==null && machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
+            if (unit.Kind==UnitKind.Aircraft && navigation!=null)
+            {
+                state.Refuel=navigation.ReceiverRefuelStatus(actor);
+                state.Tanker=navigation.TankerStatus(actor);
+            }
+            if (unit.PlatformControls?.Activity==null)
+            {
+                if (navigation?.IsRefueling(actor)==true) state.Activity="Refueling";
+                else if (machine.Read(actor) is object controller) state.Activity=Display(stateName.Read(controller));
+            }
             if (unit.PlatformControls?.Waypoints==null && unit.PlatformControls?.RouteFromQueue!=true &&
                 unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter or UnitKind.Submarine &&
                 route.Invoke(actor,new object[]{false}) is IList nativeRoute)
