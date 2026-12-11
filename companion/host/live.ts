@@ -21,7 +21,7 @@ import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
-import {isDeviceId,towedArrayReport,type ArrayAction,type DeviceId} from './towed-array.ts';
+import {isDecoyDeviceId,isDeviceId,isTowedDepthId,towedArrayReport,towedDecoyReport,type ArrayAction,type DecoyDeviceId,type DeviceId,type TowedArrayValue,type TowedDepthId,type TowedSearchDepth} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,ownedPendingOnDeck,pendingGroupOnDeck,readyOnDeck} from './deck.ts';
 import type {ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
@@ -36,10 +36,10 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-44';
+export const bridgeRevision='companion-45';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
-const isDiskTowedSetting=(s:Row)=>/^sensor-(?:tow-)?\d+$/.test(String(s.setting_id??''))&&
+const isDiskTowedSetting=(s:Row)=>/^(?:sensor-(?:tow-)?|decoy-tow-)\d+$/.test(String(s.setting_id??''))&&
   (s.powered!=null||(Array.isArray(s.choices)&&(s.choices.includes('deploy')||s.choices.includes('retract'))));
 
 /** Strip static AI-only schemas and repeated event windows before writing a 1 Hz snapshot to disk,
@@ -403,9 +403,22 @@ export class LiveSession extends EventEmitter{
     if(!isSonarModeId(id))throw Error('Not a sonar mode setting ID');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:mode});
   }
-  setTowedArray(session:string,actor:string,id:string,state:ArrayAction,thread:string,linkId:string){
+  setTowedArray(session:string,actor:string,id:string,state:ArrayAction|undefined,searchDepth:TowedSearchDepth|undefined,thread:string,linkId:string){
     if(!isDeviceId(id))throw Error('Not an individual sensor device ID');
+    if(state==='deploy'&&searchDepth)return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:`deploy_${searchDepth}`});
+    if(state)return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:state});
+    if(searchDepth)return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:`depth-${id}` as TowedDepthId,setting_value:searchDepth});
+    throw Error('Provide state or search_depth for set_towed_array');
+  }
+  setTowedDecoy(session:string,actor:string,id:string,state:ArrayAction,thread:string,linkId:string){
+    if(!isDecoyDeviceId(id))throw Error('Not a towed decoy device ID');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:id,setting_value:state});
+  }
+  controlWireTorpedo(session:string,actor:string,opts:{shot_id:string;wire_depth_ft?:number;wire_speed_index?:number;cut_wire?:boolean},thread:string,linkId:string){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'control-wire-torpedo',setting_value:'start',shot_id:opts.shot_id,
+      ...(opts.wire_depth_ft!==undefined?{wire_depth_ft:opts.wire_depth_ft}:{}),
+      ...(opts.wire_speed_index!==undefined?{wire_speed_index:opts.wire_speed_index}:{}),
+      ...(opts.cut_wire===true?{cut_wire:true}:{})});
   }
   returnToStation(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'return-to-station',setting_value:'start'});
@@ -446,7 +459,10 @@ export class LiveSession extends EventEmitter{
     {kind:7;setting_id:`sensor-${string}`|RadarRole;setting_value:PowerState}|
      {kind:7;setting_id:SonarModeId;setting_value:SonarMode}|
      {kind:7;setting_id:'sonobuoy-mode';setting_value:SonobuoyMode}|
-    {kind:7;setting_id:DeviceId;setting_value:ArrayAction}|
+    {kind:7;setting_id:DeviceId;setting_value:TowedArrayValue}|
+    {kind:7;setting_id:TowedDepthId;setting_value:TowedSearchDepth}|
+    {kind:7;setting_id:DecoyDeviceId;setting_value:ArrayAction}|
+    {kind:7;setting_id:'control-wire-torpedo';setting_value:'start';shot_id:string;wire_depth_ft?:number;wire_speed_index?:number;cut_wire?:true}|
     {kind:7;setting_id:'cease-fire';setting_value:'start'}|{kind:7;setting_id:'formation-cease-fire';setting_value:'start';formation_roster:string[]}|
     {kind:7;setting_id:'height-preset'|'depth-preset'|'launch-prepared-aircraft'|'cancel-launch';setting_value:string}|{kind:7;setting_id:'return-to-station'|'cancel-rtb';setting_value:'start'}|
     {kind:7;setting_id:'return-to-base';setting_value:'start'|'cruise';target_actor_id?:string}|
@@ -505,10 +521,26 @@ export class LiveSession extends EventEmitter{
         if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
       }else if(body.setting_id==='sonobuoy-mode'){
         if(!sonobuoyModeReport(unit).sonobuoy_mode_choices.includes(body.setting_value))throw Error('Sonobuoy mode unavailable for this unit');
+      }else if(isTowedDepthId(body.setting_id)){
+        const deviceId=body.setting_id.slice(6);
+        if(!towedArrayReport(unit).towed_arrays?.[deviceId]?.search_depth_choices?.includes(body.setting_value))throw Error('Towed sonar search depth unavailable for this unit');
       }else if(body.setting_id.startsWith('sensor-')){
         if(body.setting_value==='deploy'||body.setting_value==='retract'){
           if(!towedArrayReport(unit).towed_arrays?.[body.setting_id]?.choices.includes(body.setting_value))throw Error('Towed array choice unavailable for this unit');
+        }else if(body.setting_value==='deploy_above_layer'||body.setting_value==='deploy_below_layer'){
+          const entry=towedArrayReport(unit).towed_arrays?.[body.setting_id];
+          const depth=body.setting_value==='deploy_below_layer'?'below_layer':'above_layer';
+          if(!entry?.choices.includes('deploy')||!entry.search_depth_choices?.includes(depth))throw Error('Towed array deploy/search depth choice unavailable for this unit');
         }else if(!sensorPowerReport(unit).sensor_power?.[body.setting_id]?.choices.includes(body.setting_value as PowerState))throw Error('Sensor power choice unavailable for this unit');
+      }else if(isDecoyDeviceId(body.setting_id)){
+        if(!towedDecoyReport(unit).towed_decoys?.[body.setting_id]?.choices.includes(body.setting_value))throw Error('Towed decoy choice unavailable for this unit');
+      }else if(body.setting_id==='control-wire-torpedo'){
+        const torp=(row.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===body.shot_id&&w.launcher_id===actor);
+        if(!torp||torp.on_wire!==true)throw Error('No active on-wire torpedo matching shot_id for this unit');
+        if(body.wire_depth_ft!==undefined&&torp.can_control_wire_depth!==true)throw Error('Wire depth control is unavailable for this torpedo');
+        if(body.wire_speed_index!==undefined&&(!Array.isArray(torp.wire_speed_options_knots)||body.wire_speed_index<0||body.wire_speed_index>=torp.wire_speed_options_knots.length))
+          throw Error('Wire speed setting is unavailable for this torpedo');
+        if(body.cut_wire===true&&torp.can_cut_wire!==true)throw Error('Cutting the guidance wire is unavailable for this torpedo');
       }else if(isRadarRole(body.setting_id)){
         if(!radarRoleReport(unit).radar_roles?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Radar role choice unavailable for this unit');
       }else if(body.setting_id==='join-formation'||body.setting_id==='merge-formation'){

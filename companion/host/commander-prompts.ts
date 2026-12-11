@@ -36,7 +36,8 @@ const airPosture=`Against nearby hostile aircraft, prefer Weapons Free vs Air (f
 const disengagement=`Use cease_fire + waypoints to force disengage but keep the unit ready for tasking.`;
 const recoveryOrder=`Use return_to_base only when recovery is needed.`;
 const visualIdRisk=`Order close visual identification only when the risk is acceptable. Otherwise rely on attack force's own sensors to identify and engage in the same run.`;
-const sonobuoySearch=`For ASW searches, use the aircraft's advertised sonobuoy line option. Retract dipping sonar before transiting or laying sonobuoys—deploying it holds the helicopter in a hover.`;
+const sonobuoySearch=`For ASW searches, use the aircraft's advertised sonobuoy line or dip_sonar_line (or towed_sonar: true with towed_duration_s on a waypoint for dipping-sonar helicopters). Retract dipping sonar before transiting if deployed manually—deploying it holds the helicopter in a hover. Use set_towed_array search_depth (above_layer/below_layer) where advertised to match towed/VDS/dipping sonar to the layer.`;
+const torpedoEvasion=`Against an incoming torpedo, evade at high speed with a sharp beam or course change rather than holding the same track, and maintain evasion until clear of torpedo runout—a hostile torpedo going dormant in a ship’s baffles is not proof of evasion (especially wake-homing torpedoes). Deploy a fitted towed decoy (set_towed_decoy, within its deploy speed limits) or noisemaker against acoustic torpedoes; wake-homing torpedoes ignore decoys.`;
 const coastalTerrain=`For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.`;
 const bearingRangeNote=`For a bearing_only contact, the bearing sector's display_range_nmi is not a measured range.`;
 const analysisDelegation=`Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.`;
@@ -69,6 +70,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
     airPosture,
     visualIdRisk,
     sonobuoySearch,
+    torpedoEvasion,
     `${bearingRangeNote} ${coastalTerrain}`,
   ],
   strike:[
@@ -80,7 +82,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
   ],
   submarine:[
     disengagement,
-    `Check observed_depth_ft for actual depth. Use the thermal layer for detection and stealth. ${bearingRangeNote} Plan course changes to improve sensor coverage and triangulation. Close into weapon range under your own plan before ordering engage_track: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release.`,
+    `Check observed_depth_ft for actual depth. Use the thermal layer for detection and stealth, and set_towed_array search_depth where advertised. ${bearingRangeNote} Plan course changes to improve sensor coverage and triangulation. Close into weapon range under your own plan before ordering engage_track: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release. Use control_wire_torpedo to adjust an active on-wire torpedo’s depth or speed, or cut_wire before flank evasion. For a fitted MOSS decoy (weapon_type: "MOSS"), launch it via engage_point toward a decoy course away from your evasion track to lure enemy sonar and acoustic torpedoes, and adjust or cut its wire with control_wire_torpedo when on-wire.`,
     `Use sample_terrain for coastal detours.`,
   ],
 };

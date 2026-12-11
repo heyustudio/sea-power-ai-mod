@@ -1428,3 +1428,67 @@ test('Theater wakes with full closing_threat reasons and exposed unit in event_c
     assert.ok(packet.event_context.contacts['track-mig'],'event_context includes closing hostile track');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('event_context retains recently dormant nearby hostile torpedoes for vessel groups and omits stale or distant ones',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-torp-ctx-')),session='torp-ctx';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});
+  models.setProvider(fake.provider);
+  const point=(lon:number)=>({latitude_deg:0,longitude_deg:lon});
+  const ship={actor_id:'ff-1',kind:1,identity:{display_name:'Naiad'},position:point(0),tactical_state:{damage_state:'undamaged'}};
+  const helo={actor_id:'helo-1',kind:4,identity:{display_name:'Wasp'},position:point(0),tactical_state:{damage_state:'undamaged',in_flight:true}};
+  const shore={track_id:'shore-1',affiliation:3,location_kind:1,position_estimate:point(0.5),age_sim_s:1,details:{reported_type:'land',identification:3,track_state:1}};
+  const dormantTorp=(id:string,distNmi:number,age:number)=>({
+    track_id:id,affiliation:3,location_kind:1,position_estimate:point(distNmi/60),age_sim_s:age,
+    details:{reported_type:'torpedo',identification:3,track_state:2},
+  });
+  let seq=0;
+  const advance=(s:number,contacts:Row[]=[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'fixture-link',scene_generation:1,simulation_s:s,simulation_rate:1,snapshot_sequence:++seq,own_units:[ship,helo],contacts,battlefield_events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,[shore]);
+  let opening=true;
+  fake.setResponses(Array.from({length:8},()=> (_ctx,_,__,model)=>{
+    if(model.id===defaults.theater.model&&opening){
+      opening=false;
+      return fauxAssistantMessage([
+        fauxToolCall('assign_task_group',{name:'SAG',actors:['ff-1'],order:'Transit.'}),
+        fauxToolCall('assign_task_group',{name:'Helo',actors:['helo-1'],order:'Scout.'}),
+      ],{stopReason:'toolUse'});
+    }
+    return fauxAssistantMessage('Acknowledged.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No reply from ${thread}`));},3000);
+    function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
+  });
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    const ready=Promise.all([nextReply('Theater'),nextReply('SAG'),nextReply('Helo')]);
+    advance(30,[shore]);
+    await ready;
+
+    // Trigger an unrelated event wake on SAG (own_unit_hit) while three dormant hostile torpedoes exist:
+    // near+recent (1.2 nmi, 95s) -> included; stale (1.0 nmi, 220s) -> omitted; far (5.5 nmi, 40s) -> omitted.
+    const torpContacts=[
+      dormantTorp('torp-baffles',1.2,95),
+      dormantTorp('torp-stale',1.0,220),
+      dormantTorp('torp-far',5.5,40),
+    ];
+    const sagWoke=nextReply('SAG');
+    advance(120,torpContacts,[{sequence:1,kind:'own_unit_hit',simulation_s:120,actor_id:'ff-1'}]);
+    await sagWoke;
+    const sagPrompt=live.chat.filter(l=>l.thread==='SAG'&&l.event==='agent_prompt').at(-1)!;
+    const sagContacts=Object.keys(JSON.parse(sagPrompt.text.split('\n')[1]).event_context.contacts??{});
+    assert.deepEqual(sagContacts,['torp-baffles'],'recent nearby dormant torpedo remains visible to vessel group during unrelated event wake');
+
+    // Airborne-only group (Helo) does not pull in dormant torpedoes on its event wakes.
+    const heloWoke=nextReply('Helo');
+    advance(130,torpContacts,[{sequence:2,kind:'own_unit_hit',simulation_s:130,actor_id:'helo-1'}]);
+    await heloWoke;
+    const heloPrompt=live.chat.filter(l=>l.thread==='Helo'&&l.event==='agent_prompt').at(-1)!;
+    const heloContacts=Object.keys(JSON.parse(heloPrompt.text.split('\n')[1]).event_context.contacts??{});
+    assert.deepEqual(heloContacts,[],'airborne-only group omits dormant torpedoes from event_context');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

@@ -616,6 +616,63 @@ public static class PlatformControlChecks
             Check(!pCtrl.TryApply(towCmd,out string towShallowReason) && towShallowReason=="water_too_shallow" && !towSensor.IsOn.Value,"towed array deploy rejects in shallow water");
             towSensor.TooShallow=false;
             Check(pCtrl.TryApply(towCmd,out _) && towSensor.IsOn.Value,"towed array deploy succeeds when deploy conditions are satisfied");
+            // Towed sonar search depth projects as depth-<id>, toggles above_layer/below_layer, and supports atomic deploy_below_layer.
+            var depthSetting=Array.Find(pRow2.OwnUnits[0].PlatformControls!.Settings,x=>x.SettingId=="depth-"+towId);
+            Check(depthSetting!=null && depthSetting.Value=="above_layer" && depthSetting.Choices is ["above_layer","below_layer"],
+                "towed sonar projects depth-<id> search depth setting");
+            var depthCmd=SurfaceCommandBrokerChecks.Command(pRow2,"tow-depth");depthCmd.Kind=CommandKind.SetPlatformSetting;depthCmd.Waypoints=null;depthCmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            depthCmd.SettingId="depth-"+towId;depthCmd.SettingValue="below_layer";
+            Check(pCtrl.TryApply(depthCmd,out _) && towSensor.SearchBelowLayer.Value,"depth-<id> sets SearchBelowLayer below_layer");
+            depthCmd.SettingValue="above_layer";
+            Check(pCtrl.TryApply(depthCmd,out _) && !towSensor.SearchBelowLayer.Value,"depth-<id> sets SearchBelowLayer above_layer");
+            towSensor.Disable(false);
+            towCmd.SettingValue="deploy_below_layer";
+            Check(pCtrl.TryApply(towCmd,out _) && towSensor.IsOn.Value && towSensor.SearchBelowLayer.Value,"deploy_below_layer atomically sets SearchBelowLayer and deploys");
+            // Wire-guided torpedo control (control-wire-torpedo) enforces launcher ownership, on-wire state, depth/speed/cut_wire.
+            var wireTorp=new SeaPower.Torpedo {_isLaunched=true,_onWire=true,_launchPlatform=sub,WireDepthAllowed=true,InstanceIdValue=777};
+            wireTorp._ap._torpedoSpeedSettings.Add(new UnityEngine.Vector2 {x=28f,y=200f});
+            wireTorp._ap._torpedoSpeedSettings.Add(new UnityEngine.Vector2 {x=40f,y=140f});
+            wireTorp._ap._torpedoSpeedSettings.Add(new UnityEngine.Vector2 {x=55f,y=90f});
+            wireTorp._ap._maxSpeedOnWireInKnots=40f;wireTorp._ap._maxDepthUnity=5.0f;
+            pSide._taskforceWeapons.Add(wireTorp);
+            var wireCmd=SurfaceCommandBrokerChecks.Command(pRow2,"wire-1");wireCmd.ActorId=pRow2.OwnUnits[2].ActorId;wireCmd.Kind=CommandKind.SetPlatformSetting;wireCmd.Waypoints=null;wireCmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            wireCmd.SettingId="control-wire-torpedo";wireCmd.SettingValue="start";wireCmd.ShotId="shot-777";wireCmd.WireDepthFeet=350;wireCmd.WireSpeedIndex=1;
+            Check(pCtrl.TryApply(wireCmd,out string wireReason) && wireReason=="native_wire_torpedo_ordered_check_observation" &&
+                wireTorp.OrderedWireDepthFeet.Value==350f && wireTorp.SpeedSetting.Value==1 && wireTorp._onWire,
+                "control-wire-torpedo applies depth and speed on launcher-owned on-wire torpedo");
+            var wrongOwnerWire=SurfaceCommandBrokerChecks.Command(pRow2,"wire-wrong");wrongOwnerWire.ActorId=pRow2.OwnUnits[0].ActorId;wrongOwnerWire.Kind=CommandKind.SetPlatformSetting;wrongOwnerWire.Waypoints=null;wrongOwnerWire.NavigationPolicy=NavigationPolicy.Unspecified;
+            wrongOwnerWire.SettingId="control-wire-torpedo";wrongOwnerWire.SettingValue="start";wrongOwnerWire.ShotId="shot-777";wrongOwnerWire.CutWire=true;
+            Check(!pCtrl.TryApply(wrongOwnerWire,out string wrongOwnerReason) && wrongOwnerReason=="wire_torpedo_not_found" && wireTorp._onWire,
+                "another unit cannot control or cut another submarine's wire torpedo");
+            wireCmd.WireDepthFeet=null;wireCmd.WireSpeedIndex=null;wireCmd.CutWire=true;
+            Check(pCtrl.TryApply(wireCmd,out _) && !wireTorp._onWire,"cut_wire invokes CommandCutWire on the owned torpedo");
+            Check(!pCtrl.TryApply(wireCmd,out string offWireReason) && offWireReason=="torpedo_not_on_wire","off-wire torpedo rejects further wire orders");
+            // Towed decoy (_towedSystems with _isDecoySystem=true, DecoySystem.IsTowedSensor==false) projects as decoy-tow-0,
+            // preflights speed/depth gates, deploys/retracts via Enable/Disable, and respects inoperable state.
+            var decoyTow=new SeaPower.TowedSystem {_isDecoySystem=true};
+            decoyTow.DisplayName.Value="AN/SLQ-25 Nixie";
+            var decoy=new SeaPower.DecoySystem {_parentTowedSystem=decoyTow,TowedSpeedOk=false};
+            decoy.DisplayName.Value="";
+            decoyTow._towedDecoy=decoy;
+            ship._obp._towedSystems.Add(decoyTow);
+            var pRowDecoy=pSource.Capture(2006).Observation!;pCtrl.ProjectCapabilities(pRowDecoy);
+            var decoySetting=Array.Find(pRowDecoy.OwnUnits[0].PlatformControls!.Settings,x=>x.SettingId=="decoy-tow-0");
+            Check(decoySetting!=null && decoySetting.Label=="AN/SLQ-25 Nixie" && !decoySetting.CoveredBySensorGroup && decoySetting.Value=="stowed" &&
+                decoySetting.Powered==false && decoySetting.MinimumDeployKnots==5 && decoySetting.MaximumDeployKnots==25 &&
+                decoySetting.Choices is ["deploy","retract"] && ContractValidation.Observation(pRowDecoy,true)==null,
+                "towed decoy projects on PlatformControls with fallback TowedSystem label and deploy bounds");
+            var decoyCmd=SurfaceCommandBrokerChecks.Command(pRowDecoy,"decoy-deploy");decoyCmd.Kind=CommandKind.SetPlatformSetting;decoyCmd.Waypoints=null;decoyCmd.NavigationPolicy=NavigationPolicy.Unspecified;
+            decoyCmd.SettingId="decoy-tow-0";decoyCmd.SettingValue="deploy";
+            Check(!pCtrl.TryApply(decoyCmd,out string decoySpeedReason) && decoySpeedReason=="towed_speed_out_of_range" && !decoy.IsOn.Value,"towed decoy deploy rejects outside speed bounds");
+            decoy.TowedSpeedOk=true;decoy.TooShallow=true;
+            Check(!pCtrl.TryApply(decoyCmd,out string decoyShallowReason) && decoyShallowReason=="water_too_shallow" && !decoy.IsOn.Value,"towed decoy deploy rejects in shallow water");
+            decoy.TooShallow=false;
+            Check(pCtrl.TryApply(decoyCmd,out _) && decoy.IsOn.Value && decoyTow.TowedSystemState==SeaPower.TowedSystem.SystemState.Deploying,"towed decoy deploy invokes Enable and starts deploying");
+            decoyCmd.SettingValue="retract";
+            Check(pCtrl.TryApply(decoyCmd,out _) && !decoy.IsOn.Value && decoyTow.TowedSystemState==SeaPower.TowedSystem.SystemState.Retracting,"towed decoy retract invokes Disable and starts retracting");
+            decoy.Inoperable.Value=true;
+            Check(!pCtrl.TryApply(decoyCmd,out string decoyInop) && decoyInop=="fitted_system_inoperable","inoperable towed decoy rejects commands");
+            decoy.Inoperable.Value=false;
             // Submarine mast radar refuses below periscope depth and succeeds at periscope depth.
             var subMastRadar=new SeaPower.SensorSystemRadar {_isSubmarineMast=true};
             sub._obp._surfaceSearchRadars.Add(subMastRadar);sub._obp._sensorSystems.Add(subMastRadar);

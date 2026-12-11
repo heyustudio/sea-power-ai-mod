@@ -11,12 +11,16 @@ namespace SeaPowerAi.Adapter.Core;
 /// <summary>Reads the controlled force and stock contact display cues; event hooks pass facts, not log strings.</summary>
 public sealed class NativeBattlefieldTelemetry
 {
+    private const float UnityDepthToFeet=220.47266f;
     private readonly NativePlayerObservationSource source;
     private readonly Type weapon,aircraft,helicopter,absoluteWaypoint;
+    private readonly Type? torpedoType;
     private readonly Member weapons,launcher,launched,destroyed,destructionNotified,ammo,name,kind,ammoType,ammoSubtype,objectType,position,speed,formation,leaderStation,stationUnit,
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
         machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue,
         threateningMissile,isAirUnit,aircraftInFlight,helicopterInFlight;
+    private readonly Member? weaponOnWire,weaponCanCutWire,torpCanControlDepth,torpOrderedDepth,torpOrderedDepthValue,torpHasWireSpeed,torpSpeedSetting,torpSpeedSettingValue,
+        torpSpeedSettings,torpSpeedVecX,torpMaxSpeedOnWire,torpMaxDepthUnity;
     private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,toTrueHeading,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
@@ -41,6 +45,18 @@ public sealed class NativeBattlefieldTelemetry
         destructionNotified=Bind(actor,"_externalDestructionNotified");threateningMissile=Bind(actor,"ThreateningMissile");isAirUnit=Bind(actor,"IsAirUnit");
         ammo=Bind(weapon,"_ap");name=Bind(ammo.ValueType,"_displayedName");kind=Bind(ammo.ValueType,"_displayedType");
         ammoType=Bind(ammo.ValueType,"_type");ammoSubtype=Bind(ammo.ValueType,"_subType");
+        weaponOnWire=TryBind(weapon,"_onWire");weaponCanCutWire=TryBind(weapon,"CanCutWire");
+        torpedoType=game.GetType("SeaPower.Torpedo",false);
+        torpCanControlDepth=torpedoType!=null ? TryBind(torpedoType,"CanControlDepthOverWire") : null;
+        torpOrderedDepth=torpedoType!=null ? TryBind(torpedoType,"OrderedWireDepthFeet") : null;
+        torpOrderedDepthValue=torpOrderedDepth!=null ? TryBind(torpOrderedDepth.ValueType,"Value") : null;
+        torpHasWireSpeed=torpedoType!=null ? TryBind(torpedoType,"HasWireSpeedControl") : null;
+        torpSpeedSetting=torpedoType!=null ? TryBind(torpedoType,"SpeedSetting") : null;
+        torpSpeedSettingValue=torpSpeedSetting!=null ? TryBind(torpSpeedSetting.ValueType,"Value") : null;
+        torpSpeedSettings=TryBind(ammo.ValueType,"_torpedoSpeedSettings");
+        torpSpeedVecX=torpSpeedSettings!=null && torpSpeedSettings.ValueType.IsGenericType ? TryBind(torpSpeedSettings.ValueType.GetGenericArguments()[0],"x") : null;
+        torpMaxSpeedOnWire=TryBind(ammo.ValueType,"_maxSpeedOnWireInKnots");
+        torpMaxDepthUnity=TryBind(ammo.ValueType,"_maxDepthUnity");
         objectType=Bind(actor,"_type");position=Bind(actor,"_geoPosition");speed=Bind(actor,"_velocityInKnots");
         absoluteWaypoint=game.GetType("SeaPower.GoToWaypointTask",true)!;
         waypointActor=Bind(absoluteWaypoint,"_baseObject");waypointPosition=Bind(absoluteWaypoint.BaseType!,"WaypointPosition");
@@ -73,6 +89,7 @@ public sealed class NativeBattlefieldTelemetry
     }
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
+    private static Member? TryBind(Type type,string field) {try {return Bind(type,field);} catch {return null;}}
     private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,args,null)
         ?? throw new MissingMethodException(type.FullName,name);
     private static double? Number(object? value)=>NativePlayerObservationSource.FiniteNumber(value);
@@ -173,14 +190,49 @@ public sealed class NativeBattlefieldTelemetry
             {
                 if (shot==null || !weapon.IsInstanceOfType(shot) || !(bool)launched.Read(shot)! || DestructionReported(shot)) continue;
                 string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) continue;
-                object? data=ammo.Read(shot);if (data==null || StoreRelease(data)!=null) continue;
+                object? data=ammo.Read(shot);
+                bool isMoss=data!=null && ammoType.Read(data)?.ToString()=="MOSS";
+                if (data==null || (!isMoss && StoreRelease(data)!=null)) continue;
                 object? target=currentTarget.Invoke(shot,null);
                 object? fix=position.Read(shot);
-                inFlight.Add(new OwnWeaponInFlight {ShotId=ShotId(shot),LauncherId=owner,Name=Display(name.Read(data)) ?? "Unknown weapon",
-                    WeaponType=Display(kind.Read(data)) ?? "Unknown",WeaponDomain=objectType.Read(shot)?.ToString() switch {
+                var entry=new OwnWeaponInFlight {ShotId=ShotId(shot),LauncherId=owner,Name=Display(name.Read(data)) ?? "Unknown weapon",
+                    WeaponType=isMoss ? "MOSS" : Display(kind.Read(data)) ?? "Unknown",WeaponDomain=isMoss ? "unknown" : objectType.Read(shot)?.ToString() switch {
                         "Missile" or "ASROC"=>"missile", "Torpedo"=>"torpedo", _=>"unknown"},
                     TargetTrackId=Track(target,side),Position=fix!=null ? source.Point(fix) : null,
-                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot,fix),HeightMetres=Number(height.Invoke(shot,null))});
+                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot,fix),HeightMetres=Number(height.Invoke(shot,null))};
+                if (weaponOnWire!=null && weaponOnWire.Read(shot) is true)
+                {
+                    entry.OnWire=true;
+                    if (weaponCanCutWire!=null && weaponCanCutWire.Read(shot) is bool cut) entry.CanCutWire=cut;
+                    if (torpedoType!=null && torpedoType.IsInstanceOfType(shot))
+                    {
+                        if (torpCanControlDepth!=null && torpCanControlDepth.Read(shot) is true)
+                        {
+                            entry.CanControlWireDepth=true;
+                            object? ordered=torpOrderedDepth?.Read(shot);
+                            if (ordered!=null && torpOrderedDepthValue!=null) ordered=torpOrderedDepthValue.Read(ordered);
+                            if (Number(ordered) is double depthFt && depthFt>=0) entry.WireDepthFeet=Math.Round(depthFt);
+                            if (torpMaxDepthUnity!=null && Number(torpMaxDepthUnity.Read(data)) is double maxU && maxU>0)
+                                entry.WireMaxDepthFeet=Math.Round(maxU*UnityDepthToFeet);
+                        }
+                        if (torpHasWireSpeed!=null && torpHasWireSpeed.Read(shot) is true && torpSpeedSettings?.Read(data) is IList speedList && speedList.Count>0 && torpSpeedVecX!=null)
+                        {
+                            var opts=new List<double>(Math.Min(16,speedList.Count));
+                            for (int i=0;i<Math.Min(16,speedList.Count);i++)
+                                if (speedList[i] is object vec && Number(torpSpeedVecX.Read(vec)) is double kt && kt>0) opts.Add(Math.Round(kt));
+                            if (opts.Count>0)
+                            {
+                                entry.WireSpeedOptionsKnots=opts.ToArray();
+                                object? idxObj=torpSpeedSetting?.Read(shot);
+                                if (idxObj!=null && torpSpeedSettingValue!=null) idxObj=torpSpeedSettingValue.Read(idxObj);
+                                if (idxObj is int idx && idx>=0 && idx<opts.Count) entry.WireSpeedIndex=idx;
+                                if (torpMaxSpeedOnWire!=null && Number(torpMaxSpeedOnWire.Read(data)) is double maxSpd && maxSpd>0)
+                                    entry.WireMaxSpeedKnots=Math.Round(maxSpd);
+                            }
+                        }
+                    }
+                }
+                inFlight.Add(entry);
             }
         observation.OwnWeaponsInFlight=inFlight.ToArray();observation.BattlefieldEvents=events.ToArray();
         observation.BattlefieldEventsDegraded=eventHookFault;

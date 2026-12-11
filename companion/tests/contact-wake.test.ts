@@ -948,6 +948,7 @@ test('salvo_resolved coalesces offensive ASM/torpedo/bomb outcomes, handles grac
     {shot_id:'sam-msl',launcher_id:'a',name:'RIM-66C',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-msl'},
     {shot_id:'aam-air',launcher_id:'a',name:'AIM-54A',weapon_domain:'missile',weapon_type:'AR AAM',target_track_id:'track-air'},
     {shot_id:'shell-1',launcher_id:'a',name:'127mm',weapon_domain:'unknown',weapon_type:'Projectile',target_track_id:'track-ship'},
+    {shot_id:'moss-1',launcher_id:'a',name:'Mk 57 MOSS',weapon_domain:'unknown',weapon_type:'MOSS'},
     {shot_id:'player-asm',launcher_id:'p',name:'RGM-84A',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-ship'},
   ]),true);
   events.observe(frame(410,[]),true);
@@ -1270,4 +1271,82 @@ test('plot-estimated speed powers fastAir and supersonic closing_threat scaling;
   const theaterAlerts=events.pending(theaterCursorBefore,()=>true,true).immediate;
   assert.deepEqual(theaterAlerts.filter(e=>e.kind==='salvo_resolved'||e.kind==='own_aircraft_bingo_fuel'),[],
     'released units must not replay prior task salvo_resolved or own_aircraft_bingo_fuel alerts to Theater');
+});
+
+test('hostile torpedoes wake surface ships and submarines via tiered closing_threat, ignore aircraft, and coalesce salvo peers',()=>{
+  const events=new MissionEvents();
+  const ship={actor_id:'ff-1',kind:1,position:point(0),surface_weapons:{known:true,entries:[]}};
+  const sub={actor_id:'sub-1',kind:2,position:point(0.02),surface_weapons:{known:true,entries:[]}};
+  const helo={actor_id:'helo-1',kind:4,position:point(0),tactical_state:{in_flight:true}};
+  const units=[ship,sub,helo];
+  events.setOwners({'ff-1':'SAG','sub-1':'Sub','helo-1':'Helo'});
+  let seq=0;
+  const step=(t:number,contacts:Row[])=>{
+    const c=events.cursor;
+    events.observe({session_id:'link',scene_generation:1,simulation_s:t,snapshot_sequence:++seq,own_units:units,contacts},true);
+    return {
+      sag:events.pending(c,id=>id==='ff-1',false,undefined,'SAG'),
+      sub:events.pending(c,id=>id==='sub-1',false,undefined,'Sub'),
+      helo:events.pending(c,id=>id==='helo-1',false,undefined,'Helo'),
+    };
+  };
+  const torp=(id:string,distNmi:number)=>({
+    track_id:id,affiliation:3,location_kind:1,position_estimate:point(distNmi/60),age_sim_s:1,
+    details:{identification:3,track_state:1,reported_type:'torpedo'},
+  });
+
+  events.observe({session_id:'link',scene_generation:1,simulation_s:0,snapshot_sequence:++seq,own_units:units,contacts:[]},true);
+
+  // Far torpedo (12 nmi) does not wake any group.
+  const far=step(10,[torp('torp-far',12)]);
+  assert.deepEqual(far.sag.immediate,[]);
+  assert.deepEqual(far.sub.immediate,[]);
+  assert.deepEqual(far.helo.immediate,[]);
+
+  // Torpedo detected at 6 nmi (outer 8 nmi ring) wakes both surface and sub groups immediately, never helos.
+  const outer=step(20,[torp('torp-1',6)]);
+  assert.deepEqual(outer.sag.immediate.map(e=>[e.kind,e.track_id,e.reasons]),[
+    ['contact_became_relevant','torp-1',[{kind:'closing_threat',tier:'outer',exposed_actor_ids:['ff-1'],vulnerable_actor_ids:['ff-1'],min_distance_nmi:6}]],
+  ]);
+  assert.equal(outer.sub.immediate[0]?.reasons[0].tier,'outer');
+  assert.deepEqual(outer.helo.immediate,[],'airborne helicopter ignores torpedo proximity');
+
+  // Closing inside 3 nmi escalates immediately to inner tier even within outer cooldown.
+  const inner=step(35,[torp('torp-1',2.5)]);
+  assert.deepEqual(inner.sag.immediate.map(e=>[e.track_id,e.reasons[0].tier]),[['torp-1','inner']]);
+
+  // Sibling torpedo arriving in the same octant 10s later is coalesced (deferred), while a later torpedo after 60s wakes immediately.
+  const sibling=step(45,[torp('torp-1',2.3),torp('torp-2',2.4)]);
+  assert.deepEqual(sibling.sag.immediate,[],'same-octant sibling torpedo within 60s inner cooldown stays deferred');
+  assert.equal(sibling.sag.deferred.filter(e=>e.track_id==='torp-2').length,1);
+
+  const later=step(105,[torp('torp-1',2.1),torp('torp-2',2.2),torp('torp-3',1.8)]);
+  assert.deepEqual(later.sag.immediate.map(e=>[e.track_id,e.reasons[0].tier]),[['torp-3','inner']],
+    'fresh torpedo after inner cooldown wakes immediately');
+});
+
+test('ContactBubbles covers AirDepthCharge, Cluster, and MLRS as potential_target stores while excluding MOSS decoys',()=>{
+  const events=new MissionEvents();
+  const armed=(actor_id:string,kind:number,weapon_type:string,target_roles:string)=>({
+    actor_id,kind,position:point(0),tactical_state:{in_flight:true},
+    surface_weapons:{known:true,entries:[{weapon_id:'w-1',available_rounds:2,weapon_type,target_roles,reference_range_nmi:10}]},
+  });
+  const units=[
+    armed('p3',3,'AirDepthCharge','ASW'),
+    armed('a6',3,'Cluster','ASuW,Land'),
+    armed('mlrs',5,'MLRS','Land'),
+    armed('ssn',2,'MOSS','ASW'),
+  ];
+  events.setOwners({p3:'ASW',a6:'Strike',mlrs:'Arty',ssn:'Sub'});
+  events.observe({session_id:'link',scene_generation:1,simulation_s:0,snapshot_sequence:1,own_units:units,contacts:[]},true);
+  const c0=events.cursor;
+  const fix=(id:string,reported_type:string)=>({track_id:id,affiliation:3,location_kind:1,position_estimate:point(5/60),age_sim_s:1,details:{identification:3,track_state:1,reported_type}});
+  events.observe({session_id:'link',scene_generation:1,simulation_s:10,snapshot_sequence:2,own_units:units,contacts:[
+    fix('sub-t','submarine'),fix('ship-t','surface'),fix('land-t','land'),
+  ]},true);
+  assert.deepEqual(events.pending(c0,id=>id==='p3',false,undefined,'ASW').immediate.map(e=>[e.track_id,e.reasons[0].kind]),[['sub-t','potential_target']]);
+  assert.deepEqual(events.pending(c0,id=>id==='a6',false,undefined,'Strike').immediate.map(e=>[e.track_id,e.reasons[0].kind]),[['ship-t','potential_target'],['land-t','potential_target']]);
+  assert.deepEqual(events.pending(c0,id=>id==='mlrs',false,undefined,'Arty').immediate.map(e=>[e.track_id,e.reasons[0].kind]),[['land-t','potential_target']]);
+  assert.equal(events.pending(c0,id=>id==='ssn',false,undefined,'Sub').immediate.some(e=>e.reasons.some((r:Row)=>r.kind==='potential_target')),false,
+    'MOSS decoy does not emit potential_target');
 });

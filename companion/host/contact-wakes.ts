@@ -13,7 +13,7 @@ const closingReverseTolNmi=0.01;
 const unitRoles:Record<number,string>={1:'ASuW',2:'ASW',3:'AAW',4:'AAW',5:'Land'};
 const missileRole='intercept_missile';
 const plotRoles:Record<string,string>={surface:'ASuW',submarine:'ASW',aircraft:'AAW',helicopter:'AAW',missile:missileRole,land:'Land'};
-const supportedStores=new Set(['Missile','Torpedo','Projectile','ASROC','Bomb','AerialRocket','RBU']);
+const supportedStores=new Set(['Missile','Torpedo','Projectile','ASROC','Bomb','AerialRocket','RBU','AirDepthCharge','Cluster','MLRS']);
 const positive=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0;
 const freshAge=(v:unknown):boolean=>typeof v==='number'&&v>=0&&v<=10;
 const isGroundedAir=(u:Row)=>(u.kind===3||u.kind===4)&&(u.tactical_state?.in_flight===false||(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController');
@@ -31,6 +31,8 @@ const helicopterOuterNmi=25;
 const helicopterInnerNmi=12;
 const surfaceSubOuterNmi=30;
 const surfaceSubInnerNmi=15;
+const torpedoOuterNmi=8;
+const torpedoInnerNmi=3;
 const salvoCooldownSimS=30;
 const outerRaidCooldownSimS=120;
 const innerRaidCooldownSimS=60;
@@ -123,6 +125,10 @@ function proximityRings(u:Member,reportedType:string|undefined,vulnerable:boolea
   if(reportedType==='surface'||reportedType==='submarine'){
     if(u.air)return; // Airborne aircraft are covered by identified ship SAM ranges (potential_threat), not generic surface proximity.
     return {outer:surfaceSubOuterNmi,inner:surfaceSubInnerNmi};
+  }
+  if(reportedType==='torpedo'){
+    if(u.air)return;
+    return {outer:torpedoOuterNmi,inner:torpedoInnerNmi};
   }
 }
 

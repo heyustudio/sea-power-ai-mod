@@ -357,6 +357,8 @@ public static class ContractValidation
         if (command.Kind!=CommandKind.RadioIdentify && command.TrackIds!=null) return "unexpected_body";
         bool launchAircraft=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="launch-aircraft";
         if (!launchAircraft && (command.AircraftId!=null || command.LoadoutId!=null || command.AircraftCount!=null)) return "unexpected_body";
+        bool wireTorpedo=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="control-wire-torpedo";
+        if (!wireTorpedo && (command.ShotId!=null || command.WireDepthFeet!=null || command.WireSpeedIndex!=null || command.CutWire!=null)) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -449,6 +451,10 @@ public static class ContractValidation
                  if (command.SettingId=="set-doctrine" && command.SettingValue is not ("hold" or "tight" or "free_air" or "free_air_surface")) return "invalid_platform_setting";
                 if (command.SettingId=="sonobuoy-mode" && command.SettingValue is not ("above_layer" or "below_layer" or "intermittent")) return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
+                if (wireTorpedo && (command.SettingValue!="start" || !Token(command.ShotId) ||
+                    (command.WireDepthFeet==null && command.WireSpeedIndex==null && command.CutWire!=true) ||
+                    (command.WireDepthFeet!=null && (!Finite(command.WireDepthFeet.Value) || command.WireDepthFeet<0 || command.WireDepthFeet>10000)) ||
+                    (command.WireSpeedIndex!=null && (command.WireSpeedIndex<0 || command.WireSpeedIndex>16)))) return "invalid_wire_torpedo_order";
                 if (command.TargetTaskId!=null || command.SpeedKnots!=null || command.NavigationPolicy!=NavigationPolicy.Unspecified) return "unexpected_body";
                 if (command.SettingId=="mark-contact")
                 {

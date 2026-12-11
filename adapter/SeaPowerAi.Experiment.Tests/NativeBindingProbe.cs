@@ -175,7 +175,28 @@ public static class NativeBindingProbe
             foreach (string m in new[]{"isTowedSystemSpeedWithinDeployConditions","isTowedSystemAltitudeWithinDeployConditions","itIsTooShallow","isSurfacedSubmarine","isSubmarineNearBottom"})
                 if (baseSysType.GetMethod(m,any,null,new[]{objType},null)==null) throw new MissingMethodException("BaseSystem",m);
             if (baseSysType.GetField("_isSubmarineMast",any)==null) throw new MissingFieldException("BaseSystem","_isSubmarineMast");
-            if (game.GetType("SeaPower.SensorSystem",true)!.GetField("_associatedTargets",any)==null) throw new MissingFieldException("SensorSystem","_associatedTargets");
+            var towedSysType=game.GetType("SeaPower.TowedSystem",true)!;
+            if (game.GetType("SeaPower.ObjectBaseParameters",true)!.GetField("_towedSystems",any)==null) throw new MissingFieldException("ObjectBaseParameters","_towedSystems");
+            if (towedSysType.GetField("_isDecoySystem",any)==null) throw new MissingFieldException("TowedSystem","_isDecoySystem");
+            if (towedSysType.GetField("_towedDecoy",any)==null) throw new MissingFieldException("TowedSystem","_towedDecoy");
+            _ = game.GetType("SeaPower.DecoySystem",true)!;
+            var sensorSysType=game.GetType("SeaPower.SensorSystem",true)!;
+            if (sensorSysType.GetField("_associatedTargets",any)==null) throw new MissingFieldException("SensorSystem","_associatedTargets");
+            if (sensorSysType.GetProperty("SearchBelowLayer",any)==null) throw new MissingFieldException("SensorSystem","SearchBelowLayer");
+            var weaponBaseType=game.GetType("SeaPower.WeaponBase",true)!;
+            if (weaponBaseType.GetField("_onWire",any)==null) throw new MissingFieldException("WeaponBase","_onWire");
+            if (weaponBaseType.GetProperty("CanCutWire",any)==null) throw new MissingFieldException("WeaponBase","CanCutWire");
+            if (weaponBaseType.GetMethod("CommandCutWire",any,null,Type.EmptyTypes,null)==null) throw new MissingMethodException("WeaponBase","CommandCutWire");
+            var torpedoSysType=game.GetType("SeaPower.Torpedo",true)!;
+            if (torpedoSysType.GetProperty("CanControlDepthOverWire",any)==null) throw new MissingFieldException("Torpedo","CanControlDepthOverWire");
+            if (torpedoSysType.GetProperty("OrderedWireDepthFeet",any)==null) throw new MissingFieldException("Torpedo","OrderedWireDepthFeet");
+            if (torpedoSysType.GetProperty("HasWireSpeedControl",any)==null) throw new MissingFieldException("Torpedo","HasWireSpeedControl");
+            if (torpedoSysType.GetProperty("SpeedSetting",any)==null) throw new MissingFieldException("Torpedo","SpeedSetting");
+            if (torpedoSysType.GetMethod("OrderWireDepth",any,null,new[]{typeof(float)},null)==null) throw new MissingMethodException("Torpedo","OrderWireDepth");
+            if (torpedoSysType.GetMethod("SetWireSpeedSetting",any,null,new[]{typeof(int)},null)==null) throw new MissingMethodException("Torpedo","SetWireSpeedSetting");
+            if (ammoParamsType.GetField("_torpedoSpeedSettings",any)==null) throw new MissingFieldException("AmmunitionParameters","_torpedoSpeedSettings");
+            if (ammoParamsType.GetField("_maxSpeedOnWireInKnots",any)==null) throw new MissingFieldException("AmmunitionParameters","_maxSpeedOnWireInKnots");
+            if (ammoParamsType.GetField("_maxDepthUnity",any)==null) throw new MissingFieldException("AmmunitionParameters","_maxDepthUnity");
             if (game.GetType("SeaPower.Environment",true)!.GetProperty("SeaState",any)==null) throw new MissingMemberException("Environment","SeaState");
             if (subParamsType.GetField("_telegraphVelocities",any)==null) throw new MissingFieldException("SubmarineParameters","_telegraphVelocities");
             if (objType.GetMethod("ReportCancelledEngagement",any,null,new[]{game.GetType("SeaPower.EngageTask",true)!,typeof(string),typeof(string),typeof(string),typeof(bool)},null)==null)
