@@ -356,7 +356,7 @@ function availableActions(u:Row,r:Row){
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
 const endpointWorkingWindowCap=65_536;
-export function workingCompaction(window:number,provider?:string,totalSlots=endpointTotalSlots(provider)){
+export function workingCompaction(window:number,provider?:string,totalSlots?:number){
   const baseReserve=Math.min(16384,Math.floor(window/8));
   if(isEndpointProvider(provider)){
     const effective=Math.min(window,endpointWorkingWindowCap);
@@ -371,10 +371,10 @@ export function workingCompaction(window:number,provider?:string,totalSlots=endp
   }
   return {reserveTokens:baseReserve,backgroundTokens:window-baseReserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
 }
-export function roleAgent(settings:Settings,role:Role,window:number,instructions:string):AgentChange{
+export function roleAgent(settings:Settings,role:Role,window:number,instructions:string,totalSlots?:number):AgentChange{
   const p=resolveProfile(settings,role);
   return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:workingCompaction(window,p.provider)};
+    compaction:workingCompaction(window,p.provider,totalSlots)};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;
@@ -531,7 +531,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   function role(key:Role,instructions:string,custom=true){
     const p=resolveProfile(settings,key),model=models.getModel(p.provider,p.model);
     if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
-    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening);
+    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening,endpointTotalSlots(models,p.provider));
   }
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   const playerExcluded=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true).map((u:Row)=>u.actor_id));

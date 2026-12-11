@@ -18,8 +18,13 @@ const validId=(v:unknown):v is string=>typeof v==='string'&&!!v.trim()&&v.length
 export class EndpointError extends Error{}
 const providerId=(url:string)=>'endpoint-'+createHash('sha256').update(url).digest('hex').slice(0,24);
 export const isEndpointProvider=(id?:string):boolean=>typeof id==='string'&&id.startsWith('endpoint-');
-const slotsByProvider=new Map<string,number>();
-export const endpointTotalSlots=(id?:string):number|undefined=>id?slotsByProvider.get(id):undefined;
+const slotsByModels=new WeakMap<object,Map<string,number>>();
+function modelSlotMap(models:object){
+  let map=slotsByModels.get(models);
+  if(!map){map=new Map();slotsByModels.set(models,map);}
+  return map;
+}
+export const endpointTotalSlots=(models:object,id?:string):number|undefined=>id?slotsByModels.get(models)?.get(id):undefined;
 
 const directFetch=(send:typeof fetch=fetch):typeof fetch=>(url,init)=>send(url,{...init,redirect:'error'});
 const completions=openAICompletionsApi();
@@ -54,7 +59,6 @@ async function readJsonBody(response:Response,limitBytes:number):Promise<unknown
 type EndpointProps={totalSlots?:number;contextWindow?:number;effortLevels?:string[]};
 async function probeProps(url:string,key?:string):Promise<EndpointProps>{
   const root=url.replace(/\/v1$/i,'');
-  if(!root)return {};
   try{
     const r=await fetch(root+'/props',{headers:key?{Authorization:`Bearer ${key}`}:{},redirect:'error',signal:AbortSignal.timeout(2000)});
     if(!r.ok){await r.body?.cancel();return {};}
@@ -87,7 +91,8 @@ async function discover(url:string,key?:string):Promise<{models:EndpointModel[];
     if(!validId(row?.id))continue;
     const listed=[row.loaded_context_length,row.max_model_len,row.context_length,row.context_window,row.max_context_length,row.meta?.n_ctx].find(validWindow);
     // A hosted route or another deployment of the same model can advertise a smaller window.
-    const limits=[listed,row.top_provider?.context_length,found.get(row.id)?.contextWindow].filter(validWindow);
+    // For single-model llama.cpp servers, /props default_generation_settings.n_ctx is the per-slot limit.
+    const limits=[listed,row.top_provider?.context_length,rows.length===1?props.contextWindow:undefined,found.get(row.id)?.contextWindow].filter(validWindow);
     found.set(row.id,{id:row.id,contextWindow:limits.length?Math.min(...limits):props.contextWindow});
   }
   if(!found.size)throw new EndpointError('No model IDs were returned. Load a tool-capable chat model on the server.');
@@ -105,7 +110,8 @@ function openAiEffortMap(effortLevels?:string[]):ThinkingLevelMap|undefined{
 
 function register(models:MutableModels,e:Endpoint){
   const id=providerId(e.url);
-  if(validSlots(e.totalSlots))slotsByProvider.set(id,e.totalSlots);else slotsByProvider.delete(id);
+  const slotMap=modelSlotMap(models);
+  if(validSlots(e.totalSlots))slotMap.set(id,e.totalSlots);else slotMap.delete(id);
   const effortMap=e.reasoning==='qwen'?{minimal:null,medium:null,high:null}
     :e.reasoning==='openai'?openAiEffortMap(e.effortLevels):undefined;
   const entries=e.models.map((model):Model<'openai-completions'>=>{
@@ -169,7 +175,7 @@ export async function endpointProviders(models:MutableModels,directory=configDir
     return serial(async()=>{
       const next=entries.filter(e=>providerId(e.url)!==id);
       if(next.length===entries.length)return;
-      await persist(next);models.deleteProvider(id);slotsByProvider.delete(id);entries=next;
+      await persist(next);models.deleteProvider(id);slotsByModels.get(models)?.delete(id);entries=next;
     });
   }
   return {save,remove,config(id:string):EndpointConfig|undefined{
