@@ -164,12 +164,19 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     return marker;
   });
   const annotations=annotationOverlays<maplibregl.Marker>((a,pos,isSelected,marker)=>{
+    const labelOnly=a.kind==='label';
+    if(marker&&(marker.getElement().tagName==='SPAN')!==labelOnly){marker.remove();marker=undefined;}
     if(!marker){
-      const el=document.createElement('button');el.type='button';el.className='map-annotation';
-      const pip=document.createElement('i'),text=document.createElement('span');
-      pip.setAttribute('aria-hidden','true');text.className='map-annotation-label';
-      el.append(pip,text);
-      el.onclick=e=>{e.stopPropagation();if(el.dataset.id)select(el.dataset.id);};
+      const el=document.createElement(labelOnly?'span':'button');
+      if(el instanceof HTMLButtonElement){
+        el.type='button';
+        el.onclick=e=>{e.stopPropagation();if(el.dataset.id)select(el.dataset.id);};
+      }else{
+        el.setAttribute('aria-hidden','true');
+      }
+      el.className='map-annotation';
+      const text=document.createElement('span');text.className='map-annotation-label';
+      el.append(text);
       marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);
     }
     const currentPos=marker.getLngLat();
@@ -179,17 +186,18 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const color=annotationColor(a);
     if(el.dataset.color!==color){el.dataset.color=color;el.style.color=color;}
     const hasArea=a.kind==='mission_area'&&(a.radiusNmi??0)>0||a.kind==='circle'&&(a.radiusNmi??0)>0||a.kind==='oval'||a.kind==='rectangle'||a.kind==='polygon'||a.kind==='patrol_zone';
-    const labelOnly=a.kind==='label';
     el.classList.toggle('annotation-completed',a.completed===true);
     el.classList.toggle('annotation-moving',a.moving===true);
     el.classList.toggle('annotation-patrol',a.kind==='patrol_zone');
     el.classList.toggle('annotation-area',hasArea);
     el.classList.toggle('annotation-label-only',labelOnly);
     el.classList.toggle('annotation-point',!hasArea&&!labelOnly);
-    const pressed=String(isSelected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
-    const description=annotationDescription(a);
-    if(el.title!==description)el.title=description;
-    if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
+    if(!labelOnly){
+      const pressed=String(isSelected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
+      const description=annotationDescription(a);
+      if(el.title!==description)el.title=description;
+      if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
+    }
     const labelText=a.completed?`${a.label} ✓`:a.label;
     const span=el.lastElementChild as HTMLElement;
     if(span.textContent!==labelText)span.textContent=labelText;
