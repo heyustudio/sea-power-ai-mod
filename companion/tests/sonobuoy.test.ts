@@ -20,7 +20,7 @@ test('sonobuoy line uses the stock endpoint rule and is bounded as one waypoint 
   const cross={sonobuoy_line:{...line.sonobuoy_line,start:p(179.98),end:p(-179.97)}};
   const [approach,first]=command(unit(),cross).route_legs;
   assert.ok('point' in approach&&'point' in first&&approach.point.longitude_deg===179.98&&first.point.longitude_deg<-179.98);
-  assert.throws(()=>command(unit(4,1)),/exceed the fitted stock/);
+  assert.throws(()=>command(unit(4,1)),/only has 1 round remaining \(queued 2\)/);
   assert.throws(()=>command(unit(1)),/eligible unit-scope aircraft/);
   assert.throws(()=>command(unit(4,20),{sonobuoy_line:{...line.sonobuoy_line,end:p(.5)}}),/exceeds the eight-leg/);
 });

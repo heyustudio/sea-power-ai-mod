@@ -93,7 +93,7 @@ Omit optional leg fields to keep the unit’s current settings unchanged.
 | Final leg only | `finish` | `return_to_base`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
 | Native attack trigger | `attack` | Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
 
-**Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; `{ "track_id": "track-7006" }` inside `attack.target` instead binds a native track target.
+**Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission (for navigation waypoints or area/point drops with `accepts_point: true`); prefer `{ "track_id": "track-7006" }` inside `attack.target` and `engage` for direct track attacks.
 
 ### Single units and formations
 
