@@ -15,7 +15,7 @@ import {formationReport,movementScope,ownerOf,formationMembers,requireWholeForma
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
-import {doctrineReport,doctrineValues} from './doctrine.ts';
+import {aaSalvoSizes,doctrineReport,doctrineValues} from './doctrine.ts';
 import {activeJammingReport,canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
 import {distanceNmi,point,pointRef,validPoint} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
@@ -206,7 +206,13 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Pass track_id to track a contact, or destination for a fixed point. Verify active_jamming in the next observation (observed_emcon can stay on while radars remain off).'}),track_id:opt(positionedTrackId),destination:opt(pointRef)}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
   obj({op:lit('set_unit_speed',{description:'Set speed in knots along the current heading or route (use plan to relocate or withdraw a loitering unit). Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num()}),
   obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
-  obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),obj({op:lit('set_doctrine'),value:oneOf(doctrineValues,{description:'Use doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})}),
+  obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),
+  obj({op:lit('set_doctrine',{description:'Set weapons posture and/or standing orders present in resolved_auto_engagement. Provide at least one field; omit fields to leave unchanged.'}),
+    value:opt(oneOf(doctrineValues,{description:'Weapons posture from doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})),
+    sprint_and_drift:opt(bool({description:'Surface ships (when in resolved_auto_engagement): cycle 10m Full sprint (towed sonar retracted) and 2m 1/3 drift (passive towed sonar deployed) along waypoint routes.'})),
+    allow_alignment:opt(bool({description:'Surface ships (when in resolved_auto_engagement): allow (true) or forbid (false) automatic turns to unmask weapon firing arcs.'})),
+    aa_salvo_size:opt(oneOf(aaSalvoSizes,{description:'Player ships (when in resolved_auto_engagement): automatic SAM salvo size per air/missile target.'})),
+    fighters_engage_ashm:opt(bool({description:'Player fighters (when in resolved_auto_engagement): allow (true) or block (false) automatic anti-ship missile intercepts.'}))}),
   obj({op:lit('set_emcon',{description:'on silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; off clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON).'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
   obj({op:lit('set_sensor_power',{description:'Toggle sensor group or device power. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role',{description:'Toggle air- or surface-search radars. Enabling clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),role:oneOf(radarRoles),state:oneOf(powerStates)}),
   obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes,{description:'Use this setting’s choices (on/off for the active-sonar group; active/passive for a device).'})}),
@@ -234,6 +240,9 @@ export function validateActInput(args:Row){
     if(args.action.state==='retract'&&args.action.search_depth!==undefined)
       throw Error('Cannot combine state: "retract" with search_depth');
   }
+  if(args.action?.op==='set_doctrine'&&args.action.value===undefined&&args.action.sprint_and_drift===undefined&&
+    args.action.allow_alignment===undefined&&args.action.aa_salvo_size===undefined&&args.action.fighters_engage_ashm===undefined)
+    throw Error('Provide a doctrine value or at least one standing order field for set_doctrine');
 }
 export function validateWireTorpedoInput(args:Row){
   if(args.depth_ft===undefined&&args.speed_knots===undefined&&args.cut_wire!==true)
@@ -963,7 +972,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           return live.setVerticalPreset(session,actor_id,unit?.kind===2?'set_depth':'set_height',action.preset_id,name,linkId);
         }
         case 'silent_running':return live.setSilentRunning(session,actor_id,action.state,name,linkId);
-        case 'set_doctrine':return live.setDoctrine(session,actor_id,action.value,name,linkId);
+        case 'set_doctrine':return live.setDoctrine(session,actor_id,{
+          ...(action.value!==undefined?{value:action.value}:{}),
+          ...(action.sprint_and_drift!==undefined?{sprint_and_drift:action.sprint_and_drift}:{}),
+          ...(action.allow_alignment!==undefined?{allow_alignment:action.allow_alignment}:{}),
+          ...(action.aa_salvo_size!==undefined?{aa_salvo_size:action.aa_salvo_size}:{}),
+          ...(action.fighters_engage_ashm!==undefined?{fighters_engage_ashm:action.fighters_engage_ashm}:{}),
+        },name,linkId);
         case 'set_emcon':return live.setEmcon(session,actor_id,action.state,name,linkId);
         case 'set_submarine_mast':return live.setSnorkel(session,actor_id,action.action,name,linkId);
         case 'set_sensor_power':return live.setSensorPower(session,actor_id,action.setting_id,action.state,name,linkId);

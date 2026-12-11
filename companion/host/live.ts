@@ -15,7 +15,7 @@ import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,ty
 import {ContactHistory} from './contact-history.ts';
 import {bundledLandDistance,CoastalShips} from './coastal-ships.ts';
 import {canSetSilentRunning} from './silent-running.ts';
-import {doctrineChoices,type Doctrine} from './doctrine.ts';
+import {validateDoctrineUpdate,type AaSalvoSize,type Doctrine,type DoctrineUpdate} from './doctrine.ts';
 import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
 import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
@@ -36,7 +36,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-45';
+export const bridgeRevision='companion-46';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^(?:sensor-(?:tow-)?|decoy-tow-)\d+$/.test(String(s.setting_id??''))&&
@@ -383,8 +383,13 @@ export class LiveSession extends EventEmitter{
   setSilentRunning(session:string,actor:string,state:'on'|'off',thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'silent-running',setting_value:state});
   }
-  setDoctrine(session:string,actor:string,value:Doctrine,thread:string,linkId:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'set-doctrine',setting_value:value});
+  setDoctrine(session:string,actor:string,value:Doctrine|DoctrineUpdate,thread:string,linkId:string){
+    const update:DoctrineUpdate=typeof value==='string'?{value}:value;
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'set-doctrine',setting_value:update.value??'update',
+      ...(update.sprint_and_drift!==undefined?{sprint_and_drift:update.sprint_and_drift}:{}),
+      ...(update.allow_alignment!==undefined?{allow_alignment:update.allow_alignment}:{}),
+      ...(update.aa_salvo_size!==undefined?{aa_salvo_size:update.aa_salvo_size}:{}),
+      ...(update.fighters_engage_ashm!==undefined?{fighters_engage_ashm:update.fighters_engage_ashm}:{})});
   }
   setEmcon(session:string,actor:string,state:EmconState,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'emcon',setting_value:state});
@@ -448,7 +453,7 @@ export class LiveSession extends EventEmitter{
     body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
-    {kind:7;setting_id:'set-doctrine';setting_value:Doctrine}|
+    {kind:7;setting_id:'set-doctrine';setting_value:Doctrine|'update';sprint_and_drift?:boolean;allow_alignment?:boolean;aa_salvo_size?:AaSalvoSize;fighters_engage_ashm?:boolean}|
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
     {kind:7;setting_id:'jam-point';setting_value:'start';waypoints:[Point]}|
@@ -508,7 +513,13 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='cancel-action'){
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
-        if(!doctrineChoices(unit).includes(body.setting_value))throw Error('Doctrine choice unavailable for this unit');
+        validateDoctrineUpdate(unit,{
+          ...(body.setting_value!=='update'?{value:body.setting_value}:{}),
+          ...(body.sprint_and_drift!==undefined?{sprint_and_drift:body.sprint_and_drift}:{}),
+          ...(body.allow_alignment!==undefined?{allow_alignment:body.allow_alignment}:{}),
+          ...(body.aa_salvo_size!==undefined?{aa_salvo_size:body.aa_salvo_size}:{}),
+          ...(body.fighters_engage_ashm!==undefined?{fighters_engage_ashm:body.fighters_engage_ashm}:{}),
+        });
       }else if(body.setting_id==='cease-fire'||body.setting_id==='formation-cease-fire'){
         const op=body.setting_id==='cease-fire'?'cease_fire':'formation_cease_fire';
         if(!unit.tactical_state?.native_actions?.includes(op))throw Error('Cease Fire is not currently advertised for this scope');

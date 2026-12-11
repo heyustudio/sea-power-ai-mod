@@ -289,7 +289,7 @@ namespace SeaPower
     public sealed class LaunchTask : FlightDeckTask { public bool CanRecover=true; }
     public sealed class RecoveryTask : FlightDeckTask {}
     public sealed class DeckPhaseFixture {public string CurrentStateName="";}
-    public enum DeckRole {Airfield,Carrier,CVS,CVL}
+    public enum DeckRole {Airfield,Carrier,CVS,CVL,Fighter}
     public sealed class Loadout
     {
         public string DisplayName="ASW";

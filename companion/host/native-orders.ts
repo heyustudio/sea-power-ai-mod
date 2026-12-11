@@ -8,7 +8,7 @@ const track=reportedId('Track ID with a current position_estimate. Check native_
 const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
 const rounds=opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1. Ignored for continuous gun engagements (use cease_fire or a new target to stop guns).'}));
 export const weaponActions=[
-  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon.'}),track_id:track}),
+  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon (single default shot; use engage_track or plan attack with explicit rounds for multi-missile salvos).'}),track_id:track}),
   obj({op:lit('engage_track',{description:'Engage a track with the selected weapon.'}),track_id:track,weapon_id:weapon,rounds}),
   obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists.'}),destination:pointRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted Chaff, Noisemaker, or airborne Sonobuoy.'}),weapon_id:weapon}),

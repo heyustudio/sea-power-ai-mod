@@ -496,6 +496,8 @@ namespace SeaPower
         public StringValue IdentityName=new StringValue {Value="Authored own unit"};
         public Unity.Entities.Entity Entity;
         public TacticalDoctrine TacticalDoctrine {get;}=new TacticalDoctrine();
+        public BoolValue SprintAndDriftDoctrine {get;}=new BoolValue();
+        public BoolValue FighterDoNotEngageAntiShipMissilesDoctrine {get;}=new BoolValue();
         public Vehicle? PublishedVehicle;
         public Vehicle? GetMapVehicle(Taskforce side)=>PublishedVehicle?.ReportingSide==side?PublishedVehicle:null;
         public readonly System.Collections.Generic.List<AlignUnitToTarget> _alignmentTasks=new System.Collections.Generic.List<AlignUnitToTarget>();
@@ -729,13 +731,29 @@ namespace SeaPower
         public object UnityVelocityVector=>Forbidden();public object Velocity=>Forbidden();
     }
     public enum RelationsState {Unknown=0,Hostile=1,Neutral=2,Friendly=3}
-    public sealed class TacticalDoctrineToggleViewModel {public bool ResolvedValue {get;set;} public bool IsSet,Value;}
+    public sealed class TacticalDoctrineToggleViewModel
+    {
+        private bool fallback;
+        public bool IsSet,Value;
+        public bool ResolvedValue {get=>IsSet ? Value : fallback;set {fallback=value;if (IsSet) Value=value;}}
+    }
+    public sealed class TacticalDoctrineOptionViewModel<T> where T : struct
+    {
+        private T fallback;
+        public bool IsSet;
+        public T Value;
+        public T ResolvedValue {get=>IsSet ? Value : fallback;set {fallback=value;if (IsSet) Value=value;}}
+    }
     public sealed class TacticalDoctrine
     {
+        public enum PlayerAASalvoSize {One=0,Two=1,Saturation=2}
         public TacticalDoctrineToggleViewModel ShipsOnWeaponsTightEngageHostileAircraft {get;}=new TacticalDoctrineToggleViewModel();
         public TacticalDoctrineToggleViewModel AutoAttackSurface {get;}=new TacticalDoctrineToggleViewModel();
         public TacticalDoctrineToggleViewModel ShipsAutoUseSAMsAgainstSurfaceTargets {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
         public TacticalDoctrineToggleViewModel ShipsAutoUseAntiShipMissilesAgainstSurfaceTargets {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
+        public TacticalDoctrineToggleViewModel AllowAlignment {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
+        public TacticalDoctrineOptionViewModel<PlayerAASalvoSize> AASalvoSize {get;}=new TacticalDoctrineOptionViewModel<PlayerAASalvoSize> {ResolvedValue=PlayerAASalvoSize.Saturation};
+        public TacticalDoctrineToggleViewModel FightersDoNotEngageAntiShipMissiles {get;}=new TacticalDoctrineToggleViewModel {ResolvedValue=true};
     }
     public sealed class EllipseDisplay
     {

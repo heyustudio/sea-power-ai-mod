@@ -18,6 +18,10 @@ public sealed class NativeAutoEngagementDoctrine : StrictMessage
     [DataMember(Name="auto_attack_surface",EmitDefaultValue=false)] public bool? AutoAttackSurface {get;set;}
     [DataMember(Name="auto_use_sams_against_surface",EmitDefaultValue=false)] public bool? AutoUseSamsAgainstSurface {get;set;}
     [DataMember(Name="auto_use_anti_ship_missiles_against_surface",EmitDefaultValue=false)] public bool? AutoUseAntiShipMissilesAgainstSurface {get;set;}
+    [DataMember(Name="aa_salvo_size",EmitDefaultValue=false)] public string? AaSalvoSize {get;set;}
+    [DataMember(Name="fighters_engage_ashm",EmitDefaultValue=false)] public bool? FightersEngageAshm {get;set;}
+    [DataMember(Name="allow_alignment",EmitDefaultValue=false)] public bool? AllowAlignment {get;set;}
+    [DataMember(Name="sprint_and_drift",EmitDefaultValue=false)] public bool? SprintAndDrift {get;set;}
 }
 
 [DataContract]
