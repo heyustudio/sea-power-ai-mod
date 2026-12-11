@@ -302,6 +302,12 @@ function mapAnnotations(annotations?:Row){
     ...(a.moving===true?{moving:true}:{}),
   }]));
 }
+const inheritedRouteGuidance='Owned units with source "scenario" or "native" legs in waypoint_queue automatically apply each leg’s listed speed and vertical/altitude_ft/depth_ft when that leg starts, and its emcon/sensor/posture/attack/finish orders on arrival—overwriting earlier act tweaks. Keep an inherited route if it matches your intent, or replace it with plan so your own speed, depth/altitude, and emission profile persist across waypoints.';
+function inheritedRouteNote(ownUnits:Row[],ownerName?:string){
+  if(!ownerName)return undefined;
+  return ownUnits.some(u=>u.commander===ownerName&&Array.isArray(u.waypoint_queue)&&
+    u.waypoint_queue.some((w:Row)=>w?.source==='scenario'||w?.source==='native'))?inheritedRouteGuidance:undefined;
+}
 function fallbackWaypoints(unit:Row){
   if(unit.platform_controls?.route_from_queue===true)return undefined;
   const points=unit.platform_controls?.waypoints??unit.tactical_state?.waypoints;
@@ -571,7 +577,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
           else{
             const pending=worker?[]:await outbound(id,ctx,all);
-            packet=reads.start(id,key,s,pending.length?{...shared,pending_messages:pending}:shared,prepareReport(id,s,all,undefined,shared,worker).placed);
+            const note=worker?undefined:inheritedRouteNote(shared.own_units,name);
+            const fullPacket={...shared,...(note?{inherited_route_note:note}:{}),...(pending.length?{pending_messages:pending}:{})};
+            packet=reads.start(id,key,s,fullPacket,prepareReport(id,s,all,undefined,shared,worker).placed);
           }
         }
       }
@@ -591,8 +599,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report?:Row,worker=false){
     const full=report??sharedReport(s,all,false,!worker&&id!==root.id);
     const {own_units,snapshot_sequence,simulation_s,...shared}=full;
+    const ownerName=worker?undefined:id===root.id?'Theater':all.find(g=>g.id===id)?.name;
+    const note=inheritedRouteNote(own_units,ownerName);
     const previous=cursors.get(id),c=previous?.fork()??new ReportCursor(),scopeKey=readScopeKey(s),unitSeq=maxUnitSeq(s.battlefield_events);
-    const packet=c.next(scopeKey,snapshot_sequence,simulation_s,{...shared,units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    const packet=c.next(scopeKey,snapshot_sequence,simulation_s,{...shared,...(note?{inherited_route_note:note}:{}),units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous){cursors.set(id,c);advanceUnitEventSeq(id,scopeKey,unitSeq);}}};
   }
@@ -813,7 +823,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const theaterMessage=defineTool({name:'send_message',description:messageDesc,parameters:obj({to:str({pattern:'\\S',description:'Exact task group name from assignments.'}),...messageFields}),replay:'unsafe',execute:executeMessage});
   const taskMessage=defineTool({name:'send_message',description:'Message Theater only when it needs to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—Theater already sees the shared plot and events. Check your pending messages before repeating a request.',parameters:obj(messageFields),replay:'unsafe',execute:executeMessage});
   const liveActorIds=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
-  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,(name,linkId)=>{
+  const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to point. On arrival at point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. Inherited "scenario"/"native" legs in waypoint_queue carry their own leg-start and arrival transitions that override earlier act tweaks; replace them with plan when you want your own profile to persist. For an attack waypoint, place point at the launch position with attack on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,(name,linkId)=>{
     const s=fresh(),body=routeCommand(s,a,formationMembers(s,a.actor_id)),wakeLegs=plannedRouteLegs(s,a);
     const prevWakes=missionEvents.snapshotWaypointWakes(a.actor_id);
     missionEvents.setWaypointWakes(a.actor_id,wakeLegs,a.keep_active_leg===true,body.target_task_id);

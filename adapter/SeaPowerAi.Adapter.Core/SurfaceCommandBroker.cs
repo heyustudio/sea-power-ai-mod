@@ -121,7 +121,10 @@ public sealed class SurfaceCommandBroker
         RadioIdentification=value.RadioIdentification==null ? null : Copy(value.RadioIdentification),
          RadioIdentifications=value.RadioIdentifications==null ? null : Array.ConvertAll(value.RadioIdentifications,Copy),
           WaypointQueue=value.WaypointQueue==null?null:Array.ConvertAll(value.WaypointQueue,w=>new QueuedWaypoint {LegId=w.LegId,Kind=w.Kind,Source=w.Source,Started=w.Started,
-              Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees}}),
+              Point=w.Point==null?null:new GeoPoint{LatitudeDegrees=w.Point.LatitudeDegrees,LongitudeDegrees=w.Point.LongitudeDegrees},
+              Speed=w.Speed,Vertical=w.Vertical,AltitudeFeet=w.AltitudeFeet,DepthFeet=w.DepthFeet,Emcon=w.Emcon,
+              AirRadar=w.AirRadar,SurfaceRadar=w.SurfaceRadar,ActiveSonar=w.ActiveSonar,TowedSonar=w.TowedSonar,
+              Posture=w.Posture,Finish=w.Finish,AttackWeapon=w.AttackWeapon,AttackRounds=w.AttackRounds}),
           FormationRouteEffects=value.FormationRouteEffects==null?null:Array.ConvertAll(value.FormationRouteEffects,e=>new FormationRouteEffect {
               ActorId=e.ActorId,RemovedWaypoints=e.RemovedWaypoints,DisplacedRouteId=e.DisplacedRouteId}),
         RouteLandIntersection=value.RouteLandIntersection is RouteLandIntersection land ? new RouteLandIntersection {LegNumber=land.LegNumber,

@@ -255,7 +255,53 @@ internal static class NativeRouteChecks
         CeaseFire();
         LandIntersections();
         SonobuoyLine();
+        InheritedScenarioOrders();
         Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void InheritedScenarioOrders()
+    {
+        var world=PlayerObservationChecks.World();world._taskforceUnits.Clear();
+        var sub=new SeaPower.Submarine();var ship=new SeaPower.Vessel();
+        world._taskforceUnits.Add(sub);world._taskforceUnits.Add(ship);
+        var subWp=new SeaPower.GoToWaypointTask {_baseObject=sub};
+        subWp._waypointGeoPos.value=new SeaPower.GeoPosition(68.0,-22.5);
+        subWp._setCourse.value=subWp._setTurn.value=subWp._toCurrentPosition.value=false;
+        subWp._setSpeed.value=true;subWp._speedState.value=(SeapowerUI.ViewModels.ObjectSpeed.SpeedSettings)4;
+        subWp._heightState.value=SeaPower.WaypointData.WaypointHeightState.VeryLow;
+        subWp._setEmcon=true;subWp._setAirSearchRadars=(true,false);subWp._setActiveSonars=(true,true);
+        subWp._setWeaponStatus=(true,SeaPower.ObjectBase.WeaponStatus.Hold);
+        subWp._completionOrder=SeapowerUI.ViewModels.WaypointCompletionOrder.None;
+        subWp._returnToFormation=true;
+        sub._userRoot.AddTaskNow(subWp);
+
+        var shipWp=new SeaPower.GoToWaypointTask {_baseObject=ship};
+        shipWp._waypointGeoPos.value=new SeaPower.GeoPosition(67.5,-22.0);
+        shipWp._setCourse.value=shipWp._setTurn.value=shipWp._toCurrentPosition.value=false;
+        shipWp._setSpeed.value=true;shipWp._speedState.value=(SeapowerUI.ViewModels.ObjectSpeed.SpeedSettings)1;
+        shipWp._heightState.value=SeaPower.WaypointData.WaypointHeightState.VeryLow;
+        shipWp._setEmcon=false;shipWp._setSurfaceSearchRadars=(true,true);
+        shipWp._completionOrder=SeapowerUI.ViewModels.WaypointCompletionOrder.None;
+        ship._userRoot.AddTaskNow(shipWp);
+
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"inherited-route-test",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,true);var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"inherited route profile armed");
+        nav.IsScenarioWaypoint=t=>ReferenceEquals(t,subWp)||ReferenceEquals(t,shipWp);
+        var obs=source.Capture(1000).Observation!;controls.ProjectCapabilities(obs);nav.ProjectCapabilities(obs);
+        Check(ContractValidation.Observation(obs,true)==null,"inherited waypoint queue passes contract validation");
+        obs=ContractJson.Decode<ObservationEnvelope>(ContractJson.Encode(obs));
+        var subLeg=obs.OwnUnits[0].WaypointQueue![0];
+        Check(subLeg.Source=="scenario" && subLeg.Speed=="full" && subLeg.Vertical=="shallow" &&
+            subLeg.Emcon==true && subLeg.AirRadar==null && subLeg.ActiveSonar==true &&
+            subLeg.Posture=="hold" && subLeg.Finish=="return_to_station",
+            "submarine scenario leg exposes speed, depth band, emcon, non-redundant sensor overrides, posture, and finish");
+        var shipLeg=obs.OwnUnits[1].WaypointQueue![0];
+        Check(shipLeg.Source=="scenario" && shipLeg.Speed=="slow" && shipLeg.Vertical==null &&
+            shipLeg.AltitudeFeet==null && shipLeg.DepthFeet==null && shipLeg.SurfaceRadar==true,
+            "surface scenario leg exposes speed and sensors while omitting meaningless vertical height");
     }
 
     private static void FormationGeometry()

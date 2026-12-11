@@ -102,7 +102,15 @@ public static class ContractValidation
         if(queue==null)return true;
         var ids=new HashSet<string>(StringComparer.Ordinal);
         return queue.Length<=64&&Array.TrueForAll(queue,w=>w!=null&&w.ExtensionData==null&&Token(w.LegId)&&ids.Add(w.LegId)&&
-            w.Source is ("scenario" or "native" or "commander") && w.Kind is ("navigate" or "relative" or "attack") && (w.Point==null||Point(w.Point)));
+            w.Source is ("scenario" or "native" or "commander") && w.Kind is ("navigate" or "relative" or "attack") && (w.Point==null||Point(w.Point)) &&
+            (w.Speed==null || w.Speed is ("stop" or "slow" or "half" or "standard" or "full" or "flank" or "reverse")) &&
+            (w.Vertical==null || w.Vertical is ("surface" or "periscope" or "shallow" or "above_layer" or "below_layer" or "deep" or "very_deep" or "very_low" or "low" or "medium" or "high" or "very_high" or "cruise" or "ceiling")) &&
+            (w.AltitudeFeet is not double alt || (Finite(alt) && alt>=0 && alt<=100000 && w.DepthFeet==null && w.Vertical==null)) &&
+            (w.DepthFeet is not double depth || (Finite(depth) && depth>=0 && depth<=10000 && w.AltitudeFeet==null && w.Vertical==null)) &&
+            (w.Posture==null || w.Posture is ("hold" or "tight" or "free")) &&
+            (w.Finish==null || w.Finish is ("return_to_base" or "return_to_station" or "refuel")) &&
+            (w.AttackWeapon==null || (w.AttackWeapon.Length<=128 && DisplayText(w.AttackWeapon))) &&
+            (w.AttackRounds is not int rounds || (rounds>=1 && rounds<=MaximumPlatformRounds)));
     }
 
     public static bool Capability(Availability availability, CapabilityReason reason)

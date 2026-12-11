@@ -168,7 +168,7 @@ namespace SeaPower
     public sealed class ReferenceValue<T> {public T? Value {get;set;}}
     public sealed class StateMachine {public object CurrentState {get;set;}=new VesselStates.Default();}
     public sealed class SetCourse {}
-    public static class WaypointData {public enum WaypointHeightState {Number,Change,NoChange,Low}}
+    public static class WaypointData {public enum WaypointHeightState {Number,Change,NoChange,VeryLow,Low}}
     public class VisualActionTask : NodeCanvas.Framework.ActionTask
     {
         public virtual GeoPosition WaypointPosition=>default;

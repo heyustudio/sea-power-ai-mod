@@ -24,6 +24,11 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition,attackAmmo,attackCount;
         private readonly Member stationPosition,rotationOverride,overrideEnabled,overrideRotates,rotateStations,pattern,spacing,east,up,north;
         private readonly Member airRadar,surfaceRadar,sonar,tow;
+        private readonly Member weaponStatusEnabled,weaponStatusValue,sensorTupleEnabled,sensorTupleValue;
+        private readonly Dictionary<object,string> weaponStatusNames=new Dictionary<object,string>();
+        private readonly Dictionary<object,string> subHeightNames=new Dictionary<object,string>();
+        private readonly Dictionary<object,string> airHeightNames=new Dictionary<object,string>();
+        private readonly object? numberHeight,returnToBaseOrder,refuelOrder;
         private readonly Parameter speed;
         private readonly FieldInfo towedDuration;
         private readonly MethodInfo? getAmmo,compatible,createAttack,engageAtWaypointPos,terrainHeight;
@@ -142,9 +147,35 @@ public sealed partial class NativeSurfaceNavigation
             attackAmmo=Bind(attackType,"_ammunitionName");attackCount=Bind(attackType,"_salvo");
             weaponStatus=Bind(visual,"_setWeaponStatus");airRadar=Bind(visual,"_setAirSearchRadars");surfaceRadar=Bind(visual,"_setSurfaceSearchRadars");
             sonar=Bind(visual,"_setActiveSonars");tow=Bind(visual,"_setTowedSonars");towedDuration=Field(visual,"_towedSonarsEnabledTime");
+            weaponStatusEnabled=Bind(weaponStatus.ValueType,"Item1");weaponStatusValue=Bind(weaponStatus.ValueType,"Item2");
+            sensorTupleEnabled=Bind(airRadar.ValueType,"Item1");sensorTupleValue=Bind(airRadar.ValueType,"Item2");
+            var wsEnum=weaponStatus.ValueType.GetGenericArguments()[1];
+            foreach (var (name,label) in new[]{("Hold","hold"),("Tight","tight"),("Free","free")})
+                if (TryEnum(wsEnum,name) is object val) weaponStatusNames[val]=label;
+            if (visualHeightState!=null)
+            {
+                numberHeight=TryEnum(visualHeightState.ValueType,"Number");
+                foreach (var (name,sub,air) in new[]{
+                    ("Surface","surface",(string?)null),("Periscope","periscope",(string?)null),
+                    ("VeryLow","shallow","very_low"),("Low","above_layer","low"),("Medium","below_layer","medium"),
+                    ("High","deep","high"),("VeryHigh","very_deep","very_high"),
+                    ("Cruise",(string?)null,"cruise"),("Ceiling",(string?)null,"ceiling")})
+                {
+                    if (TryEnum(visualHeightState.ValueType,name) is not object val) continue;
+                    if (sub!=null) subHeightNames[val]=sub;
+                    if (air!=null) airHeightNames[val]=air;
+                }
+            }
+            var compType=Field(waypoint,"_completionOrder").FieldType;
+            returnToBaseOrder=TryEnum(compType,"ReturnToBase");refuelOrder=TryEnum(compType,"Refuel");
             speed=new Parameter(visual,"_speedState");
             fitted=new[]{Require(actor,"HasAirSearchRadar"),Require(actor,"HasSurfaceSearchRadar"),Require(actor,"HasActiveSonar"),Require(actor,"HasTowedSonar")};
             exists=new[]{airRadar,surfaceRadar,sonar,tow};
+        }
+        private static object? TryEnum(Type enumType,string name)
+        {
+            try {return Enum.Parse(enumType,name,true);}
+            catch {return null;}
         }
         private static Member? TryBind(Type type,string name)
         {
@@ -358,6 +389,49 @@ public sealed partial class NativeSurfaceNavigation
             bool?[] choices={leg.AirRadar,leg.SurfaceRadar,leg.ActiveSonar,leg.TowedSonar};
             for (int i=0;i<choices.Length;i++) if (choices[i] is bool value && (bool)fitted[i].Invoke(actor,null)!) exists[i].Write(task,(true,value));
             if (leg.TowedDuration is double duration && (bool)fitted[3].Invoke(actor,null)!) towedDuration.SetValue(task,(float)duration);
+        }
+        public void ReadInheritedOrders(object task,bool isSubmarine,bool isAircraft,bool relative,bool attack,
+            object? heightVal,bool hasSetSpeed,bool emcon,bool returnToFormation,object? completionOrderVal,object? geoPoint,QueuedWaypoint target)
+        {
+            if (hasSetSpeed && speed.Read(task) is object pace)
+                target.Speed=Convert.ToInt32(pace) switch {-1=>"reverse",0=>"stop",1=>"slow",2=>"half",3=>"standard",4=>"full",5=>"flank",_=>null};
+            if (!relative && (isSubmarine || isAircraft) && heightVal!=null)
+            {
+                if (numberHeight!=null && Equals(heightVal,numberHeight))
+                {
+                    if (geoPoint!=null && geoHeight!=null && NativePlayerObservationSource.FiniteNumber(geoHeight.Read(geoPoint)) is double raw &&
+                        NativePlayerObservationSource.FiniteNumber(unityToFeet.Invoke(null,new object[]{(float)raw})) is double feet)
+                    {
+                        if (isSubmarine) {double depth=Math.Round(-feet);if (depth>=0 && depth<=10000) target.DepthFeet=depth;}
+                        else {double alt=Math.Round(feet);if (alt>=0 && alt<=100000) target.AltitudeFeet=alt;}
+                    }
+                }
+                else if ((isSubmarine ? subHeightNames : airHeightNames).TryGetValue(heightVal,out var band)) target.Vertical=band;
+            }
+            if (emcon) target.Emcon=true;
+            for (int i=0;i<exists.Length;i++)
+            {
+                if (exists[i].Read(task) is not object tuple || !Equals(sensorTupleEnabled.Read(tuple),true)) continue;
+                bool on=Equals(sensorTupleValue.Read(tuple),true);
+                if (emcon && !on) continue;
+                if (i==0) target.AirRadar=on;
+                else if (i==1) target.SurfaceRadar=on;
+                else if (i==2) target.ActiveSonar=on;
+                else target.TowedSonar=on;
+            }
+            if (weaponStatus.Read(task) is object ws && Equals(weaponStatusEnabled.Read(ws),true) &&
+                weaponStatusValue.Read(ws) is object wsVal && weaponStatusNames.TryGetValue(wsVal,out var posture))
+                target.Posture=posture;
+            if (returnToBaseOrder!=null && Equals(completionOrderVal,returnToBaseOrder)) target.Finish="return_to_base";
+            else if (refuelOrder!=null && Equals(completionOrderVal,refuelOrder)) target.Finish="refuel";
+            else if (returnToFormation) target.Finish="return_to_station";
+            if (attack)
+            {
+                if (attackAmmo.Read(task) is string ammo && ammo.Length>0 && ammo.Length<=128 && ContractValidation.DisplayText(ammo))
+                    target.AttackWeapon=ammo;
+                if (attackCount.Read(task) is int rounds && rounds>=1 && rounds<=ContractValidation.MaximumPlatformRounds)
+                    target.AttackRounds=rounds;
+            }
         }
     }
 }

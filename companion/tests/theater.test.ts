@@ -1492,3 +1492,68 @@ test('event_context retains recently dormant nearby hostile torpedoes for vessel
     assert.deepEqual(heloContacts,[],'airborne-only group omits dormant torpedoes from event_context');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('inherited_route_note appears only for the commander currently owning scenario/native waypoint_queue legs and clears when replaced',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-theater-inherited-')),session='inherited';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Sub Duel',briefing:'Transit.',description:'',session};
+  let seq=1;
+  const subUnit=(source:'scenario'|'commander'):Record<string,unknown>=>({
+    actor_id:'sub-1',kind:2,position:{latitude_deg:68,longitude_deg:-22},speed_knots:6,
+    navigation:{availability:2,reason:0},maximum_waypoints:1,
+    waypoint_queue:[{leg_id:'leg-1',source,kind:'navigate',started:true,point:{latitude_deg:68.1,longitude_deg:-22.5},...(source==='scenario'?{speed:'full',vertical:'shallow'}:{})}],
+    ...(source==='commander'?{native_route:[{point:{latitude_deg:68.1,longitude_deg:-22.5},speed:'slow',vertical:'below_layer',started:true}]}:{}),
+  });
+  live.snapshot={session_id:'wire-inh',simulation_s:0,simulation_rate:1,snapshot_sequence:seq,contacts:[],own_units:[subUnit('scenario')]};
+  live.playEnabled=true;
+  const models=createModels(),faux=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(faux.provider);
+  const calls=(name:string,args:Parameters<typeof fauxToolCall>[1])=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  let theaterTurn=0,subTurn=0;
+  let theaterOpeningPacket:Record<string,unknown>|undefined,subOpeningPacket:Record<string,unknown>|undefined,subAfterReplacePacket:Record<string,unknown>|undefined;
+  faux.setResponses(Array.from({length:12},()=>(context,_,__,model)=>{
+    const lastUser=[...context.messages].reverse().find(m=>m.role==='user');
+    const txt=lastUser&&typeof lastUser.content==='string'?lastUser.content:'';
+    if(model.id===defaults.theater.model){
+      if(theaterTurn===0&&txt.includes('battlefield_baseline')){
+        theaterOpeningPacket=JSON.parse(txt.slice(txt.indexOf('{')));
+        theaterTurn++;
+        return calls('assign_task_group',{name:'Alpha Sub',role:'submarine',actors:['sub-1'],order:'Transit quietly'});
+      }
+      theaterTurn++;
+      return fauxAssistantMessage('Delegated.');
+    }
+    if(subTurn===0&&txt.includes('battlefield_baseline')){
+      subOpeningPacket=JSON.parse(txt.slice(txt.indexOf('{')));
+      subTurn++;
+      return fauxAssistantMessage('On station.');
+    }
+    if(txt.includes('battlefield_delta')||txt.includes('battlefield_baseline'))subAfterReplacePacket=JSON.parse(txt.slice(txt.indexOf('{')));
+    subTurn++;
+    return fauxAssistantMessage('Updated.');
+  }));
+  const nextReply=(thread:string)=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>fail(Error(`Timeout waiting for ${thread}`)),5000);
+    const onChat=(line:ChatLine)=>{if(line.event==='agent_reply'&&line.thread===thread){clearTimeout(timer);live.off('chat',onChat);ok();}};
+    live.on('chat',onChat);
+  });
+  let now=0;
+  const theater=await openTheater(live,dir,models,defaults,session,()=>now);
+  try{
+    const opening=Promise.all([nextReply('Theater'),nextReply('Alpha Sub')]);
+    live.snapshot={...live.snapshot!,simulation_s:30,snapshot_sequence:++seq};live.emit('snapshot',live.snapshot);
+    await opening;
+    assert.ok(typeof (theaterOpeningPacket?.battlefield_baseline as Record<string,unknown>)?.state==='object');
+    assert.ok(typeof ((theaterOpeningPacket!.battlefield_baseline as Record<string,Record<string,unknown>>).state.inherited_route_note)==='string',
+      'Theater baseline includes inherited_route_note while owning a scenario-routed unit');
+    assert.ok(typeof ((subOpeningPacket!.battlefield_baseline as Record<string,Record<string,unknown>>).state.inherited_route_note)==='string',
+      'Task group baseline includes inherited_route_note when assigned a scenario-routed unit');
+
+    // Replace the scenario leg with a commander leg and trigger a scheduled review on Alpha Sub: inherited_route_note must be removed.
+    const replaced=nextReply('Alpha Sub');
+    now+=300;
+    live.snapshot={...live.snapshot!,simulation_s:200,snapshot_sequence:++seq,own_units:[subUnit('commander')]};
+    live.emit('snapshot',live.snapshot);
+    await replaced;
+    const removed=((subAfterReplacePacket?.battlefield_delta as Record<string,Record<string,unknown>>)?.state_changes?.remove as string[]|undefined)??[];
+    assert.ok(removed.includes('inherited_route_note'),'inherited_route_note is removed once inherited route is replaced with a commander plan');
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});

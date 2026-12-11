@@ -104,6 +104,7 @@ public sealed class NativeBattlefieldTelemetry
             ? NormalizeHeadingDegrees(toTrueHeading.Invoke(null,new object[]{(float)yaw,fix}))
             : null;
 
+    public static bool HasReportedHeight(string? reportedType)=>reportedType is not ("surface" or "sonobuoy");
     private string? StoreRelease(object data)=>StoreReleaseKind(ammoType.Read(data)?.ToString(),ammoSubtype.Read(data)?.ToString());
     public static string? StoreReleaseKind(string? type,string? subtype)=>StoreReleaseKind(type)??StoreReleaseKind(subtype);
     private static string? StoreReleaseKind(string? type)=>type switch {
@@ -181,8 +182,9 @@ public sealed class NativeBattlefieldTelemetry
                     "Missile"=>"missile", "Torpedo"=>"torpedo", "Biologic"=>"biologic", "AirDecoy"=>"air_decoy", "SubDecoy"=>"underwater_decoy",
                     "ActiveSonobouy" or "PassiveSonobouy"=>"sonobuoy", "Invisible" or null=>null, _=>"land"};
                 contact.Details.RadarEchoSize=signals.RadarEcho(plot,source);
-                if (reportedAltitude.Read(plot) is object estimatedHeight && reportedEstimate.Read(reportedValue.Read(estimatedHeight)) is float nativeHeight)
+                if (HasReportedHeight(contact.Details.ReportedType) && reportedAltitude.Read(plot) is object estimatedHeight && reportedEstimate.Read(reportedValue.Read(estimatedHeight)) is float nativeHeight)
                     contact.Details.ReportedHeightFeet=Number(toFeet.Invoke(null,new object[]{nativeHeight}));
+                else contact.Details.ReportedHeightFeet=null;
             }
         var inFlight=new List<OwnWeaponInFlight>();
         if (weapons.Read(side) is IList active)
