@@ -1,4 +1,4 @@
-import {lit,num,obj,opt,union,type Static} from '@earendil-works/pi-schema';
+import {lit,num,obj,union,type Static} from '@earendil-works/pi-schema';
 import type {Row} from '../shared/replay.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
 
@@ -7,14 +7,12 @@ export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('launch'),aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
     loadout_id:reportedId('Available loadout ID for the selected standby aircraft.'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1,description:'Launch count within the aircraft and selected loadout max_launch_count.'})}),
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
-  obj({op:lit('cancel_launch',{description:'Provide exactly one of launch_id or aircraft_actor_id.'}),
-    launch_id:opt(reportedId('Exact cancellable launch_id from flight_deck.owned_pending. Cancels aircraft still pending spawn.')),
-    aircraft_actor_id:opt(reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft. Force Recover clears its active launch.'))}),
+  obj({op:lit('cancel_launch',{description:'Cancel aircraft still waiting to spawn using an exact launch_id from flight_deck.owned_pending.'}),
+    launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
+  obj({op:lit('force_recover',{description:'Force Recover one eligible grounded aircraft blocking the deck.'}),
+    aircraft_actor_id:reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft.')}),
 ])});
-export function validateFlightDeckInput(a:Static<typeof flightDeckToolArgs>){
-  if(a.action.op==='cancel_launch'&&(a.action.launch_id!==undefined)===(a.action.aircraft_actor_id!==undefined))
-    throw Error('Provide either launch_id or aircraft_actor_id for cancel_launch, not both');
-}
+export function validateFlightDeckInput(_a:Static<typeof flightDeckToolArgs>){}
 export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:string,count:number){
   const state=unit.tactical_state;
   if(state?.flight_deck?.inoperable===true)throw Error('Flight deck is inoperable');

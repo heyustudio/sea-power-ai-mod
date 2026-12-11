@@ -3,6 +3,12 @@ import {reportedContactPoint} from '../shared/contact-motion.ts';
 import {electronicWarfare} from '../shared/electronic-warfare.ts';
 export {reportedContactPoint};
 
+export function missingTrackPointReason(s:Row,id:string,action:string){
+  const c=s.contacts?.find((x:Row)=>x.track_id===id);
+  if(!c)return `Track ${id} is no longer on the current plot (destroyed or lost); check recent_contact_events or current contacts instead of retrying ${action}.`;
+  return `Track ${id} is bearing-only with no current position estimate; localize it before ${action}.`;
+}
+
 export const knownAffiliations=['friendly','neutral','hostile'] as const;
 export type MarkAffiliation=typeof knownAffiliations[number];
 const affiliation=['unknown',...knownAffiliations] as const;

@@ -227,8 +227,8 @@ test('control_wire_torpedo is exposed only to submarine commanders, defaults sho
     assert.ok(!seenTools.get('SAG')?.includes('control_wire_torpedo'),'fleet commander does not pay schema tokens for control_wire_torpedo');
     assert.ok(!seenTools.get('Theater')?.includes('control_wire_torpedo'),'Theater does not pay schema tokens for control_wire_torpedo');
     const subActions=live.chat.find(l=>l.thread==='Sub'&&l.text==='read_report')!.data!.result.own_units.find((u:Row)=>u.id===sub).available_actions;
-    assert.ok(subActions.includes('engage_point'),'MOSS-only sub advertises engage_point');
-    assert.ok(!subActions.includes('engage_track')&&!subActions.includes('attack_track'),'MOSS-only sub does not advertise track attacks');
+    assert.ok(subActions.includes('engage'),'MOSS-only sub advertises engage');
+    assert.ok(!subActions.includes('attack_track'),'MOSS-only sub does not advertise attack_track');
     assert.equal(refused.length,2);
     assert.match(refused[0],/Unsupported wire speed 99 kt/);
     assert.match(refused[1],/Multiple on-wire torpedoes active/);

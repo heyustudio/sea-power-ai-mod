@@ -91,10 +91,10 @@ test('intact formation receives native waypoint plans and separate immediate act
       }
     }
     switch(taskCalls++){
-      case -1:return tool('plan',{actor_id:'leader',legs:[{point,attack:{point:area,track_id:'track-1',weapon_id:'weapon-1',rounds:2}}]});
+      case -1:return tool('plan',{actor_id:'leader',legs:[{point,attack:{weapon_id:'weapon-1',rounds:2}}]});
       case 0:
         if(last?.role==='toolResult'&&last.isError)attackError=last.content.find(c=>c.type==='text')?.text??'';
-        return tool('plan',{actor_id:'leader',legs:[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]});
+        return tool('plan',{actor_id:'leader',legs:[{point,surface_radar:true},{point,attack:{target:area,weapon_id:'weapon-1',rounds:2}},{point:area}]});
        case 1:{
          const text=last?.role==='toolResult'?last.content.find(c=>c.type==='text'):undefined;
          if(text)landReceipt=JSON.parse(text.text).native_receipt;
@@ -126,7 +126,7 @@ test('intact formation receives native waypoint plans and separate immediate act
       const timer=setTimeout(()=>fail(Error(`No command: ${JSON.stringify(live.chat.map(x=>[x.thread,x.event,x.text.slice(0,55)]))}`)),2000);timer.unref();
     })]);
     const route=await nextCommand();assert.equal(partialRejected,true);assert.deepEqual(route.formation_roster,members);
-    assert.match(attackError,/Leg 1: attack requires exactly one target: track_id or point/);
+    assert.match(attackError,/target.*missing|attack\/target/);
     assert.deepEqual(route.route_legs,[{point,surface_radar:true},{point,attack:{point:area,weapon_id:'weapon-1',rounds:2}},{point:area}]);
     const intersection={leg_number:3,point:{latitude_deg:4,longitude_deg:5.5}};
     await bridge.receipt({...route,stage:10,reason_code:'native_route_crosses_land',route_land_intersection:intersection});

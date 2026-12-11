@@ -19,8 +19,8 @@ test('assigned jam supports point and contact targets, rechecks can_jam and canc
     await bridge.observation(frame(1));live.playEnabled=true;
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-    const request=(destination:Row,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',destination}});
-    const jamTrack=(track_id:string,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',track_id}});
+    const request=(target:Row,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',target}});
+    const jamTrack=(track_id:string,actor_id=actor)=>call('act',{actor_id,action:{op:'jam',target:{track_id}}});
     const cancel=(actor_id=actor)=>call('act',{actor_id,action:{op:'cancel_action',action:'jam'}});
     let parents=0,child=0;const refused:string[]=[],received:Row[]=[];
     fake.setResponses(Array.from({length:20},()=>async(context,_,__,model)=>{
@@ -56,12 +56,12 @@ test('assigned jam supports point and contact targets, rechecks can_jam and canc
     assert.deepEqual([stop.kind,stop.setting_id,stop.setting_value,stop.actor_id,stop.source_snapshot_sequence],[7,'cancel-action','jam',actor,4]);
     for(const k of ['track_id','target_task_id','waypoints'])assert.equal(stop[k],undefined);
     const stopped={...receipt,command_id:stop.command_id,simulation_s:4};await bridge.receipt(stopped);await done;
-    assert.equal(refused.length,6);assert.match(refused[0],/different commander/);assert.match(refused[1],/Point jamming unavailable/);assert.match(refused[2],/current published point/);
-    assert.match(refused[3],/current position estimate/);assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
+    assert.equal(refused.length,6);assert.match(refused[0],/different commander/);assert.match(refused[1],/Point jamming unavailable/);assert.match(refused[2],/bearing-only with no current position estimate/);
+    assert.match(refused[3],/bearing-only with no current position estimate/);assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
     const [opening,withdrawn,result,trackResult,cancellable,cancelResult]=received;assert.equal(opening.own_units[0].can_jam,true);assert.equal(opening.own_units[0].active_jamming,null);assert.equal(withdrawn.own_units[0].can_jam,false);assert.equal(withdrawn.own_units[0].active_jamming,undefined);
     const stamp={status:'acknowledged',command_id:receipt.command_id,simulation_s:receipt.simulation_s};
-    assert.deepEqual(result,{requested:{actor_id:actor,destination:area},native_receipt:{...stamp,event:'Setting sent'}});
-    assert.deepEqual(trackResult,{requested:{actor_id:actor,track_id:'track-2'},native_receipt:{...stamp,command_id:trackReceipt.command_id,event:'Setting sent'}});
+    assert.deepEqual(result,{requested:{actor_id:actor,target:area},native_receipt:{...stamp,event:'Setting sent'}});
+    assert.deepEqual(trackResult,{requested:{actor_id:actor,target:{track_id:'track-2'}},native_receipt:{...stamp,command_id:trackReceipt.command_id,event:'Setting sent'}});
     assert.equal(cancellable.own_units[0].can_cancel_action,true);assert.deepEqual(cancellable.own_units[0].active_jamming,{active:true,track_ids:['track-2']});assert.deepEqual(cancelResult,{requested:{actor_id:actor,action:'jam'},native_receipt:{...stamp,command_id:stopped.command_id,simulation_s:stopped.simulation_s,event:'Setting sent'}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn can_jam: 0 commands. Restored at snapshot 3: 1 jam-point + 1 jam-track; exact native receipts delivered to Survey.');

@@ -22,12 +22,12 @@ test('a resolved encyclopedia lookup crosses its own wire path and leaves comman
     let parent=0,child=0;
     fake.setResponses(Array.from({length:10},()=>async(_,__,___,model)=>{
       if(model.id===defaults.theater.model)switch(parent++){
-        case 0:return call('lookup_reference',{name:'Reference fixture'});
+        case 0:return call('lookup_reference',{query:'Reference fixture'});
         case 1:return call('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect the database card.'});
         default:return fauxAssistantMessage('Done');
       }
       switch(child++){
-        case 0:return call('lookup_reference',{reference_id:'vessels:fixture',section:'sensors_ew'});
+        case 0:return call('lookup_reference',{query:'vessels:fixture',section:'sensors_ew'});
         case 1:return call('read_changes',{since:12});
         default:return fauxAssistantMessage('Done');
       }
@@ -96,8 +96,8 @@ test('reference lookups coalesce, cache static results, skip transient failures 
     assert.equal(terrainReq.terrain_spacing_nmi,3);
 
     // Two identical concurrent lookups (with case/whitespace differences) should cross the wire only once.
-    const refA=live.referenceLookup(session,{kind:'platform',name:'SA-10 SAM Site',section:'armament'});
-    const refB=live.referenceLookup(session,{kind:'platform',name:'  sa-10 sam site ',section:'armament'});
+    const refA=live.referenceLookup(session,{kind:'platform',query:'SA-10 SAM Site',section:'armament'});
+    const refB=live.referenceLookup(session,{kind:'platform',query:'  sa-10 sam site ',section:'armament'});
     const rangeP=live.engagementRange(session,'A','weapon-1','track-7001');
     const fast1=await bridge.referenceRequest();
     const fast2=await bridge.referenceRequest();
@@ -118,15 +118,15 @@ test('reference lookups coalesce, cache static results, skip transient failures 
     assert.deepEqual(gotRange,rangeCard);
 
     // Cached static lookup resolves immediately without hitting the wire.
-    const cached=await live.referenceLookup(session,{kind:'platform',name:'SA-10 SAM Site',section:'armament'});
+    const cached=await live.referenceLookup(session,{kind:'platform',query:'SA-10 SAM Site',section:'armament'});
     assert.deepEqual(cached,refCard);
 
     // Transient reference_unavailable must not be cached.
-    const miss1=live.referenceLookup(session,{kind:'platform',name:'P-3C'});
+    const miss1=live.referenceLookup(session,{kind:'platform',query:'P-3C'});
     const missReq1=await bridge.referenceRequest();
     bridge.referenceAnswer({request_id:missReq1.request_id,status:'reference_unavailable'});
     assert.deepEqual(await miss1,{status:'reference_unavailable'});
-    const miss2=live.referenceLookup(session,{kind:'platform',name:'P-3C'});
+    const miss2=live.referenceLookup(session,{kind:'platform',query:'P-3C'});
     const missReq2=await bridge.referenceRequest();
     const p3Card={status:'found',source:'sea_power_resolved_encyclopedia',reference:{reference_id:'aircraft:us_p-3c',sections:{}}};
     bridge.referenceAnswer({request_id:missReq2.request_id,...p3Card});

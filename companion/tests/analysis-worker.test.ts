@@ -48,7 +48,7 @@ test('both commanders can keep taking turns while read-only analysis runs past t
           if(!tool)return call('codemode',{code:"const r = JSON.parse(await tools.read_report({})); return r.snapshot_sequence * 7;"});
           assert.equal(tool.isError,false,output);
           (workerEvidence[text]??=[]).push(output);
-          if(text.endsWith('C')&&tool.toolName==='codemode')return call('lookup_reference',{name:'Survey craft'});
+          if(text.endsWith('C')&&tool.toolName==='codemode')return call('lookup_reference',{query:'Survey craft'});
           if(text.endsWith('C')&&tool.toolName==='lookup_reference')return call('sample_terrain',{center});
           return fauxAssistantMessage(`${text} finished using snapshot 2.`);
         }

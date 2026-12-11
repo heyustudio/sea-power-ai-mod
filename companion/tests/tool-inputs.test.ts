@@ -48,8 +48,9 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,loop:true,legs:[{point},{point}]},
     {...unit,legs:[{point,altitude_ft:1000,finish:'refuel',tanker_id:'B'}]},
     {...unit,legs:[{point,vertical:'above_layer'}]},
-    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'total'}}]},
-    {...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store'}}]},
+    {...unit,legs:[{point,attack:{target:{track_id:'track-1'},weapon_id:'store',rounds:1,salvo:'total'}}]},
+    {...unit,legs:[{point,attack:{target:{track_id:'track-1'},weapon_id:'store'}}]},
+    {...unit,legs:[{point,attack:{target:point,weapon_id:'store'}}]},
     {...unit,legs:[{point,towed_sonar:true,towed_duration_s:300}]},
     {...unit,legs:[{sonobuoy_line:{start:point,end:point,weapon_id:'buoy',spacing_nmi:4}}]},
   ],[
@@ -68,10 +69,10 @@ test('plan validates routes and movementActions validates immediate movement ord
     [{...unit,legs:[{sonobuoy_line:{start:point,end:point,weapon_id:'buoy',spacing_nmi:6}}]},/spacing_nmi.*expected one of \[1,2,4,5,8,10\]/],
     [{...unit,legs:[{point,finish:'refuel'}]},/finish: refuel requires tanker_id/],
     [{...unit,legs:[{point,tanker_id:'B'}]},/tanker_id is only allowed when finish is refuel/],
-    [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1.5}}]},/multiple of 1/],
-    [{...unit,legs:[{point,attack:{track_id:'track-1',weapon_id:'store',rounds:1,salvo:'per_target'}}]},/expected one of/],
+    [{...unit,legs:[{point,attack:{target:{track_id:'track-1'},weapon_id:'store',rounds:1.5}}]},/multiple of 1/],
+    [{...unit,legs:[{point,attack:{target:{track_id:'track-1'},weapon_id:'store',rounds:1,salvo:'per_target'}}]},/expected one of/],
     [{...unit,legs:[{point,attack:{area:point,radius_nmi:5}}]},/attack\/area: unknown field/],
-    [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack requires exactly one target: track_id or point/],
+    [{...unit,legs:[{point,attack:{weapon_id:'store',rounds:1}}]},/attack\/target: missing/],
     [{...unit,legs:[{point,towed_duration_s:60}]},/towed_duration_s requires towed_sonar: true/],
     [{...unit,legs:[{point,visual_track_id:'track-1'}]},/visual_track_id: unknown field/],
     [{...unit,link_id:'link',legs:[{point}]},/link_id: unknown field/],
@@ -93,20 +94,21 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,action:{op:'silent_running',state:'on'}},
     {...unit,action:{op:'cease_fire'}},
     {...unit,action:{op:'formation_cease_fire'}},
-    {...unit,action:{op:'jam',track_id:'track-1'}},
-    {...unit,action:{op:'jam',destination:point}},
+    {...unit,action:{op:'jam',target:{track_id:'track-1'}}},
+    {...unit,action:{op:'jam',target:point}},
     {...unit,action:{op:'set_vertical_preset',preset_id:'height-1'}},
     {...unit,action:{op:'set_unit_speed',speed_knots:12}},
     {...unit,action:{op:'release_engagement'}},
-    {...unit,action:{op:'engage_track',track_id:'track-1',weapon_id:'weapon-1'}},
+    {...unit,action:{op:'engage',target:{track_id:'track-1'},weapon_id:'weapon-1'}},
+    {...unit,action:{op:'engage',target:point,weapon_id:'weapon-1'}},
   ],[
     [{...unit,link_id:'link',action:{op:'cease_fire'}},/link_id: unknown field/],
     [{...unit,action:{op:'set_unit_speed',speed_knots:12,movement_scope:'formation'}},/movement_scope: unknown field/],
     [{...unit,action:{op:'set_vertical_preset',action:'set_height',preset_id:'height-1'}},/action: unknown field/],
     [{...unit,action:{op:'mark_contact',track_id:'track-1',affiliation:'hostile'}},/action\/op.*expected one of/],
     [{...unit,action:{op:'set_silent_running',state:'on'}},/action\/op.*expected one of.*silent_running/],
-    [{...unit,action:{op:'jam'}},/either track_id or destination/],
-    [{...unit,action:{op:'jam',track_id:'track-1',destination:point}},/either track_id or destination/],
+    [{...unit,action:{op:'jam'}},/action\/target: missing/],
+    [{...unit,action:{op:'jam',track_id:'track-1',destination:point}},/unknown field|target/],
   ],validateActInput);
   check(markContactToolArgs,[{track_id:'track-1',affiliation:'hostile'}],[
     [{track_id:'track-1',affiliation:'hostile',actor_id:'A'},/actor_id: unknown field/],
@@ -152,12 +154,12 @@ test('deck and immediate engagement schemas require whole counts before dispatch
   const launch={op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
   check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}}],
     [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}}],validateFlightDeckInput);
-  const cancel={op:'cancel_launch'};
-  check(flightDeckToolArgs,[{...unit,action:{...cancel,launch_id:'pending'}},{...unit,action:{...cancel,aircraft_actor_id:'grounded'}}],[
-    [{...unit,action:cancel},/either launch_id or aircraft_actor_id/],
-    [{...unit,action:{...cancel,launch_id:'pending',aircraft_actor_id:'grounded'}},/either launch_id or aircraft_actor_id/],
+  check(flightDeckToolArgs,[{...unit,action:{op:'cancel_launch',launch_id:'pending'}},{...unit,action:{op:'force_recover',aircraft_actor_id:'grounded'}}],[
+    [{...unit,action:{op:'cancel_launch'}},/launch_id: missing/],
+    [{...unit,action:{op:'force_recover'}},/aircraft_actor_id: missing/],
+    [{...unit,action:{op:'cancel_launch',launch_id:'pending',aircraft_actor_id:'grounded'}},/aircraft_actor_id: unknown field/],
   ],validateFlightDeckInput);
-  const engagement={op:'engage_track',track_id:'track-1',weapon_id:'store'};
+  const engagement={op:'engage',target:{track_id:'track-1'},weapon_id:'store'};
   check(union(weaponActions),[{...engagement,rounds:2}],[{...engagement,rounds:2.5}]);
 });
 
@@ -170,12 +172,11 @@ test('formation and reference use object roots and keep their input variants dis
     {actor_id:'A',action:{op:'reform',link_id:'link',spacing:'spread'}},
     [{actor_id:'A',action:{op:'reform'}},/pattern or spacing/],
   ],validateFormationInput);
-  check(referenceToolArgs,[{name:'F-14A'},{reference_id:'vessels:fixture',section:'overview'}],[
+  check(referenceToolArgs,[{query:'F-14A'},{query:'vessels:fixture',section:'overview'},{query:'F-14A',kind:'platform'}],[
     {query:{name:'F-14A'}},
-    {name:'  '},
-    [{},/either reference_id or name/],
-    [{name:'F-14A',reference_id:'vessels:fixture'},/either reference_id or name/],
-    [{reference_id:'vessels:fixture',kind:'platform'},/kind is only used with name/],
+    {query:'  '},
+    [{},/query: missing/],
+    [{name:'F-14A'},/query: missing|unknown field/],
   ],validateReferenceInput);
 });
 
@@ -234,36 +235,46 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
       surface_weapons:{known:true,remaining_request_budget:10,entries:[
         {weapon_id:'w-chaff-busy',weapon_type:'Chaff',available_rounds:4,ready_to_launch:false},
       ]}}]};
-  // Optional rounds defaults to 1 on engage_track and engage_point.
-  assert.deepEqual(storeCommand(snap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-missile'}),
+  // Optional rounds defaults to 1 on engage (both track and point targets).
+  assert.deepEqual(storeCommand(snap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-missile'}),
     {kind:5,weapon_id:'w-missile',rounds:1,track_id:'track-1'});
-  assert.deepEqual(storeCommand(snap,{op:'engage_point',actor_id:'A',destination:point,weapon_id:'w-missile'}),
+  assert.deepEqual(storeCommand(snap,{op:'engage',actor_id:'A',target:point,weapon_id:'w-missile'}),
     {kind:5,weapon_id:'w-missile',rounds:1,waypoints:[point]});
+  // Self-correcting errors distinguish vanished tracks, bearing-only tracks, and accepts_point: false.
+  assert.throws(()=>storeCommand(snap,{op:'engage',actor_id:'A',target:{track_id:'track-gone'},weapon_id:'w-missile'}),
+    /no longer on the current plot \(destroyed or lost\)/);
+  const bearingSnap={...snap,contacts:[{track_id:'track-b',location_kind:2,bearing_deg:90}]};
+  assert.throws(()=>storeCommand(bearingSnap,{op:'engage',actor_id:'A',target:{track_id:'track-b'},weapon_id:'w-missile'}),
+    /bearing-only with no current position estimate/);
+  const noPointSnap={...snap,own_units:[{...snap.own_units[0],surface_weapons:{known:true,remaining_request_budget:10,entries:[
+    {weapon_id:'w-sam',label:'RIM-66C',weapon_type:'Missile',available_rounds:4,accepts_point:false}]}}]};
+  assert.throws(()=>storeCommand(noPointSnap,{op:'engage',actor_id:'A',target:point,weapon_id:'w-sam'}),
+    /RIM-66C \(w-sam\) does not accept a point target \(accepts_point: false\)/);
+  assert.throws(()=>routeCommand(noPointSnap,{actor_id:'A',legs:[{point,attack:{target:point,weapon_id:'w-sam'}}]}),
+    /Leg 1: RIM-66C \(w-sam\) does not accept a point target \(accepts_point: false\)/);
   // Reloading chaff mount is rejected before dispatch and omitted from available_actions.
   assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
   // Inoperable non-chaff weapon mount (ready_to_launch: false) is also rejected before dispatch and excluded from available_actions.
   const brokenSnap={...snap,own_units:[{...snap.own_units[0],surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-gun',weapon_type:'Projectile',available_rounds:289,gun_window_sim_s:30,accepts_point:true,ready_to_launch:false}]}}]};
-  assert.throws(()=>storeCommand(brokenSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-gun'}),/inoperable or offline/);
+  assert.throws(()=>storeCommand(brokenSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-gun'}),/inoperable or offline/);
   const brokenActions=playerReport(brokenSnap).own_units[0].available_actions;
-  assert.equal(brokenActions.includes('engage_track'),false);
+  assert.equal(brokenActions.includes('engage'),false);
   assert.equal(brokenActions.includes('attack_track'),false);
-  assert.equal(brokenActions.includes('engage_point'),false);
-  // A sonobuoy-only aircraft keeps engage_point and deploy_store without falsely advertising attack_track/engage_track.
+  // A sonobuoy-only aircraft keeps engage (for point drops) and deploy_store without falsely advertising attack_track.
   const buoySnap={...snap,own_units:[{...snap.own_units[0],kind:3,surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-buoy',weapon_type:'Sonobuoy',available_rounds:8,accepts_point:true}]}}]};
   const buoyActions=playerReport(buoySnap).own_units[0].available_actions;
-  assert.equal(buoyActions.includes('engage_track'),false);
   assert.equal(buoyActions.includes('attack_track'),false);
-  assert.equal(buoyActions.includes('engage_point'),true);
+  assert.equal(buoyActions.includes('engage'),true);
   assert.equal(buoyActions.includes('deploy_store'),true);
   // Continuous aircraft gun engagements ignore rounds above remaining stock when at least 1 round remains, and still reject empty guns.
   const airGunSnap={...snap,own_units:[{...snap.own_units[0],kind:3,surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-cannon',weapon_type:'Projectile',available_rounds:2,accepts_point:true},
     {weapon_id:'w-empty',weapon_type:'Projectile',available_rounds:0,accepts_point:true}]}}]};
-  assert.deepEqual(storeCommand(airGunSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-cannon',rounds:5}),
+  assert.deepEqual(storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-cannon',rounds:5}),
     {kind:5,weapon_id:'w-cannon',rounds:5,track_id:'track-1'});
-  assert.throws(()=>storeCommand(airGunSnap,{op:'engage_track',actor_id:'A',track_id:'track-1',weapon_id:'w-empty',rounds:1}),
+  assert.throws(()=>storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-empty',rounds:1}),
     /Selection unavailable for this unit or count/);
   // return_to_base schema allows optional speed: 'cruise' while defaulting to native behavior when omitted.
   check(actToolArgs,[
