@@ -114,6 +114,19 @@ public sealed class QueuedWaypoint : StrictMessage
     [DataMember(Name="started",EmitDefaultValue=false)] public bool Started {get;set;}
     [DataMember(Name="point",EmitDefaultValue=false)] public GeoPoint? Point {get;set;}
     [DataMember(Name="kind",IsRequired=true)] public string Kind {get;set;}="";
+    [DataMember(Name="speed",EmitDefaultValue=false)] public string? Speed {get;set;}
+    [DataMember(Name="vertical",EmitDefaultValue=false)] public string? Vertical {get;set;}
+    [DataMember(Name="altitude_ft",EmitDefaultValue=false)] public double? AltitudeFeet {get;set;}
+    [DataMember(Name="depth_ft",EmitDefaultValue=false)] public double? DepthFeet {get;set;}
+    [DataMember(Name="emcon",EmitDefaultValue=false)] public bool? Emcon {get;set;}
+    [DataMember(Name="air_radar",EmitDefaultValue=false)] public bool? AirRadar {get;set;}
+    [DataMember(Name="surface_radar",EmitDefaultValue=false)] public bool? SurfaceRadar {get;set;}
+    [DataMember(Name="active_sonar",EmitDefaultValue=false)] public bool? ActiveSonar {get;set;}
+    [DataMember(Name="towed_sonar",EmitDefaultValue=false)] public bool? TowedSonar {get;set;}
+    [DataMember(Name="posture",EmitDefaultValue=false)] public string? Posture {get;set;}
+    [DataMember(Name="finish",EmitDefaultValue=false)] public string? Finish {get;set;}
+    [DataMember(Name="attack_weapon",EmitDefaultValue=false)] public string? AttackWeapon {get;set;}
+    [DataMember(Name="attack_rounds",EmitDefaultValue=false)] public int? AttackRounds {get;set;}
 }
 
 [DataContract]

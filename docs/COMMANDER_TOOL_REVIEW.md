@@ -73,7 +73,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
 | Field | Required? | Meaning |
 | --- | --- | --- |
 | `actor_id` | Yes | Address an owned unit using its current ID. For a formation route, address its leader; the host automatically applies formation scope and supplies the current roster. |
-| `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). A new plan replaces the addressed unit’s route, including inherited waypoints and other tasks in the same user-order queue. A retained running leg counts toward the eight-leg limit. |
+| `legs` | Yes | One to eight legs (or `[]` with `keep_active_leg: true`). A new plan replaces the addressed unit’s route, including inherited waypoints and other tasks in the same user-order queue. Inherited `scenario`/`native` legs in `waypoint_queue` expose their baked-in leg-start (`speed`, `vertical`/`altitude_ft`/`depth_ft`) and arrival (`emcon`, sensor, `posture`, `finish`, `attack_weapon`/`attack_rounds`) orders; replace them with `plan` if you do not want upcoming legs to override earlier `act` tweaks. A retained running leg counts toward the eight-leg limit. |
 | `keep_active_leg` | Optional | Set `true` on an existing commander route to revise only its unstarted legs and preserve its running leg. |
 | `loop` | Optional | `true` repeats two to eight navigation legs after verified completion. No attacks, `sonobuoy_line`, or terminal action inside a loop. |
 

@@ -33,6 +33,10 @@ public static class PlatformControlChecks
             NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,null,(yaw,_)=>yaw+36.68f)==null &&
             NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,new SeaPower.GeoPosition(35.15,35.42),(_,_)=>float.NaN)==null,
             "telemetry heading conversion maps Unity grid yaw to normalized true heading and rejects missing positions or non-finite values");
+        Check(!NativeBattlefieldTelemetry.HasReportedHeight("surface") && !NativeBattlefieldTelemetry.HasReportedHeight("sonobuoy") &&
+            NativeBattlefieldTelemetry.HasReportedHeight("submarine") && NativeBattlefieldTelemetry.HasReportedHeight("aircraft") &&
+            NativeBattlefieldTelemetry.HasReportedHeight("land") && NativeBattlefieldTelemetry.HasReportedHeight("missile"),
+            "reported contact height omits passive-sonar surface/sonobuoy noise while keeping 3D and land terrain elevations");
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
         ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}});
