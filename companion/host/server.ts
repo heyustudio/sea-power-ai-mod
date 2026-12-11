@@ -462,8 +462,8 @@ const listener=createServer(async(req,res)=>{
       await cinema.set(p);json(cinema.display());return;
     }
     if(req.method==='GET' && url.pathname==='/api/briefing-images'){
-      const images=side===opposing?(opposing.briefingImages.length?opposing.briefingImages:pairedOpening()?.briefingImages??[]):live.briefingImages;
-      json({images});return;
+      // Staged inline briefing images belong to the player's opening briefing; keep them out of the opposing view.
+      json({images:side===live?live.briefingImages:[]});return;
     }
     if(req.method==='GET' && url.pathname==='/api/status'){
       const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');

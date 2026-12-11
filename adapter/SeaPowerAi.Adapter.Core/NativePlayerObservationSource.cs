@@ -695,11 +695,14 @@ public sealed class NativePlayerObservationSource
         phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         unitLosses?.RememberPicture(ownRecords,contacts);
+        phase="map_annotations";subject=null;
+        var mapAnnotations=annotationReader?.Capture(current);
+        phase="mission_reports";subject=null;
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
              MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),
             MissionAreas=missionAreas,
-            MapAnnotations=annotationReader?.Capture(current),
+            MapAnnotations=mapAnnotations,
              SimulationSeconds=seconds,SimulationRate=rate,MissionClock=clockReader?.Capture(seconds),Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
         return new PlayerCapture(CaptureState.Snapshot,IsOpposing?"opponent_plot":"player_plot",generation,observation,profile,diagnostics==null ? Array.Empty<ClassificationDiagnostic>() : diagnostics.ToArray());

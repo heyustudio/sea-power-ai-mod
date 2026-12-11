@@ -131,6 +131,14 @@ test('LiveSession records uncollapsed mission reports, briefing updates, and obj
 
     await live.close();
     const tracePath=join(dir,'matches',session+'.jsonl');
+    // Uncompacted trace indexes explicit bulletin rows with distinct byte offsets (not the raw snapshot offset).
+    const uncompactedTrace=await indexTrace(new Blob([await readFile(tracePath)]));
+    const uncompactedBulletins=uncompactedTrace.marks.filter(m=>m.bulletin!==undefined);
+    assert.equal(uncompactedBulletins.length,5);
+    assert.equal(new Set(uncompactedBulletins.map(m=>m.offset)).size,5,'each explicit bulletin has its own file offset');
+    const snapOffsets=new Set(uncompactedTrace.snapshots.map(s=>s.offset));
+    assert.ok(uncompactedBulletins.every(m=>!snapOffsets.has(m.offset)),'bulletins do not point at raw snapshot rows');
+
     // Live chat catch-up streams mission_* and objective_* rows too.
     const fd=await open(tracePath,'r');
     try{
@@ -180,20 +188,20 @@ test('indexTrace synthesizes deduplicated bulletins from legacy snapshot traces 
   ]);
   assert.equal(snapTrace.objectives?.[1]?.length,2);
 
-  // 2. Legacy compacted trace with only agent_prompt triggering_events (delivered to two threads -> deduplicated to one bulletin).
+  // 2. Legacy compacted trace with only agent_prompt triggering_events (including a truncated headline-only echo -> deduplicated to one bulletin).
   const legacyCompacted=[
     {event:'agent_prompt',thread:'Theater',session:'s1',simulation_s:40,text:'Event notice\n{}',data:{sender:'Game events',triggering_events:[
-      {kind:'mission_report',simulation_s:39,report_kind:'intel',time:'1985-06-03T09:15:00',text:'Bear-D recon orbiting north.'},
+      {kind:'mission_report',simulation_s:39,report_kind:'intel',time:'1985-06-03T09:15:00',text:'Bear-D recon orbiting north.\nFull body details.'},
       {kind:'objective_changed',simulation_s:39,objective_id:'o2',name:'Survive',state:'failed'},
     ]}},
     {event:'agent_prompt',thread:'Strike 1',session:'s1',simulation_s:40,text:'Event notice\n{}',data:{sender:'Game events',triggering_events:[
-      {kind:'mission_report',simulation_s:39,report_kind:'intel',time:'1985-06-03T09:15:00',text:'Bear-D recon orbiting north.'},
+      {kind:'mission_report',simulation_s:39,report_kind:'intel',headline:'Bear-D recon orbiting north.'},
     ]}},
   ];
   const compTrace=await indexTrace(new Blob(legacyCompacted.map(r=>JSON.stringify(r)+'\n')));
   const compBulletins=compTrace.marks.filter(m=>m.bulletin!==undefined);
   assert.equal(compBulletins.length,2);
-  assert.equal(compBulletins[0].bulletin?.text,'Bear-D recon orbiting north.');
+  assert.equal(compBulletins[0].bulletin?.text,'Bear-D recon orbiting north.\nFull body details.');
   assert.equal(compBulletins[1].bulletin?.badge,'Failed');
 });
 

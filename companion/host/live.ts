@@ -1007,8 +1007,9 @@ export class LiveSession extends EventEmitter{
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       else this.reconcileDeckOrders(row);
-        this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row,newEvents);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
-        this.observeMissionBulletins(row);
+        this.contactHistory.observe(row);this.snapshot=row;this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        // Record explicit side-wide bulletin rows before the raw snapshot so uncompacted replays index each bulletin with its own byte offset.
+        this.observeMissionBulletins(row);this.recordSnapshot(row,newEvents);
        if(this.opposing&&!this.opponentBrief){
          const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
          const briefing=intro?.text_chunks?.join('').trim();

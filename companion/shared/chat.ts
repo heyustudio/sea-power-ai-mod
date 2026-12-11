@@ -160,18 +160,31 @@ export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{
  * and placement from live delivery. Historical tool rows need not claim a submission. */
 export function mergeChatHistory(history:ChatLine[],live:ChatLine[]){
   const key=(line:ChatLine)=>line.feed_id??JSON.stringify([line.session,line.thread,line.event,line.simulation_s,line.data?.submission,line.data?.report_kind,line.data?.objective_id,line.data?.state,line.text]);
-  const bulletinSig=(line:ChatLine)=>line.event==='mission_report'?JSON.stringify([line.session,line.data?.scene_generation??null,line.data?.report_kind??null,line.data?.time??null,line.text]):undefined;
-  const recordedKeys=new Set(history.map(key)),recordedBulletins=new Set(history.map(bulletinSig).filter((s):s is string=>s!==undefined)),liveIndices=new Map(live.map((line,i)=>[key(line),i]));
+  const bulletinSig=(line:ChatLine)=>{
+    if(line.event==='mission_report')return JSON.stringify(['r',line.session,line.data?.scene_generation??null,line.data?.report_kind??null,line.data?.time??null,line.text]);
+    if(line.event==='objective_changed')return JSON.stringify(['o',line.session,line.data?.scene_generation??null,line.data?.objective_id??line.text,line.data?.state??null]);
+    if(line.event==='mission_briefing_update')return JSON.stringify(['b',line.session,line.data?.scene_generation??null,line.text]);
+  };
+  const seenBulletins=new Set<string>();
+  const dedupedHistory:ChatLine[]=[];
+  for(const line of history){
+    const bsig=bulletinSig(line);
+    if(bsig!==undefined){if(seenBulletins.has(bsig))continue;seenBulletins.add(bsig);}
+    dedupedHistory.push(line);
+  }
+  const recordedKeys=new Set(dedupedHistory.map(key)),liveIndices=new Map(live.map((line,i)=>[key(line),i]));
   const result:ChatLine[]=[];let cursor=0;
   // Keep rows the recorder missed before their next shared feed entry.
   function addLiveOnly(until:number){
     while(cursor<until){
       const line=live[cursor++];
+      if(recordedKeys.has(key(line)))continue;
       const bsig=bulletinSig(line);
-      if(!recordedKeys.has(key(line))&&(bsig===undefined||!recordedBulletins.has(bsig)))result.push(line);
+      if(bsig!==undefined){if(seenBulletins.has(bsig))continue;seenBulletins.add(bsig);}
+      result.push(line);
     }
   }
-  for(const recorded of history){
+  for(const recorded of dedupedHistory){
     const index=liveIndices.get(key(recorded));
     if(index===undefined){result.push(recorded);continue;}
     addLiveOnly(index);

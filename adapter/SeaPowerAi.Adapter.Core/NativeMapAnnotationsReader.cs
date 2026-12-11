@@ -16,18 +16,19 @@ namespace SeaPowerAi.Adapter.Core;
 /// </summary>
 public sealed class NativeMapAnnotationsReader
 {
+    private static readonly object[] FalseArg={false};
     private readonly bool opposing;
     private readonly MethodInfo managerExists,sceneExists,languageExists,readText;
     private readonly MethodInfo? getPatrolPoints;
-    private readonly Member managerInstance,sceneInstance,missionIni,playerSideName,enemySideName,languageInstance,language,latitude,longitude;
-    private readonly Member? mapPoints,pointPosition,pointLabel,pointVisible;
+    private readonly Member managerInstance,sceneInstance,missionIni,playerSideName,languageInstance,language,latitude,longitude;
+    private readonly Member? enemySideName,mapPoints,pointPosition,pointLabel,pointVisible;
     private readonly Member? taskforcePatrolZones,zoneId,zoneName,zoneType,zoneCenter,zoneAltitude,zoneAttached;
     private object? cachedIni;
     private string? cachedLanguage,cachedSide;
     private MapAnnotation[] cachedAuthored=Array.Empty<MapAnnotation>();
     private MapAnnotations? cachedStaticResult;
 
-    public NativeMapAnnotationsReader(Assembly game,bool opposing=false)
+    public NativeMapAnnotationsReader(Assembly game,bool opposing=false,bool strictBindings=false)
     {
         this.opposing=opposing;
         Type manager=game.GetType("SeaPower.MissionManager",true)!;
@@ -37,7 +38,7 @@ public sealed class NativeMapAnnotationsReader
         (languageExists,languageInstance)=Singleton(game,languages);
         missionIni=Bind(creator,"MissionIni");
         playerSideName=Bind(creator,"PlayerSideName");
-        enemySideName=OptionalBind(creator,"EnemySideName") ?? playerSideName;
+        enemySideName=OptionalBind(creator,"EnemySideName");
         language=Bind(languages,"Language");
         readText=missionIni.ValueType.GetMethod("readValue",new[]{typeof(string),typeof(string),typeof(string),typeof(bool)})
             ?? throw new MissingMethodException("native_map_annotation_ini_accessor");
@@ -65,6 +66,11 @@ public sealed class NativeMapAnnotationsReader
             zoneAttached=OptionalBind(patrol,"IsAttachedToUnit");
             getPatrolPoints=patrol.GetMethod("GetAbsoluteAreaPoints",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null);
         }
+
+        if(strictBindings && (enemySideName==null || mapPoints==null || pointPosition==null || pointLabel==null || pointVisible==null ||
+            taskforcePatrolZones==null || zoneId==null || zoneName==null || zoneType==null || zoneCenter==null ||
+            zoneAltitude==null || zoneAttached==null || getPatrolPoints==null))
+            throw new MissingMemberException("native_map_annotations_bindings");
     }
 
     private static (MethodInfo,Member) Singleton(Assembly game,Type type)
@@ -90,44 +96,52 @@ public sealed class NativeMapAnnotationsReader
 
     public MapAnnotations Capture(object? currentTaskforce)
     {
-        var authored=CaptureAuthored();
-        var dynamic=CaptureDynamic(currentTaskforce,authored.Length);
-        if(dynamic==null || dynamic.Count==0)
+        try
         {
-            if(cachedStaticResult==null)
-                cachedStaticResult=new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=authored};
-            return cachedStaticResult;
+            var authored=CaptureAuthored();
+            var dynamic=CaptureDynamic(currentTaskforce,authored.Length);
+            if(dynamic==null || dynamic.Count==0)
+            {
+                cachedStaticResult??=new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=authored};
+                return cachedStaticResult;
+            }
+            var combined=new List<MapAnnotation>(Math.Min(MapAnnotation.MaximumEntries,authored.Length+dynamic.Count));
+            var usedIds=new HashSet<string>(StringComparer.Ordinal);
+            foreach(var item in authored)
+            {
+                if(combined.Count>=MapAnnotation.MaximumEntries) break;
+                if(usedIds.Add(item.AnnotationId)) combined.Add(item);
+            }
+            foreach(var item in dynamic)
+            {
+                if(combined.Count>=MapAnnotation.MaximumEntries) break;
+                if(usedIds.Add(item.AnnotationId)) combined.Add(item);
+            }
+            return new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=combined.ToArray()};
         }
-        var combined=new List<MapAnnotation>(Math.Min(MapAnnotation.MaximumEntries,authored.Length+dynamic.Count));
-        var usedIds=new HashSet<string>(StringComparer.Ordinal);
-        foreach(var item in authored)
+        catch(Exception ex) when (ex is not OutOfMemoryException)
         {
-            if(combined.Count>=MapAnnotation.MaximumEntries) break;
-            if(usedIds.Add(item.AnnotationId)) combined.Add(item);
+            return new MapAnnotations {Known=false,ReasonCode="map_annotations_unavailable"};
         }
-        foreach(var item in dynamic)
-        {
-            if(combined.Count>=MapAnnotation.MaximumEntries) break;
-            if(usedIds.Add(item.AnnotationId)) combined.Add(item);
-        }
-        return new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=combined.ToArray()};
     }
 
     private MapAnnotation[] CaptureAuthored()
     {
-        if(!(bool)sceneExists.Invoke(null,new object[]{false})!) return Array.Empty<MapAnnotation>();
+        if(!(bool)sceneExists.Invoke(null,FalseArg)!) return Array.Empty<MapAnnotation>();
         object? creator=sceneInstance.Read();
         object? ini=creator==null ? null : missionIni.Read(creator);
         if(ini==null) return Array.Empty<MapAnnotation>();
-        string selectedLang=(bool)languageExists.Invoke(null,new object[]{false})! ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
-        string side=(opposing ? enemySideName.Read(creator) : playerSideName.Read(creator)) as string ?? (opposing ? "Taskforce2" : "Taskforce1");
+        if(opposing && enemySideName==null) return Array.Empty<MapAnnotation>();
+        string? side=(opposing ? enemySideName!.Read(creator) : playerSideName.Read(creator)) as string;
+        if(string.IsNullOrWhiteSpace(side)) return Array.Empty<MapAnnotation>();
+        string selectedLang=(bool)languageExists.Invoke(null,FalseArg)! ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
         if(ReferenceEquals(ini,cachedIni) && selectedLang==cachedLanguage && side==cachedSide) return cachedAuthored;
 
         cachedIni=ini;cachedLanguage=selectedLang;cachedSide=side;cachedStaticResult=null;
         var entries=new List<MapAnnotation>();
         var usedIds=new HashSet<string>(StringComparer.Ordinal);
-        ReadAuthoredCollection(ini,selectedLang,side,"MapSymbols","NumberOfSymbols","Symbol",isZone:false,entries,usedIds);
-        ReadAuthoredCollection(ini,selectedLang,side,"Zones","NumberOfZones","Zone",isZone:true,entries,usedIds);
+        ReadAuthoredCollection(ini,selectedLang,side!,"MapSymbols","NumberOfSymbols","Symbol",isZone:false,entries,usedIds);
+        ReadAuthoredCollection(ini,selectedLang,side!,"Zones","NumberOfZones","Zone",isZone:true,entries,usedIds);
         cachedAuthored=entries.ToArray();
         return cachedAuthored;
     }
@@ -152,7 +166,7 @@ public sealed class NativeMapAnnotationsReader
         string? visibleIn=Read(ini,section,"VisibleIn");
         if(!HasMissionVisibility(visibleIn)) return null;
         string? side=Read(ini,section,"Side");
-        if(!VisibleForControlledSide(side,controlledSide,isZone)) return null;
+        if(!VisibleForControlledSide(side,controlledSide,isZone,opposing)) return null;
 
         string rawKind=(isZone ? Read(ini,section,"Shape") : Read(ini,section,"Kind"))?.Trim() ?? "";
         string? kind=MapKind(rawKind);
@@ -198,7 +212,7 @@ public sealed class NativeMapAnnotationsReader
         int budget=MapAnnotation.MaximumEntries-authoredCount;
         if(budget<=0) return null;
 
-        if(!opposing && mapPoints!=null && pointPosition!=null && pointVisible!=null && (bool)managerExists.Invoke(null,new object[]{false})!)
+        if(!opposing && mapPoints!=null && pointPosition!=null && pointVisible!=null && (bool)managerExists.Invoke(null,FalseArg)!)
         {
             if(mapPoints.Read(managerInstance.Read()) is IList rows && rows.Count>0)
             {
@@ -206,19 +220,24 @@ public sealed class NativeMapAnnotationsReader
                 foreach(object? row in rows)
                 {
                     if(list!=null && list.Count>=budget) break;
-                    if(row==null || !(bool)pointVisible.Read(row)!) continue;
-                    var pos=ReadGeo(pointPosition.Read(row));
-                    if(pos==null) continue;
-                    string? lbl=pointLabel!=null ? CleanText(pointLabel.Read(row) as string) : null;
-                    list??=new List<MapAnnotation>();
-                    list.Add(new MapAnnotation
+                    if(row==null) continue;
+                    try
                     {
-                        AnnotationId="pt-"+(++index).ToString(CultureInfo.InvariantCulture),
-                        Kind="point",
-                        Source="map_point",
-                        Label=lbl,
-                        Center=pos,
-                    });
+                        if(!(bool)pointVisible.Read(row)!) continue;
+                        var pos=ReadGeo(pointPosition.Read(row));
+                        if(pos==null) continue;
+                        string? lbl=pointLabel!=null ? CleanText(pointLabel.Read(row) as string) : null;
+                        list??=new List<MapAnnotation>();
+                        list.Add(new MapAnnotation
+                        {
+                            AnnotationId="pt-"+(++index).ToString(CultureInfo.InvariantCulture),
+                            Kind="point",
+                            Source="map_point",
+                            Label=lbl,
+                            Center=pos,
+                        });
+                    }
+                    catch(Exception ex) when (ex is not OutOfMemoryException) { }
                 }
             }
         }
@@ -232,27 +251,32 @@ public sealed class NativeMapAnnotationsReader
                 {
                     if(list!=null && list.Count>=budget) break;
                     if(z==null) continue;
-                    var center=ReadGeo(zoneCenter.Read(z));
-                    GeoPoint[]? poly=ReadPatrolPolygon(z);
-                    if(center==null && (poly==null || poly.Length==0)) continue;
-                    string? rawId=zoneId?.Read(z) as string;
-                    string? lbl=CleanText(zoneName?.Read(z) as string);
-                    string? zt=CleanText(zoneType?.Read(z)?.ToString());
-                    double? alt=zoneAltitude?.Read(z) is float f && !float.IsNaN(f) && !float.IsInfinity(f) && f>=0 ? Math.Round((double)f,1) : (double?)null;
-                    bool moving=zoneAttached?.Read(z) is bool b && b;
-                    list??=new List<MapAnnotation>();
-                    list.Add(new MapAnnotation
+                    try
                     {
-                        AnnotationId=CleanId(string.IsNullOrWhiteSpace(rawId) ? "pz-"+(++index).ToString(CultureInfo.InvariantCulture) : "pz-"+rawId!,++index),
-                        Kind="patrol_zone",
-                        Source="patrol_zone",
-                        Label=lbl,
-                        ZoneType=zt,
-                        Center=center,
-                        Points=poly,
-                        AltitudeFeet=alt,
-                        Moving=moving,
-                    });
+                        var center=ReadGeo(zoneCenter.Read(z));
+                        GeoPoint[]? poly=ReadPatrolPolygon(z);
+                        if(center==null && (poly==null || poly.Length==0)) continue;
+                        int num=++index;
+                        string? rawId=zoneId?.Read(z) as string;
+                        string? lbl=CleanText(zoneName?.Read(z) as string);
+                        string? zt=CleanText(zoneType?.Read(z)?.ToString());
+                        double? alt=zoneAltitude?.Read(z) is float f && !float.IsNaN(f) && !float.IsInfinity(f) && f>=0 ? Math.Round((double)f,1) : (double?)null;
+                        bool moving=zoneAttached?.Read(z) is bool b && b;
+                        list??=new List<MapAnnotation>();
+                        list.Add(new MapAnnotation
+                        {
+                            AnnotationId=CleanId(string.IsNullOrWhiteSpace(rawId) ? "pz-"+num.ToString(CultureInfo.InvariantCulture) : "pz-"+rawId!,num),
+                            Kind="patrol_zone",
+                            Source="patrol_zone",
+                            Label=lbl,
+                            ZoneType=zt,
+                            Center=center,
+                            Points=poly,
+                            AltitudeFeet=alt,
+                            Moving=moving,
+                        });
+                    }
+                    catch(Exception ex) when (ex is not OutOfMemoryException) { }
                 }
             }
         }
@@ -336,7 +360,7 @@ public sealed class NativeMapAnnotationsReader
 
     internal static bool SideMatches(string? rawSide,string controlledSide)
     {
-        if(string.IsNullOrWhiteSpace(rawSide)) return true;
+        if(string.IsNullOrWhiteSpace(rawSide)) return false;
         string s=rawSide!.Trim();
         if(string.Equals(s,"Both",StringComparison.OrdinalIgnoreCase) || string.Equals(s,"All",StringComparison.OrdinalIgnoreCase)) return true;
         if(string.Equals(s,"None",StringComparison.OrdinalIgnoreCase)) return false;
@@ -346,11 +370,12 @@ public sealed class NativeMapAnnotationsReader
         return false;
     }
 
-    private static bool VisibleForControlledSide(string? rawSide,string controlledSide,bool isZone)
+    private static bool VisibleForControlledSide(string? rawSide,string controlledSide,bool isZone,bool opposing)
     {
-        if(string.IsNullOrWhiteSpace(rawSide)) return true;
+        if(string.IsNullOrWhiteSpace(rawSide)) return !isZone;
         string s=rawSide!.Trim();
-        if(!isZone && (string.Equals(s,"Neutral",StringComparison.OrdinalIgnoreCase) || string.Equals(s,"Friendly",StringComparison.OrdinalIgnoreCase))) return true;
+        if(!isZone && string.Equals(s,"Neutral",StringComparison.OrdinalIgnoreCase)) return true;
+        if(!isZone && !opposing && string.Equals(s,"Friendly",StringComparison.OrdinalIgnoreCase)) return true;
         return SideMatches(s,controlledSide);
     }
 
@@ -397,10 +422,20 @@ public sealed class NativeMapAnnotationsReader
     private static string? CleanText(string? raw)
     {
         if(string.IsNullOrWhiteSpace(raw)) return null;
-        var sb=new StringBuilder(Math.Min(raw!.Length,120));
-        foreach(char ch in raw.Replace("\\n"," ").Replace('\r',' ').Replace('\n',' '))
+        string normalized=raw!.Replace("\\n"," ").Replace('\r',' ').Replace('\n',' ');
+        var sb=new StringBuilder(Math.Min(normalized.Length,120));
+        for(int i=0;i<normalized.Length;i++)
         {
+            char ch=normalized[i];
             if(char.IsControl(ch)) continue;
+            if(char.IsHighSurrogate(ch))
+            {
+                if(i+1>=normalized.Length || !char.IsLowSurrogate(normalized[i+1])) continue;
+                if(sb.Length+2>120) break;
+                sb.Append(ch);sb.Append(normalized[++i]);
+                continue;
+            }
+            if(char.IsLowSurrogate(ch)) continue;
             if(sb.Length>=120) break;
             sb.Append(ch);
         }

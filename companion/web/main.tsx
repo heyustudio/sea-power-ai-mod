@@ -259,46 +259,48 @@ function Workspace(props:{onStop:()=>void}){
     const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
     return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side,hideDestroyedAir());
   });
-  const liveAnnotations=createMemo<MapAnnotation[]>(()=>snapshotAnnotations(viewSnapshot()));
-  const liveObjectives=createMemo<MissionObjectiveItem[]>(()=>snapshotObjectives(viewSnapshot()),[],{equals:(a,b)=>JSON.stringify(a)===JSON.stringify(b)});
+  const liveAnnotations=createMemo<MapAnnotation[]>(()=>snapshotAnnotations(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
+  const liveObjectives=createMemo<MissionObjectiveItem[]>(()=>snapshotObjectives(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
+  const liveBulletinLines=createMemo<ChatLine[]>(()=>{
+    const session=viewing().session,lines=viewOpponent()?opponentChat():chat();
+    return lines.filter(l=>l.session===session&&(l.event==='mission_report'||l.event==='mission_briefing_update'));
+  },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||a.at(-1)?.feed_id===b.at(-1)?.feed_id&&a.at(-1)?.text===b.at(-1)?.text)});
+  const liveSnapshotReports=createMemo<MissionReportItem[]>(()=>snapshotReports(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
   const liveReports=createMemo<MissionReportItem[]>(()=>{
     const items:MissionReportItem[]=[];
     const seen=new Set<string>();
-    const sideLines=viewOpponent()?opponentChat():chat();
-    const session=viewing().session;
-    for(const l of sideLines){
-      if(l.session!==session)continue;
-      if(l.event==='mission_report'||l.event==='mission_briefing_update'){
-        const kind=l.event==='mission_briefing_update'?'briefing':l.data?.report_kind==='intel'?'intel':l.data?.report_kind==='briefing'?'briefing':'message';
-        const rt=typeof l.data?.time==='string'&&l.data.time.trim()?l.data.time.trim():undefined;
-        const text=l.text.trim();if(!text)continue;
-        const sig=JSON.stringify([kind,rt??null,text]);if(seen.has(sig))continue;seen.add(sig);
-        items.push({kind,time:rt,text,truncated:l.data?.truncated===true||undefined,simulation_s:l.simulation_s});
-      }
+    for(const l of liveBulletinLines()){
+      const kind=l.event==='mission_briefing_update'?'briefing':l.data?.report_kind==='intel'?'intel':l.data?.report_kind==='briefing'?'briefing':'message';
+      const rt=typeof l.data?.time==='string'&&l.data.time.trim()?l.data.time.trim():undefined;
+      const text=l.text.trim();if(!text)continue;
+      const sig=JSON.stringify([kind,rt??null,text]);if(seen.has(sig))continue;seen.add(sig);
+      items.push({kind,time:rt,text,truncated:l.data?.truncated===true||undefined,simulation_s:l.simulation_s});
     }
-    for(const r of snapshotReports(viewSnapshot())){
+    for(const r of liveSnapshotReports()){
       const sig=JSON.stringify([r.kind,r.time??null,r.text]);
       if(seen.has(sig))continue;seen.add(sig);items.push(r);
     }
     return items;
-  },[],{equals:(a,b)=>JSON.stringify(a)===JSON.stringify(b)});
+  },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
   const replayObjectives=createMemo<MissionObjectiveItem[]>(()=>{
     const list=replayObjectivesMap()[scene()];
     if(!list?.length)return [];
     return (at(list,time())??list[0])?.entries??[];
+  },[],{equals:(a,b)=>a===b||a.length===b.length&&a.every((x,i)=>x.id===b[i].id&&x.state===b[i].state&&x.name===b[i].name)});
+  const replayBulletinMarks=createMemo(()=>{
+    const sc=scene(),multi=scenes().length>1;
+    return marks().filter(m=>(!multi||m.scene===sc||m.scene===0)&&!!m.bulletin&&(m.bulletin.kind==='intel'||m.bulletin.kind==='briefing'||m.bulletin.kind==='message'));
   });
   const replayReports=createMemo<MissionReportItem[]>(()=>{
-    const now=time(),sc=scene(),multi=scenes().length>1;
+    const now=time(),list=replayBulletinMarks();
     const out:MissionReportItem[]=[];
-    for(const m of marks()){
-      if(multi&&m.scene!==sc&&m.scene!==0)continue;
+    for(const m of list){
       if(m.time>now)break;
-      if(m.bulletin&&(m.bulletin.kind==='intel'||m.bulletin.kind==='briefing'||m.bulletin.kind==='message')){
-        out.push({kind:m.bulletin.kind,time:m.bulletin.reportTime,text:m.bulletin.text,truncated:m.bulletin.truncated,simulation_s:m.time});
-      }
+      const b=m.bulletin!;
+      out.push({kind:b.kind as MissionReportItem['kind'],time:b.reportTime,text:b.text,truncated:b.truncated,simulation_s:m.time});
     }
     return out;
-  });
+  },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||a.at(-1)?.text===b.at(-1)?.text&&a.at(-1)?.simulation_s===b.at(-1)?.simulation_s)});
   const mapAnnotations=createMemo<MapAnnotation[]>(()=>{
     if(!showMap()||!showAnnotations()||truth())return [];
     return match()?replayFrame().annotations??[]:liveAnnotations();
@@ -595,7 +597,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><MissionTitle title={liveTitle()} briefing={liveBriefing()} objectives={liveObjectives()} reports={liveReports()} annotations={liveAnnotations()} imagesUrl={viewSnapshot()?`/api/briefing-images${viewOpponent()?'?side=opponent':''}`:undefined} onSelectAnnotation={id=>{if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}}/></div>
+               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><MissionTitle title={liveTitle()} briefing={liveBriefing()} objectives={liveObjectives()} reports={liveReports()} annotations={liveAnnotations()} imagesUrl={viewSnapshot()&&!viewOpponent()?'/api/briefing-images':undefined} onSelectAnnotation={id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}}/></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
            <div class="session-controls">
@@ -629,7 +631,7 @@ function Workspace(props:{onStop:()=>void}){
      </Show>
         </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} cinemaBothSidesControl={cinemaBothSidesControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
-      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} objectives={replayObjectives()} reports={replayReports()} annotations={truth()?[]:replayFrame().annotations??[]} onSelectAnnotation={truth()?undefined:id=>{if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
+      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} objectives={replayObjectives()} reports={replayReports()} annotations={truth()?[]:replayFrame().annotations??[]} onSelectAnnotation={truth()?undefined:id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} showTechnical={showTechnical()} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
        onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()}

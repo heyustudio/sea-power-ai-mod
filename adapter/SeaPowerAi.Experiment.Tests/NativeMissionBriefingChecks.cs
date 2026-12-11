@@ -198,11 +198,13 @@ namespace SeaPowerAi.Experiment.Tests
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Shared Zone",Position=new SeaPower.GeoPosition(30,40),Radius=27.559496f,_key="C1",OpposingTrigger=trigBoth});
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Player Only",Position=new SeaPower.GeoPosition(31,41),Radius=27.559496f,_key="C2",OpposingTrigger=trigBlue});
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Red Objective",Position=new SeaPower.GeoPosition(32,42),Radius=55.118992f,_key="C3",OpposingTrigger=trigRed});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Unkeyed Area",Position=new SeaPower.GeoPosition(33,43),Radius=27.559496f,_key="",OpposingTrigger=trigBoth});
             var oppAreas=new NativeMissionAreasReader(Assembly.GetExecutingAssembly(),includeRadius:true,opposing:true).Capture();
             Check(oppAreas.Known && oppAreas.Entries.Length==2 &&
                 Array.Exists(oppAreas.Entries,e=>e.Label=="Shared Zone") &&
                 Array.Exists(oppAreas.Entries,e=>e.Label=="Red Objective") &&
-                !Array.Exists(oppAreas.Entries,e=>e.Label=="Player Only"),"opposing mission areas include Both and Red while excluding Blue");
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Player Only") &&
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Unkeyed Area"),"opposing mission areas include Both and Red while failing closed on Blue and unkeyed areas");
 
             manager.OnMapPoints.Clear();manager.OnMapAreas.Clear();ini.Values.Clear();
         }

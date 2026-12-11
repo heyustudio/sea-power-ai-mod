@@ -1254,6 +1254,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 .chat-bulletin.bulletin-objective.bulletin-completed{border-inline-start-color:var(--led-green);background:rgba(66,224,91,.07)}
 .chat-bulletin.bulletin-objective.bulletin-failed{border-inline-start-color:#eb8883;background:rgba(235,136,131,.09)}
 .chat-bulletin.bulletin-objective.bulletin-cancelled{border-inline-start-color:var(--crt-muted);background:rgba(140,160,150,.05)}
+.chat-bulletin.at-playhead,.chat-bulletin.bulletin-objective.at-playhead{background:rgba(40,108,92,.26)}
 .bulletin-heading{color:#e6f2ec;text-transform:uppercase;letter-spacing:.06em}
 .bulletin-intel .bulletin-heading{color:var(--amber-bright)}
 .bulletin-briefing .bulletin-heading{color:#8ce2c9}
@@ -1545,6 +1546,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 }
 .briefing-text>:first-child{margin-top:0}.briefing-text>:last-child{margin-bottom:0}
 .briefing-section{margin-top:1rem;padding-top:.85rem;border-top:1px solid var(--crt-line)}
+.briefing-section:first-child{margin-top:0;padding-top:0;border-top:0}
 .briefing-section h3{margin:0 0 .5rem;font:700 .88rem/1.2 var(--font-panel);letter-spacing:.08em;text-transform:uppercase;color:#9cc2ae}
 .briefing-images{display:grid;gap:.75rem;margin:.4rem 0}
 .briefing-figure{margin:0;padding:.45rem;background:rgba(0,0,0,.32);border:1px solid var(--crt-line);border-radius:var(--r-key)}

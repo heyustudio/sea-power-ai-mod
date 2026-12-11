@@ -30,12 +30,13 @@ export function BriefingDialog(props:{
   const [images,setImages]=createSignal<BriefingImage[]>([]);
   createEffect(()=>{
     const url=props.imagesUrl;
-    if(!url){setImages([]);return;}
+    setImages([]);
+    if(!url)return;
     const abort=new AbortController();
     onCleanup(()=>abort.abort());
     void fetch(url,{signal:abort.signal}).then(r=>r.ok?r.json():undefined)
-      .then(data=>{if(!abort.signal.aborted&&Array.isArray(data?.images))setImages(data.images);})
-      .catch(()=>{});
+      .then(data=>{if(!abort.signal.aborted)setImages(Array.isArray(data?.images)?data.images:[]);})
+      .catch(()=>{if(!abort.signal.aborted)setImages([]);});
   });
 
   const missionAreas=()=>props.annotations?.filter(a=>a.kind==='mission_area'||a.kind==='patrol_zone'||a.source==='authored_zone')??[];

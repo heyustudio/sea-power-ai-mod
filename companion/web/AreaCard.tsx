@@ -4,7 +4,7 @@ import {Cancel01Icon} from '@hugeicons/core-free-icons';
 import type {Coord,MapAnnotation,Plot} from '../shared/replay.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
 import {IconButton} from './IconButton.tsx';
-import {annotationColor} from './track-overlays.ts';
+import {annotationColor,annotationGeometry} from './track-overlays.ts';
 import {FactList,formatNumber,formatPoint,humanize,type FactRow} from './card-parts.tsx';
 
 const formatNmi=(value:number)=>`${value>=10?value.toFixed(1):value.toFixed(2)} nmi`;
@@ -24,10 +24,8 @@ function insideAnnotation(a:MapAnnotation,pos:Coord){
   if((a.kind==='mission_area'||a.kind==='circle')&&a.center&&a.radiusNmi&&a.radiusNmi>0){
     return coordDisplacement(a.center,pos).distance<=a.radiusNmi;
   }
-  if((a.kind==='polygon'||a.kind==='patrol_zone')&&a.points&&a.points.length>=3){
-    return pointInPolygon(pos,a.points);
-  }
-  return false;
+  const {polygons}=annotationGeometry(a);
+  return polygons.some(ring=>ring.length>=3&&pointInPolygon(pos,ring));
 }
 
 export function AreaCard(props:{
@@ -61,7 +59,7 @@ export function AreaCard(props:{
     if(item.radiusNmi!=null&&item.radiusNmi>0)add('Radius',formatNmi(item.radiusNmi));
     if(item.radiusXNmi!=null&&item.radiusZNmi!=null)add('Semi-axes',`${formatNmi(item.radiusXNmi)} × ${formatNmi(item.radiusZNmi)}`);
     if(item.widthNmi!=null&&item.heightNmi!=null)add('Size',`${formatNmi(item.widthNmi)} × ${formatNmi(item.heightNmi)}`);
-    if(item.bearingDeg!=null)add('Orientation',`${String(Math.round((item.bearingDeg%360+360)%360)).padStart(3,'0')}°`);
+    if(item.bearingDeg!=null)add('Orientation',`${String(Math.round((item.bearingDeg%360+360)%360)%360).padStart(3,'0')}°`);
     if(item.points?.length)add(item.kind==='line'?'Waypoints':'Vertices',String(item.points.length));
     add('Area ID',item.rawId);
     return rows;
@@ -69,7 +67,7 @@ export function AreaCard(props:{
 
   const unitsInside=createMemo(()=>{
     const item=a();
-    if(item.kind!=='mission_area'&&item.kind!=='circle'&&item.kind!=='polygon'&&item.kind!=='patrol_zone')return [];
+    if(item.kind!=='mission_area'&&item.kind!=='circle'&&item.kind!=='oval'&&item.kind!=='rectangle'&&item.kind!=='polygon'&&item.kind!=='patrol_zone')return [];
     return props.plots.filter(p=>p.kind==='Owned'&&p.destroyedAt===undefined&&p.position&&insideAnnotation(item,p.position));
   });
 

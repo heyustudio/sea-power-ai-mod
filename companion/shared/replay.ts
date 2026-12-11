@@ -117,6 +117,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   const objectivesHistory:Record<number,ObjectiveSnapshot[]>={};
   const lastObjectivesSig=new Map<number,string>();
   const sceneSeenReports=new Map<number,Set<string>>();
+  const sceneSeenReportHeadlines=new Map<number,Set<string>>();
   const sceneSeenObjectives=new Map<number,Map<string,string>>();
   const sceneObjectivesKnown=new Set<number>();
   const sceneBriefingBody=new Map<number,string>();
@@ -124,6 +125,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   const getSet=(map:Map<number,Set<string>>,sc:number)=>{let s=map.get(sc);if(!s){s=new Set();map.set(sc,s);}return s;};
   const getObjMap=(sc:number)=>{let m=sceneSeenObjectives.get(sc);if(!m){m=new Map();sceneSeenObjectives.set(sc,m);}return m;};
   const reportSig=(kind:string,reportTime:string|undefined,text:string)=>JSON.stringify([kind,reportTime??null,text.trim()]);
+  const reportHeadlineSig=(kind:string,text:string)=>JSON.stringify([kind,text.trim().split('\n',1)[0].slice(0,120)]);
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,Mark>(),peerReceipts=new Map<Mark,string>();
@@ -201,11 +203,11 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         }
       }
       if(snapshot&&Array.isArray(row.mission_reports)&&row.mission_reports.length){
-        const seen=getSet(sceneSeenReports,scene);
+        const seen=getSet(sceneSeenReports,scene),headlines=getSet(sceneSeenReportHeadlines,scene);
         for(const r of snapshotReports(row)){
           const sig=reportSig(r.kind,r.time,r.text);
           if(seen.has(sig))continue;
-          seen.add(sig);
+          seen.add(sig);headlines.add(reportHeadlineSig(r.kind,r.text));
           const bulletin=missionBulletin({event:'mission_report',text:r.text,data:{report_kind:r.kind,time:r.time??null,truncated:r.truncated}});
           if(bulletin)marks.push({time,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:r.text.split('\n',1)[0].slice(0,200),bulletin});
         }
@@ -289,10 +291,11 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         if(!bulletin)continue;
         const targetScene=Number.isFinite(row.scene_generation)?row.scene_generation:Number.isFinite(row.data?.scene_generation)?row.data.scene_generation:scene;
         if(kind==='mission_report'){
-          const sig=reportSig(bulletin.kind==='intel'?'intel':bulletin.kind==='briefing'?'briefing':'message',bulletin.reportTime,bulletin.text);
+          const rk=bulletin.kind==='intel'?'intel':bulletin.kind==='briefing'?'briefing':'message';
+          const sig=reportSig(rk,bulletin.reportTime,bulletin.text);
           const seen=getSet(sceneSeenReports,targetScene);
           if(seen.has(sig))continue;
-          seen.add(sig);
+          seen.add(sig);getSet(sceneSeenReportHeadlines,targetScene).add(reportHeadlineSig(rk,bulletin.text));
         }else if(kind==='mission_briefing_update'){
           const seen=getSet(sceneSeenBriefings,targetScene);
           if(seen.has(bulletin.text))continue;
@@ -316,13 +319,14 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
           if(!ev||typeof ev!=='object')continue;
           const evTime=Number.isFinite(ev.simulation_s)?ev.simulation_s as number:time;
           if(ev.kind==='mission_report'){
-            const text=typeof ev.text==='string'&&ev.text.trim()?ev.text.trim():typeof ev.headline==='string'?ev.headline.trim():'';
+            const hasFullText=typeof ev.text==='string'&&ev.text.trim().length>0;
+            const text=hasFullText?ev.text.trim():typeof ev.headline==='string'?ev.headline.trim():'';
             if(!text)continue;
             const rk=reportKind(ev.report_kind),rt=typeof ev.time==='string'&&ev.time.trim()?ev.time.trim():undefined;
-            const sig=reportSig(rk,rt,text);
-            const seen=getSet(sceneSeenReports,scene);
-            if(seen.has(sig))continue;
-            seen.add(sig);
+            const sig=reportSig(rk,rt,text),hlSig=reportHeadlineSig(rk,text);
+            const seen=getSet(sceneSeenReports,scene),headlines=getSet(sceneSeenReportHeadlines,scene);
+            if(seen.has(sig)||(!hasFullText&&headlines.has(hlSig)))continue;
+            seen.add(sig);headlines.add(hlSig);
             const bulletin=missionBulletin({event:'mission_report',text,data:{report_kind:rk,time:rt??null,truncated:ev.truncated===true}});
             if(bulletin)marks.push({time:evTime,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:text.split('\n',1)[0].slice(0,200),bulletin});
           }else if(ev.kind==='objective_changed'){

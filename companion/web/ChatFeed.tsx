@@ -89,8 +89,17 @@ export function ReviewDetails(props:{line:ChatLine;events?:Row[];timeLabel:TimeL
 
 export function BulletinRow(props:{bulletin:MissionBulletin;time:string;current?:boolean;recordOpen?:boolean;rowRef?:(el:HTMLElement)=>void;onTime?:(button:HTMLButtonElement)=>void;children?:JSX.Element}){
   const b=()=>props.bulletin;
-  return <article ref={el=>props.rowRef?.(el)} class={`chat-line chat-bulletin bulletin-${b().kind}`}
-    classList={{'at-playhead':props.current,'bulletin-completed':b().objectiveState==='completed','bulletin-failed':b().objectiveState==='failed','bulletin-cancelled':b().objectiveState==='cancelled'}}
+  return <article ref={el=>props.rowRef?.(el)} class="chat-line chat-bulletin"
+    classList={{
+      'bulletin-intel':b().kind==='intel',
+      'bulletin-briefing':b().kind==='briefing',
+      'bulletin-message':b().kind==='message',
+      'bulletin-objective':b().kind==='objective',
+      'at-playhead':props.current,
+      'bulletin-completed':b().objectiveState==='completed',
+      'bulletin-failed':b().objectiveState==='failed',
+      'bulletin-cancelled':b().objectiveState==='cancelled',
+    }}
     aria-current={props.current?'time':undefined}>
     <span class="chat-meta">
       <Show when={props.onTime} fallback={<time>{props.time}</time>}>
