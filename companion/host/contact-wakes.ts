@@ -202,7 +202,7 @@ function observeClosing(entry:Entry,actorId:string,distance:number,at:number,fre
   return closing;
 }
 
-function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,isTheater:boolean,freshHostile:boolean,seeding:boolean,readSpeed?:ReadContactSpeed){
+function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,skipCombatChecks:boolean,freshHostile:boolean,seeding:boolean,readSpeed?:ReadContactSpeed){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[],proximity:[]};
   const reportedType=c.details?.reported_type;
   const missile=reportedType==='missile',land=reportedType==='land';
@@ -212,7 +212,7 @@ function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:En
   for(const u of units){
     // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs
     // or already-plotted stationary land installations are not scout discoveries.
-    if(!isTheater&&!missile&&!plottedLand&&observers.has(u.id))evidence.visual.push(u.id);
+    if(!skipCombatChecks&&!missile&&!plottedLand&&observers.has(u.id))evidence.visual.push(u.id);
     if(!fix||!validPoint(u.position))continue;
     const own=u.reach.get(role);
     const vulnerable=!own;
@@ -222,7 +222,7 @@ function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:En
     const distance=distanceNmi(u.position,fix);
     const closing=observeClosing(entry,u.id,distance,at,freshHostile);
 
-    if(!isTheater){
+    if(!skipCombatChecks){
       const ownRatio=own?distance/own.nmi:Infinity;
       // Missing data on the store that caused the notice is not an exit. A missing
       // reference for a different store should not mask a documented re-entry.
@@ -305,6 +305,8 @@ function crossedRange(reasons:Row[],prior:Row|undefined,previousUnits:Map<string
 }
 
 export class ContactBubbles {
+  private readonly theaterCombat:boolean;
+  constructor(theaterCombat=false){this.theaterCombat=theaterCombat;}
   private groups=new Map<string,Map<string,Entry>>();
   private missileSalvos=new Map<string,Map<string,number>>();
   private raidCooldowns=new Map<string,Map<string,number>>();
@@ -332,7 +334,7 @@ export class ContactBubbles {
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
       if(!fix&&!observers.size)continue;
       const entry=tracks.get(c.track_id)??makeEntry(at);
-      const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater,false,true,readSpeed);
+      const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,false,true,readSpeed);
       for(const actor of evidence.visual)entry.visualAt.set(actor,at);
       entry.last=at;
       if(entryHasState(entry))tracks.set(c.track_id,entry);
@@ -406,7 +408,7 @@ export class ContactBubbles {
         const wasTarget=entry.targets.size>0,wasWeaponThreat=entry.threats.size>0||entry.visualAt.size>0;
         const prevArmedTier=entry.maxArmedTier,prevVulnerableTier=entry.maxVulnerableTier;
         // When a commander marks a contact hostile itself, latch its current proximity tier silently so it does not self-wake 1s later.
-        const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater,freshHostile,selfMarked,readSpeed);
+        const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,freshHostile,selfMarked,readSpeed);
         const {own_weapons,exposed,visual,proximity}=evidence;
         for(const actor of visual)entry.visualAt.set(actor,at);
         entry.last=at;

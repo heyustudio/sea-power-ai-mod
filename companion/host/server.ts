@@ -11,7 +11,7 @@ import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
 import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
-import {assignedProfile,nextMatchSettings,readiness,resolveProfile,roles,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,nextMatchSettings,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
 import {LiveSession,gamePath,type LiveState} from './live.ts';
 import type {Row} from '../shared/replay.ts';
@@ -74,8 +74,9 @@ const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live)
 const cinema=new Cinematic(live,data,opposing);cinemaRef=cinema;await cinema.start();
 const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
-let saveSnapshots=false,preferOpponent=false;
+let saveSnapshots=false,preferOpponent=false,singleCommander=false;
 try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;live.startAllUnits=saved?.startAllUnits!==false;saveSnapshots=saved?.saveSnapshots===true;
+  if(!workshop)singleCommander=saved?.singleCommander===true;
   if(nativeMenu&&typeof saved?.master==='boolean')captureEnabled=saved.master;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
@@ -140,11 +141,12 @@ async function prepareOpposingOpening(session:string,selected:NonNullable<Return
   }
   opposing.reportChat({event:'agent_status',text:'Could not generate opposing opening orders; continuing from own picture and existing assignments.',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
 }
+const nextTeamSettings=(side:CommanderSide)=>nextMatchSettings(library.value,side,!workshop&&singleCommander);
 function commanderFor(sideSession:LiveSession,side:CommanderSide,prepareOpening?:(session:string,settings:NonNullable<ReturnType<typeof nextMatchSettings>>,signal:AbortSignal)=>Promise<void>){
-const nextSettings=()=>nextMatchSettings(library.value,side);
+const nextSettings=()=>nextTeamSettings(side);
 let matchProfiles=nextSettings(),matchId:string|undefined,agent:ReturnType<typeof openTheater>|undefined;
 let previousClose=Promise.resolve(),retryOpenAfter=0,startup:AbortController|undefined;
-sideSession.on('state',()=>{if(stopping||matchId===sideSession.state.session)return;matchId=sideSession.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings()):nextSettings();const old=agent;agent=undefined;
+sideSession.on('state',()=>{if(stopping||matchId===sideSession.state.session)return;matchId=sideSession.state.session;matchProfiles=matchId?freezeProfiles(matches,matchId,nextSettings(),!workshop):nextSettings();const old=agent;agent=undefined;
   startup?.abort();retryOpenAfter=0;
   if(old)previousClose=previousClose.then(()=>old).then(x=>x.close()).catch(()=>{});});
 sideSession.on('play_mode',()=>{startup?.abort();retryOpenAfter=0;});
@@ -231,16 +233,17 @@ function snapshotEncoder(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
   };
 }
 const playerSnapshotText=snapshotEncoder(live,playerLosses),opponentSnapshotText=snapshotEncoder(opposing,opponentLosses,'opponent_');
-type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots'|'startAllUnits';
+type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots'|'startAllUnits'|'singleCommander';
 function savePreference(key:Preference,enabled:boolean,brief=''){
   const ids=[live.state.session,opposing.state.session];
   const save=playWrites.then(async()=>{
     if(key==='opponent'&&!opposing.acceptsOpponent(enabled,brief))throw new CommanderConfigError('An attached mission keeps its opening orders (up to 4,000 characters).');
-    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,[key]:enabled};
+    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,...(!workshop?{singleCommander}:{}),[key]:enabled};
     await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();
     await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
     if(key==='autoExitOnCompletion')live.autoExitOnCompletion=enabled;
     else if(key==='startAllUnits')live.startAllUnits=enabled;
+    else if(key==='singleCommander'){singleCommander=enabled;live.emit('single_commander');restoreTeamsBeforeMission();nativeState();}
     else if(key==='saveSnapshots'){
       saveSnapshots=enabled;for(const id of ids)if(id)retention.set(id,enabled);
       live.emit('save_snapshots');
@@ -272,7 +275,7 @@ function nativeState(error?:string){
 let catalogState:ProviderChoice[]=[];
 function sideReadiness(side:CommanderSide){
   const runtime=side==='player'?playerCommander:opponentCommander;
-  return readiness(runtime.matchId?runtime.current:nextMatchSettings(library.value,side),catalogState);
+  return readiness(runtime.matchId?runtime.current:nextTeamSettings(side),catalogState);
 }
 let nativeMission='',nativeMissionLoaded=false;
 function prepareMission(path:string){
@@ -280,7 +283,7 @@ function prepareMission(path:string){
   nativeMission=path;
 }
 function preferredReady(side:CommanderSide){
-  return (side==='player'?preferPlayer:preferOpponent)&&readiness(nextMatchSettings(library.value,side),catalogState)==='ready';
+  return (side==='player'?preferPlayer:preferOpponent)&&readiness(nextTeamSettings(side),catalogState)==='ready';
 }
 if(nativeMenu)opposing.nextOpponentEnabled=()=>preferredReady('opponent');
 function restoreTeams(){
@@ -295,7 +298,7 @@ async function validateWorkshopTeam(side:CommanderSide){
   if(!nativeMenu)return;
   const runtime=side==='player'?playerCommander:opponentCommander;
   const match=runtime.matchId;
-  const team=match?runtime.current:nextMatchSettings(library.value,side);
+  const team=match?runtime.current:nextTeamSettings(side);
   if(!team)throw new CommanderConfigError('Choose a profile before starting the mission.');
   await checkTeam(models,team,side,AbortSignal.timeout(10_000));
   if(stopping||!captureEnabled||runtime.matchId!==match)throw new CommanderConfigError('Mission changed; review the current Commander settings.');
@@ -466,8 +469,8 @@ const listener=createServer(async(req,res)=>{
       json({images:side===live?live.briefingImages:[]});return;
     }
     if(req.method==='GET' && url.pathname==='/api/status'){
-      const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');
-      const commanderModels=Object.fromEntries(await Promise.all((team?roles:[]).map(async role=>{
+      const team=runtime.matchId?runtime.current:nextTeamSettings(side===live?'player':'opponent');
+      const commanderModels=Object.fromEntries(await Promise.all((team?activeRoles(team):[]).map(async role=>{
         const {provider,model}=resolveProfile(team!,role);return [role,{provider,model,configured:!!await models.checkAuth(provider)}];
       })));
       json({...side.state,liveBridge:!!side.profile,commanderModels,snapshotSequence:side.snapshot?.snapshot_sequence});return;
@@ -477,6 +480,8 @@ const listener=createServer(async(req,res)=>{
        const {send,sendRaw,finishBootstrap}=browserEvents(res);
        const master=()=>send('capture_mode',{enabled:captureEnabled,workshop,hasProfile:library.value.profiles.length>0});
        live.on('capture_mode',master);res.on('close',()=>live.off('capture_mode',master));master();
+       const single=()=>send('single_commander',{enabled:singleCommander});
+       if(!workshop){live.on('single_commander',single);res.on('close',()=>live.off('single_commander',single));single();}
        if(url.searchParams.get('view')==='library'){
          // Keep the header and library current without serializing live pictures or chat.
         const state=()=>send('state',live.state),other=()=>send('opponent_state',opposing.state);
@@ -527,8 +532,10 @@ const listener=createServer(async(req,res)=>{
     const changingAutoExit=url.pathname==='/api/auto-exit';
     const changingSnapshots=url.pathname==='/api/save-snapshots';
     const changingStartAllUnits=url.pathname==='/api/start-all-units';
-    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits)&&req.method==='PUT'){
-      const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits,checkOrigin=sharedSetting||req.headers.origin!==undefined;
+    const changingSingleCommander=url.pathname==='/api/single-commander';
+    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits||changingSingleCommander)&&req.method==='PUT'){
+      if(changingSingleCommander&&workshop){res.writeHead(409).end('Single Commander mode is only available in development builds.');return;}
+      const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits||changingSingleCommander,checkOrigin=sharedSetting||req.headers.origin!==undefined;
       if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
       if(sharedSetting&&side===opposing){res.writeHead(400).end(changingStartAllUnits?'This setting applies to the player commander only.':'This setting applies to both sides');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
@@ -541,7 +548,7 @@ const listener=createServer(async(req,res)=>{
         if(nativeMenu)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
         json(playMode(opposing));return;
       }
-      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':changingStartAllUnits?'startAllUnits':'enabled',value.enabled));return;
+      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':changingStartAllUnits?'startAllUnits':changingSingleCommander?'singleCommander':'enabled',value.enabled));return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches,recordingActive));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
@@ -603,7 +610,7 @@ const listener=createServer(async(req,res)=>{
         await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,canLaunchGame:!workshop&&await isDevelopmentGame(game),...(!workshop?{singleCommander}:{})});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?catalogState:{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}

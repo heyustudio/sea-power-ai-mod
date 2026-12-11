@@ -51,6 +51,8 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   await assert.rejects(readFile(join(offer,'request-'+ticket)),{code:'ENOENT'});
   send({action:'master',enabled:true});assert.equal((await next()).master,true);
   assert.equal((await (await fetch(origin+'/api/settings')).json()).canLaunchGame,false);
+  assert.equal((await (await fetch(origin+'/api/settings')).json()).singleCommander,undefined);
+  assert.equal((await put('/api/single-commander',{enabled:true})).status,409);
   assert.equal((await fetch(origin+'/api/game/launch',{method:'POST',headers:{origin}})).status,409);
   // Use only a local model-list fixture. No external credential or inference.
   const endpoint=createServer((req,res)=>{assert.equal(req.url,'/v1/models');res.end(JSON.stringify({data:[{id:'fixture'}]}));});
@@ -107,7 +109,7 @@ test('Workshop: provider repair restores the saved teams before a mission, never
   const role={...defaults.theater,provider,model:'fixture',effort:'default'},id=crypto.randomUUID();
   for(const loaded of [false,true])await t.test(loaded?'mission already loaded':'before mission load',async t=>{
     const dir=await mkdtemp(join(tmpdir(),'sp-repair-'));
-    await writeFile(join(dir,'play-mode.json'),JSON.stringify({master:true,enabled:true,opponent:true}));
+    await writeFile(join(dir,'play-mode.json'),JSON.stringify({master:true,enabled:true,opponent:true,singleCommander:true}));
     await writeFile(join(dir,'profiles.json'),JSON.stringify({version:2,revision:0,profiles:[{id,name:'Fixture',settings:{theater:role,subagents:role}}],assigned:{player:id,opponent:id}}));
     const child=startWorkshop(dir),exited=once(child,'exit'),next=workshopStates(child);
     t.after(async()=>{if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;await rm(dir,{recursive:true,force:true});});
@@ -119,6 +121,9 @@ test('Workshop: provider repair restores the saved teams before a mission, never
       send({action:'cinematic',enabled:true});assert.equal((await next()).cinematic,true);
     }
     const origin=`http://127.0.0.1:${state.port}`;
+    assert.equal((await (await fetch(origin+'/api/settings')).json()).singleCommander,undefined);
+    const status=await (await fetch(origin+'/api/status')).json();
+    assert.deepEqual(Object.keys(status.commanderModels).sort(),['fleet','strike','submarine','theater']);
     const repair=await fetch(origin+'/api/providers',{method:'POST',headers:{origin,'content-type':'application/json'},
       body:JSON.stringify({action:'save_endpoint',url,contextWindow:32000,reasoning:'server'})});
     assert.equal(repair.status,200);await repair.text();

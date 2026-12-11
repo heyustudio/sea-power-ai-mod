@@ -3,6 +3,8 @@ import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {CheckmarkSquare02Icon, MoreHorizontalIcon, ReloadIcon, SquareIcon, StopIcon} from '@hugeicons/core-free-icons';
 import {IconButton} from './IconButton.tsx';
 
+const development=import.meta.env.MODE==='development';
+
 async function waitForReplacement(instance:string){
   const deadline=performance.now()+20000;
   while(performance.now()<deadline){
@@ -16,10 +18,11 @@ async function waitForReplacement(instance:string){
   throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
 }
 
-export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;onToggleTechnical?:()=>void;gameManaged?:boolean;onStop:()=>void}){
+export function CompanionMenu(props:{autoExit?:boolean;singleCommander?:boolean;showTechnical?:boolean;onToggleTechnical?:()=>void;gameManaged?:boolean;onStop:()=>void}){
   let menu!:HTMLDivElement;
   const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
   const [saving,setSaving]=createSignal(false);
+  const [savingSingle,setSavingSingle]=createSignal(false);
   async function toggleAutoExit(){
     if(props.autoExit===undefined||saving())return;
     setSaving(true);setNotice('');
@@ -27,6 +30,14 @@ export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;on
       const r=await fetch('/api/auto-exit',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!props.autoExit})});
       if(!r.ok)throw Error();
     }catch{setError(true);setNotice('Could not save auto-exit on completion.');}finally{setSaving(false);}
+  }
+  async function toggleSingleCommander(){
+    if(!development||props.singleCommander===undefined||savingSingle())return;
+    setSavingSingle(true);setNotice('');
+    try{
+      const r=await fetch('/api/single-commander',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!props.singleCommander})});
+      if(!r.ok)throw Error();
+    }catch{setError(true);setNotice('Could not save single commander mode.');}finally{setSavingSingle(false);}
   }
   async function act(action:'restart'|'stop'){
     setBusy(true);setError(false);setNotice(action==='restart'?'Restarting companion…':'Stopping companion…');menu.hidePopover();
@@ -46,6 +57,8 @@ export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;on
         title={props.gameManaged?'Quit Sea Power and its companion after victory or defeat':'Quit Sea Power after victory or defeat and leave the companion running'}><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
       <Show when={props.onToggleTechnical}><button type="button" aria-pressed={props.showTechnical===true} onClick={()=>props.onToggleTechnical?.()}
         title="Show raw model packets, records, and tool payloads in live and replay feeds"><HugeiconsIcon icon={props.showTechnical?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Technical details</button></Show>
+      {development&&<Show when={!props.gameManaged}><button type="button" aria-pressed={props.singleCommander===true} disabled={props.singleCommander===undefined||savingSingle()} onClick={()=>void toggleSingleCommander()}
+        title="Run Theater alone without task commanders or analysis workers for the next mission"><HugeiconsIcon icon={props.singleCommander?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Single commander</button></Show>}
       <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>
       <button type="button" onClick={()=>void act('stop')}><HugeiconsIcon icon={StopIcon} aria-hidden="true"/>Stop</button></Show>
       <small class="menu-version">Commander v{import.meta.env.VITE_COMMANDER_VERSION}</small>

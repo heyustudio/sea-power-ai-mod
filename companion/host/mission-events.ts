@@ -93,8 +93,13 @@ function loopArrival(event:MissionEvent,current:Row,previous:Row|undefined){
 export class MissionEvents {
   readonly theaterDigest=new TheaterContactDigest();
   private readonly readSpeed?:ReadContactSpeed;
-  constructor(readSpeed?:ReadContactSpeed){this.readSpeed=readSpeed;}
-  private bubbles=new ContactBubbles();
+  private readonly singleCommander:boolean;
+  private bubbles:ContactBubbles;
+  constructor(readSpeed?:ReadContactSpeed,singleCommander=false){
+    this.readSpeed=readSpeed;
+    this.singleCommander=singleCommander;
+    this.bubbles=new ContactBubbles(singleCommander);
+  }
   private owners:Ownership={};
   setOwners(next:Ownership){
     const changed=new Set<string>();
@@ -287,7 +292,8 @@ export class MissionEvents {
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
       if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
-      if(!a.taskOnly&&a.plotWake!=='task-watch'&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
+      const singleWatch=this.singleCommander&&a.plotWake==='task-watch'&&a.plannedActors?.some(id=>!this.owners[id])===true&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,undefined));
+      if(!a.taskOnly&&(a.plotWake!=='task-watch'||singleWatch)&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.theaterOnly)continue;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
@@ -771,7 +777,7 @@ export class MissionEvents {
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);
       }else if(owned){
-        if(a.plotWake&&!(theater?a.plotWake!=='task-watch':watch?.has(e.track_id)||a.plannedActors?.some(owns)))continue;
+        if(a.plotWake&&!(theater?(a.plotWake!=='task-watch'||(this.singleCommander&&(watch?.has(e.track_id)||a.plannedActors?.some(owns)))):watch?.has(e.track_id)||a.plannedActors?.some(owns)))continue;
         const throttled=warning&&this.warningThrottled(e,owner);
         if(throttled&&a.id<=cursor)continue;
         const repeatHit=e.kind==='own_unit_hit'&&this.hitThrottled(e,owner,batchHits);

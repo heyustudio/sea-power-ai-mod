@@ -108,6 +108,11 @@ test('version 2 profiles migrate cleanly to version 3 without retired context an
   assert.equal(readiness({...configured.settings,submarine:{inheritFleet:true,instructions:'Prefer below_layer.'}},catalog),'ready');
   await writeFile(join(dir,'legacy-lite.profiles.json'),JSON.stringify({...configured.settings,lite:true}));
   assert.deepEqual(freezeProfiles(dir,'legacy-lite',defaults),configured.settings,'frozen legacy lite profiles load cleanly without lite');
+  const single={...configured.settings,singleCommander:true as const};
+  assert.deepEqual(freezeProfiles(dir,'beta-single',single,true),single,'beta mode freezes singleCommander');
+  assert.deepEqual(freezeProfiles(dir,'beta-single',defaults,true),single,'reattach in beta mode preserves singleCommander');
+  assert.deepEqual(freezeProfiles(dir,'beta-single',defaults,false),configured.settings,'workshop mode strips singleCommander on read');
+  assert.deepEqual(freezeProfiles(dir,'workshop-single',single,false),configured.settings,'workshop mode never writes singleCommander');
   freezeProfiles(dir,'compatibility',nextMatchSettings(reloaded,'player'));
   assert.deepEqual(freezeProfiles(dir,'compatibility',defaults),configured.settings);
 });
