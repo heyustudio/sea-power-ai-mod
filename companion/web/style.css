@@ -1021,7 +1021,7 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
 
 /* On-map annotations (mission areas, authored symbols/zones, patrol zones) */
 .map-annotation{
-  z-index:1;display:inline-flex;align-items:center;gap:4px;
+  z-index:1;display:inline-flex;align-items:center;
   padding:1px 5px!important;
   background:rgba(6,15,32,.78)!important;
   border:1px solid color-mix(in srgb,currentColor 60%,transparent)!important;
@@ -1030,28 +1030,17 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   font:600 10.5px/1.25 var(--font-panel);letter-spacing:.06em;text-transform:uppercase;
   white-space:nowrap;text-box-trim:none;
 }
-.map-annotation>i{
-  display:inline-block;flex:none;width:5px;height:5px;border-radius:50%;
-  background:transparent;border:1.2px solid currentColor;
-}
-.map-annotation.annotation-point>i{background:currentColor;border-radius:1px;transform:rotate(45deg)}
 .map-annotation.annotation-label-only{
   padding:1px 3px!important;
   background:transparent!important;border-color:transparent!important;box-shadow:none!important;
   color:color-mix(in srgb,currentColor 72%,#8fb2c9);
   font:600 10.5px/1.2 var(--font-panel);letter-spacing:.14em;
   text-shadow:0 1px 3px rgba(3,8,18,.95),0 0 6px rgba(3,8,18,.85)!important;
+  pointer-events:none;user-select:none;
 }
-.map-annotation.annotation-label-only>i{display:none}
-.map-annotation.annotation-label-only:hover{
-  background:rgba(6,15,32,.65)!important;
-  border-color:color-mix(in srgb,currentColor 45%,transparent)!important;
-}
-.map-annotation.annotation-patrol>i{border-radius:1px;background:color-mix(in srgb,currentColor 35%,transparent)}
-.map-annotation.annotation-moving>i{box-shadow:0 0 0 1.5px color-mix(in srgb,currentColor 35%,transparent)}
 .map-annotation.annotation-completed{opacity:.58}
-.map-annotation:hover{z-index:3;background:rgba(8,20,42,.92)!important;border-color:currentColor!important}
-.map-annotation[aria-pressed="true"]{
+button.map-annotation:hover{z-index:3;background:rgba(8,20,42,.92)!important;border-color:currentColor!important}
+button.map-annotation[aria-pressed="true"]{
   z-index:4;color:var(--amber-bright)!important;background:#060c14!important;
   border-color:var(--amber-bright)!important;box-shadow:0 0 0 1.5px rgba(245,203,82,.35),0 2px 6px #000!important;
 }
