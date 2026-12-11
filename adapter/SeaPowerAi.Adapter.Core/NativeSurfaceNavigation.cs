@@ -100,6 +100,7 @@ public sealed partial class NativeSurfaceNavigation
     private sealed class PlatformMovement
     {
         private readonly Member leaderStation,stationUnit,independent,independentValue,maximumSpeed;
+        private readonly Member? maximumSpeedSubmerged,subSubmerged,subSubmergedValue,helicopterMaxSpeed;
         private readonly Member aircraftInFlight,helicopterInFlight,destroyed,landing,flightDeckState,landMobility;
         private readonly MethodInfo getStation,actIndependently,returnToStation;
         private readonly NativeAircraftRecovery recovery;
@@ -117,6 +118,10 @@ public sealed partial class NativeSurfaceNavigation
             landUnit=game.GetType("SeaPower.LandUnit",true)!;landMobility=Bind(landUnit,"_isMobileAndCanMove");
             aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
             destroyed=Bind(actor,"IsDestroyed");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
+            maximumSpeedSubmerged=TryBind(actor,"MaxForwardSpeedSubmergedInKnots");
+            subSubmerged=TryBind(submarine,"IsSubmerged");
+            if (subSubmerged!=null) subSubmergedValue=TryBind(subSubmerged.ValueType,"Value");
+            helicopterMaxSpeed=TryBind(helicopter,"_maxSpeedSeaLevel");
             recovery=new NativeAircraftRecovery(actor);
             leaderStation=Bind(group,"LeaderStation");Type station=leaderStation.ValueType;
             stationUnit=Bind(station,"UnitObject");
@@ -156,7 +161,22 @@ public sealed partial class NativeSurfaceNavigation
         public bool Following(object station)=>!(bool)independentValue.Read(independent.Read(station))!;
         public void Maneuver(object group,object actor)=>actIndependently.Invoke(group,new[]{actor});
         public void Return(object group,object actor)=>returnToStation.Invoke(group,new[]{actor,(object)false});
-        public double? MaximumSpeed(object actor)=>NativePlayerObservationSource.FiniteNumber(maximumSpeed.Read(actor));
+        public double? MaximumSpeed(object actor)
+        {
+            if (submarine.IsInstanceOfType(actor))
+            {
+                bool submerged=subSubmerged==null || subSubmergedValue==null ||
+                    (subSubmerged.Read(actor) is object state && Equals(subSubmergedValue.Read(state),true));
+                if (submerged && maximumSpeedSubmerged!=null &&
+                    NativePlayerObservationSource.FiniteNumber(maximumSpeedSubmerged.Read(actor)) is double subMax && subMax>0)
+                    return subMax;
+            }
+            else if (helicopter.IsInstanceOfType(actor) && helicopterMaxSpeed!=null &&
+                NativePlayerObservationSource.FiniteNumber(helicopterMaxSpeed.Read(actor)) is double heloMax && heloMax>0)
+                return heloMax;
+            return NativePlayerObservationSource.FiniteNumber(maximumSpeed.Read(actor));
+        }
+        private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
         public bool IsRelative(object task)=>task.GetType()==Relative || task.GetType()==RelativeToStation;
         public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)!;
 

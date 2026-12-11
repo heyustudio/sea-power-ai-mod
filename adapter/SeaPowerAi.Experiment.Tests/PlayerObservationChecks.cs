@@ -510,7 +510,8 @@ namespace SeaPower
         public GeoPosition _geoPosition {get {if (!Owned&&!AllowNonPlayerRead) {ForeignPositionReads++;throw new Exception("foreign pose");}return Position;}}
         public float _velocityInKnots=12;
         public UnityEngine.Vector3 _velocityVecInUnity;
-        public float MaxForwardSpeedInKnots=>32;
+        public virtual float MaxForwardSpeedInKnots=>32;
+        public virtual float MaxForwardSpeedSubmergedInKnots=>0;
         public SpeedState Speed {get;}=new SpeedState();
         public int _telegraph=2,_previousTelegraphSetting=2;
         public ObjectBaseParameters VP=>_obp;
@@ -608,12 +609,16 @@ namespace SeaPower
     {
         public SubmarineParameters SP {get;}=new SubmarineParameters();
         public BoolValue IsSubmerged {get;}=new BoolValue();
+        public float? SurfacedMaxSpeedKnots;
+        public float? SubmergedMaxSpeedKnots;
+        public override float MaxForwardSpeedInKnots=>SurfacedMaxSpeedKnots ?? base.MaxForwardSpeedInKnots;
+        public override float MaxForwardSpeedSubmergedInKnots=>SubmergedMaxSpeedKnots ?? base.MaxForwardSpeedSubmergedInKnots;
         public bool BelowPeriscopeDepth;
         public bool isBelowPeriscopeDepth()=>BelowPeriscopeDepth;
         public bool isSnorkelMastOut()=>SP._snorkelMast?.Raised==true;
         public void setPresetDepth(int preset,bool display) {}
     }
-    public sealed class SubmarineParameters {public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};public SnorkelMastSystem? _snorkelMast;public float _periscopeDepth=0.204107f;}
+    public sealed class SubmarineParameters {public float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};public float _surfaceCoefficient=1f;public SnorkelMastSystem? _snorkelMast;public float _periscopeDepth=0.204107f;}
     public sealed class SnorkelMastSystem
     {
         public bool Raised;
@@ -631,7 +636,13 @@ namespace SeaPower
         public AircraftHeightPresets Ap {get;}=new AircraftHeightPresets();
         public void setPresetHeight(int preset,bool display) {}
     }
-    public sealed class Helicopter : Aircraft {public AircraftHeightPresets _hp=new AircraftHeightPresets();}
+    public sealed class Helicopter : Aircraft
+    {
+        public AircraftHeightPresets _hp=new AircraftHeightPresets();
+        public float _maxSpeedSeaLevel;
+        public float? BaseMaxSpeedOverride;
+        public override float MaxForwardSpeedInKnots=>BaseMaxSpeedOverride ?? base.MaxForwardSpeedInKnots;
+    }
     public sealed class VirtualAircraftRecovery {public bool Available {get;set;} public bool HasDestination {get;set;}}
     public sealed class Station
     {

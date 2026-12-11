@@ -19,7 +19,7 @@ public sealed class NativePlatformControls
     private readonly MethodInfo deployConditions;
     private readonly MethodInfo? towedSpeedOk,towedAltOk,tooShallow,surfacedSub,subNearBottom,subBelowPeriscope,envExists;
     private readonly PropertyInfo? envInstance,envSeaState;
-    private readonly Member? isSubMast,associatedTargets,subParameters,subTelegraphSpeeds,subSubmerged,subSubmergedValue;
+    private readonly Member? isSubMast,associatedTargets,subParameters,subTelegraphSpeeds,subSurfaceCoefficient,subSubmerged,subSubmergedValue;
     private readonly Member sideWeapons,weaponLauncher,weaponLaunched;
     private readonly Member? weaponOnWire,weaponCanCutWire,weaponAmmo,torpSpeedSettings,torpCanControlDepth,torpHasWireSpeed;
     private readonly MethodInfo? weaponInstanceId,weaponCommandCutWire,torpOrderWireDepth,torpSetWireSpeed;
@@ -70,7 +70,11 @@ public sealed class NativePlatformControls
         submarine=game.GetType("SeaPower.Submarine",true)!;
         aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
         subParameters=TryBind(submarine,"SP");
-        if (subParameters!=null) subTelegraphSpeeds=TryBind(subParameters.ValueType,"_telegraphVelocities");
+        if (subParameters!=null)
+        {
+            subTelegraphSpeeds=TryBind(subParameters.ValueType,"_telegraphVelocities");
+            subSurfaceCoefficient=TryBind(subParameters.ValueType,"_surfaceCoefficient");
+        }
         subSubmerged=TryBind(submarine,"IsSubmerged");
         if (subSubmerged!=null) subSubmergedValue=TryBind(subSubmerged.ValueType,"Value");
         subBelowPeriscope=submarine.GetMethod("isBelowPeriscopeDepth",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null);
@@ -448,15 +452,23 @@ public sealed class NativePlatformControls
             {
                 // Surface and submarine alignment/collision exit restores the native telegraph, not a
                 // prior Knots request. Preserve the same intent as a normal order.
+                object? sp=source.IsSurfaceShip(actor) ? null : subParameters?.Read(actor);
                 var table=source.IsSurfaceShip(actor) ? telegraphSpeeds.Read(vesselParameters.Read(actor)) as float[] :
-                    subParameters!=null && subTelegraphSpeeds!=null && subParameters.Read(actor) is object sp ? subTelegraphSpeeds.Read(sp) as float[] : null;
+                    sp!=null && subTelegraphSpeeds!=null ? subTelegraphSpeeds.Read(sp) as float[] : null;
                 if (source.IsSurfaceShip(actor) && (table==null || table.Length<2 || table.Length>32)) {reason="native_telegraph_unavailable";return false;}
                 if (table!=null && table.Length>=2 && table.Length<=32)
                 {
+                    double scale=1;
+                    if (!source.IsSurfaceShip(actor) && sp!=null && subSurfaceCoefficient!=null &&
+                        subSubmerged!=null && subSubmergedValue!=null && subSubmerged.Read(actor) is object subState &&
+                        Equals(subSubmergedValue.Read(subState),false) &&
+                        NativePlayerObservationSource.FiniteNumber(subSurfaceCoefficient.Read(sp)) is double coef && coef>0)
+                        scale=coef;
                     int nearest=0;double error=double.PositiveInfinity;
                     for (int i=0;i<table.Length;i++)
                     {
-                        double candidate=Math.Abs(table[i]-command.SpeedKnots!.Value);
+                        double entry=i>=1 ? table[i]*scale : table[i];
+                        double candidate=Math.Abs(entry-command.SpeedKnots!.Value);
                         if (candidate<error) {nearest=i;error=candidate;}
                     }
                     int step=nearest-1;
