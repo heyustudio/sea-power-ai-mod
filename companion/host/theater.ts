@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {BACKGROUND_CONTEXT as ctx,withCancel} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {isRetryableAssistantError} from '@earendil-works/pi-ai/utils/retry';
-import {Harness,createRegistry,defineTool,defineExtension,hook,GenerationTask,CompactionTask,AgentDoc,AssistantEntry,LiveDoc,configure,defineDoc,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
+import {Harness,createRegistry,defineTool,defineExtension,defineTask,hook,hookTask,GenerationTask,CompactionTask,AgentDoc,AssistantEntry,ToolResultEntry,LiveDoc,configure,defineDoc,type AfterToolsDecision,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
@@ -412,7 +412,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const lastAnswer=new Map<ConversationId,EntryId>();
   const reportedFailures=new Map<ConversationId,Set<Submission['id']>>();
   const queuedWarnings=new Map<ConversationId,symbol>();
-  const refusalAborted=new Set<ConversationId>();
+  const terminatedRefusalAnswers=new Set<EntryId>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,backoff?:{scheduled:boolean;hadTriggers:boolean;getClockGen:()=>number|undefined;getResetGen:()=>number|undefined}){
     let primary=submitted.id,previous='';
@@ -455,7 +455,6 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(final.status==='unanswered'&&final.reason==='superseded')return; // Replacement records both IDs; this is not a failed turn.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
       if(final.status!=='done'||final.type!=='input'){
-        if(refusalAborted.has(c.id))return;
         if(primary===submitted.id){
           const liveState=await harness.snapshot(LiveDoc,c.id,ctx).catch(()=>undefined);
           if(liveState?.runFailure?.inputs.includes(submitted.id))primary=liveState.runFailure.inputs[0];
@@ -465,6 +464,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
       lastAnswer.set(c.id,final.answer);
+      if(terminatedRefusalAnswers.delete(final.answer))return;
       const report=answer?.model?.at(-1);
       const completedCleanly=report?.role==='assistant'&&report.stopReason==='stop';
       if(c.id!==root.id&&playing(epoch)&&backoff){
@@ -854,7 +854,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }catch(error){missionEvents.restoreWaypointWakes(a.actor_id,prevWakes);throw error;}
   });}});
   function syncHandoffs(before:Assignment[],after:Assignment[],snap=live.snapshot){
-    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);lastUnitEventSeq.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);refusalAborted.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
+    for(const group of before)if(!after.some(g=>g.id===group.id)){clock.forget(group.id);pausedOrders.delete(group.id);cursors.delete(group.id);lastUnitEventSeq.delete(group.id);eventCursors.delete(group.id);reads.forget(group.id);turnReads.delete(group.id);lastAnswer.delete(group.id);reportedFailures.delete(group.id);forgetRequest(group.id);}
     publishOwnership(after,snap);
   }
   function publishOwnership(roster:Assignment[],snap=live.snapshot){
@@ -1072,31 +1072,28 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const watches=new Map<ConversationId,RequestWatch>();
   const episodes=new Map<ConversationId,{failures:number;delayed:boolean}>();
   function forgetRequest(id:ConversationId){const w=watches.get(id);if(w){clearTimeout(w.late);w.stop.abort();watches.delete(id);}episodes.delete(id);}
-  function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();turnReads.clear();refusalAborted.clear();}
+  function clearRequests(){for(const id of watches.keys())forgetRequest(id);episodes.clear();turnReads.clear();terminatedRefusalAnswers.clear();}
   const maxConsecutiveRefusalRounds=5;
   const refusalWarnRounds=3;
-  const requestHealth=defineExtension({name:'commander-request-health',hooks:[hook(GenerationTask,{
+  const stopRefusalLoop=defineTask<null,{phase:'stop'},AfterToolsDecision>({
+    name:'commander.stop_refusal_loop',
+    version:1,
+    initial:()=>({phase:'stop'}),
+    phases:{
+      stop:async(_task,runtime,context)=>{
+        await runtime.commit(async()=>({status:'terminal',outcome:{status:'completed',result:{terminate:true}}}),context);
+      },
+    },
+    abort:async(_task,runtime,context)=>{
+      await runtime.commit(async()=>({status:'terminal',outcome:{status:'aborted'}}),context);
+    },
+  });
+  const requestHealth=defineExtension({name:'commander-request-health',tasks:[stopRefusalLoop],hooks:[hook(GenerationTask,{
     beforeRequest:async({messages},api,context)=>{
       const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);if(!name||!playing(epoch))return;
       const tr=turnReads.get(id)??{counts:new Map(),readRounds:0,lastReadRound:0,anyReadRounds:0,lastAnyReadRound:0,roundId:0,refusalRounds:0};
-      const lastAssistant=messages.findLastIndex(m=>m.role==='assistant');
-      const recentToolResults=lastAssistant>=0?messages.slice(lastAssistant+1).filter(m=>m.role==='toolResult'):[];
-      if(recentToolResults.length>0){
-        if(recentToolResults.every(m=>m.isError===true))tr.refusalRounds++;
-        else tr.refusalRounds=0;
-      }else if(messages.at(-1)?.role==='user'){
-        tr.refusalRounds=0;
-      }
-      if(messages.at(-1)?.role==='user'){tr.counts.clear();tr.readRounds=0;tr.lastReadRound=0;tr.anyReadRounds=0;tr.lastAnyReadRound=0;}
+      if(messages.at(-1)?.role==='user'){tr.counts.clear();tr.readRounds=0;tr.lastReadRound=0;tr.anyReadRounds=0;tr.lastAnyReadRound=0;tr.refusalRounds=0;}
       tr.roundId++;turnReads.set(id,tr);
-      if(tr.refusalRounds>=maxConsecutiveRefusalRounds){
-        const rounds=tr.refusalRounds;
-        tr.refusalRounds=0;
-        refusalAborted.add(id);
-        record('agent_status',`Stopped after ${rounds} consecutive refused tool rounds; next review will resume on fresh state.`,{state:'refusal_limit_reached',refusal_rounds:rounds},name);
-        throw Error('Stopped after repeated tool refusals');
-      }
-      refusalAborted.delete(id);
       const s=fresh(),episode=episodes.get(id)??{failures:0,delayed:false};episodes.set(id,episode);
       const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
@@ -1105,7 +1102,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const sanitized=sanitizeHistoryMessages(messages);
       let base=sanitized??messages;
       let modified=sanitized!==undefined;
-      if(tr.refusalRounds>=refusalWarnRounds){
+      if(tr.refusalRounds>=refusalWarnRounds&&base.at(-1)?.role==='toolResult'){
         const lastErrIdx=base.findLastIndex(m=>m.role==='toolResult'&&m.isError===true);
         if(lastErrIdx>=0){
           const target=base[lastErrIdx];
@@ -1124,6 +1121,38 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const at=index<0?base.length:index;
       const overflow=pending.length>8?` (${pending.length} total; read_report for the full list)`:'';
       return {messages:[...base.slice(0,at),{role:'user',timestamp:Date.now(),content:`Your pending outbound messages${overflow}\n${JSON.stringify(pending.slice(0,8))}`},...base.slice(at)]};
+    },
+    afterTools:async(assistant,results,api,context)=>{
+      const id=api.conversationId,epoch=live.playEpoch,name=await requester(id);
+      if(!name||!playing(epoch)||!results.length)return;
+      let minId=results[0],maxId=results[0];
+      for(const entryId of results){if(entryId<minId)minId=entryId;if(entryId>maxId)maxId=entryId;}
+      const resultSet=new Set(results);
+      const roundResults:Array<{isError:boolean;toolName:string}>=[];
+      let cursor;
+      for(;;){
+        const page=await api.entries({minEntryId:minId,maxEntryId:maxId},64,cursor,context);
+        for(const entry of page.items){
+          if(!resultSet.has(entry.id)||entry.kind!==ToolResultEntry.kind||!entry.model)continue;
+          for(const m of entry.model)if(m.role==='toolResult')roundResults.push({isError:m.isError===true,toolName:m.toolName});
+        }
+        if(!page.next)break;
+        cursor=page.next;
+      }
+      if(!roundResults.length)return;
+      const tr=turnReads.get(id)??{counts:new Map(),readRounds:0,lastReadRound:0,anyReadRounds:0,lastAnyReadRound:0,roundId:0,refusalRounds:0};
+      const hadError=roundResults.some(r=>r.isError);
+      const hadNonReadSuccess=roundResults.some(r=>!r.isError&&!readOnlyTools.has(r.toolName));
+      if(hadNonReadSuccess)tr.refusalRounds=0;
+      else if(hadError)tr.refusalRounds++;
+      turnReads.set(id,tr);
+      if(tr.refusalRounds>=maxConsecutiveRefusalRounds){
+        const rounds=tr.refusalRounds;
+        tr.refusalRounds=0;
+        terminatedRefusalAnswers.add(assistant);
+        record('agent_status',`Stopped after ${rounds} consecutive refused tool rounds; next review will resume on fresh state.`,{state:'refusal_limit_reached',refusal_rounds:rounds},name);
+        return {tasks:[hookTask(stopRefusalLoop,null)]};
+      }
     },
     afterResponse:async(message,api,context)=>{
       const id=api.conversationId,w=watches.get(id),episode=episodes.get(id);if(!w||!episode)return;clearTimeout(w.late);

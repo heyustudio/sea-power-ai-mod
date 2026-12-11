@@ -138,8 +138,9 @@ export type ChatMessage={text?:string;packet?:StructuredPrompt;assignmentUnits?:
 export function chatMessage(row:Row,actorNames?:ReadonlyMap<string,string>,packet=structuredPrompt(row)):ChatMessage{
   if(packet)return {packet,assignmentUnits:packet.kind==='assignment'?packet.actors?.map(id=>packet.reportedNames?.get(id)??actorNames?.get(id)??id):undefined};
   const text=row.event==='agent_prompt'&&peerMessageKey(row)?receivedPeerText(row):row.text;
-  return {text:typeof text==='string'?text:undefined,
-    modelStatus:row.event==='agent_status'&&row.data?`Attempt ${row.data.attempt} · ${Math.round(row.data.wall_elapsed_ms/1000)} s elapsed · simulation ${Number(row.data.source_simulation_s).toFixed(1)} s at request`:undefined};
+  const timingStatus=row.event==='agent_status'&&row.data&&Number.isFinite(row.data.attempt)&&Number.isFinite(row.data.wall_elapsed_ms)&&Number.isFinite(row.data.source_simulation_s)
+    ?`Attempt ${row.data.attempt} · ${Math.round(row.data.wall_elapsed_ms/1000)} s elapsed · simulation ${Number(row.data.source_simulation_s).toFixed(1)} s at request`:undefined;
+  return {text:typeof text==='string'?text:undefined,modelStatus:timingStatus};
 }
 
 /** A partial is the latest public text for a submission, not another transcript entry. */

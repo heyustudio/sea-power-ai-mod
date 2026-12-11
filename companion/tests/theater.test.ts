@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {defaults} from './fixture-settings.ts';
+import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
@@ -483,20 +483,21 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('consecutive tool-refusal circuit breaker warns on round 3 and aborts runaway loops on round 5 without blocking later turns',{timeout:10_000},async()=>{
+test('consecutive tool-refusal circuit breaker warns on round 3 and terminates runaway loops on round 5 without blocking later turns',{timeout:10_000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-refusal-breaker-')),session='refusal-breaker';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
   live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',kind:1}]};
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model}]});models.setProvider(fake.provider);
   const seenContexts:string[]=[];
   let turn=0;
-  fake.setResponses(Array.from({length:10},()=>context=>{
+  fake.setResponses(Array.from({length:12},()=>context=>{
     const json=JSON.stringify(context.messages);
     seenContexts.push(json);
     if(json.includes('Fresh follow-up turn.'))return fauxAssistantMessage('Recovered cleanly.');
     turn++;
-    // Repeatedly send an invalid plan call (missing attack.target) to trigger schema/tool refusals every round.
-    return fauxAssistantMessage(fauxToolCall('plan',{actor_id:'A',legs:[{point:{latitude_deg:31,longitude_deg:16},attack:{weapon_id:'weapon-1'}}]}),{stopReason:'toolUse'});
+    const badPlan=fauxToolCall('plan',{actor_id:'A',legs:[{point:{latitude_deg:31,longitude_deg:16},attack:{weapon_id:'weapon-1'}}]});
+    // Mix a read_report with the failing plan on round 2 to prove read-only tools cannot reset the refusal streak.
+    return fauxAssistantMessage(turn===2?[fauxToolCall('read_report',{actor_ids:['A']}),badPlan]:[badPlan],{stopReason:'toolUse'});
   }));
   const until=async(match:(line:ChatLine)=>boolean)=>{
     for(let line=live.chat.find(match);!line;line=live.chat.find(match))await once(live,'chat');
@@ -505,13 +506,17 @@ test('consecutive tool-refusal circuit breaker warns on round 3 and aborts runaw
   try{
     await theater.send('Start broken loop.','broken-loop');
     await until(l=>l.event==='agent_status'&&l.data?.state==='refusal_limit_reached');
-    // 5 inference rounds ran (rounds 1..5); round 4 (after 3 failed rounds) saw the escalation hint; round 6 was aborted before hitting the model.
-    assert.equal(turn,5);
+    // Wait long enough that a broken breaker would have kept calling rounds 6..12.
+    await new Promise(r=>setTimeout(r,150));
+    assert.equal(turn,5,'circuit breaker must stop strictly after 5 consecutive refused rounds');
     assert.doesNotMatch(seenContexts[2],/Repeated refusal/);
     assert.match(seenContexts[3],/Repeated refusal \(3 consecutive failed rounds/);
     assert.match(seenContexts[4],/Repeated refusal \(4 consecutive failed rounds/);
-    assert.equal(live.chat.some(l=>l.event==='agent_failure'),false,'circuit breaker ends cleanly without cryptic abort failure');
-    // Verify inFlight is freed and a subsequent turn runs immediately.
+    assert.equal(live.chat.some(l=>l.event==='agent_failure'),false,'circuit breaker ends cleanly without agent_failure');
+    assert.equal(live.chat.some(l=>l.event==='agent_reply'),false,'terminated tool round does not emit empty agent_reply');
+    const statusRow=live.chat.find(l=>l.event==='agent_status'&&l.data?.state==='refusal_limit_reached')!;
+    assert.equal(chatMessage(statusRow).modelStatus,undefined,'non-timing agent_status does not format NaN modelStatus');
+    // Verify inFlight is freed and a subsequent turn runs cleanly with a fresh refusal counter.
     await theater.send('Fresh follow-up turn.','follow-up');
     await until(l=>l.event==='agent_reply'&&l.text==='Recovered cleanly.');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}

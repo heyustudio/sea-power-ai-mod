@@ -6,7 +6,8 @@ export {reportedContactPoint};
 export function missingTrackPointReason(s:Row,id:string,action:string){
   const c=s.contacts?.find((x:Row)=>x.track_id===id);
   if(!c)return `Track ${id} is no longer on the current plot (destroyed or lost); check recent_contact_events or current contacts instead of retrying ${action}.`;
-  return `Track ${id} is bearing-only with no current position estimate; localize it before ${action}.`;
+  if(c.location_kind===2||c.bearing_sector)return `Track ${id} is bearing-only with no current position estimate; localize it before ${action}.`;
+  return `Track ${id} has no current position estimate; localize it before ${action}.`;
 }
 
 export const knownAffiliations=['friendly','neutral','hostile'] as const;
