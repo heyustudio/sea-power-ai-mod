@@ -17,7 +17,7 @@ public sealed class NativeBattlefieldTelemetry
         leader,following,tolerance,order,orderValue,orderTarget,alignments,alignmentTarget,blastWeapon,reportedAltitude,reportedValue,reportedEstimate,
         machine,stateName,waypointPoint,deployed,deployedValue,waypointActor,waypointPosition,waypointTolerance,subWaypoints,actorPosition,actorPositionValue,
         threateningMissile,isAirUnit,aircraftInFlight,helicopterInFlight;
-    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,isLastWaypoint,waypointDistance;
+    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,toTrueHeading,isLastWaypoint,waypointDistance;
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
     private readonly NativeOwnDamage damage;
@@ -57,7 +57,9 @@ public sealed class NativeBattlefieldTelemetry
         blastWeapon=Bind(game.GetType("SeaPower.Blastzone",true)!,"_weapon");
         deployed=Bind(game.GetType("SeaPower.Bomb",true)!,"Deployed");deployedValue=Bind(deployed.ValueType,"Value");
         reportedAltitude=Bind(vehicle,"Altitude");reportedValue=Bind(Nullable.GetUnderlyingType(reportedAltitude.ValueType)!,"Value");reportedEstimate=Bind(reportedValue.ValueType,"Estimate");
-        toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
+        Type utils=game.GetType("SeaPower.Utils",true)!;
+        toFeet=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
+        toTrueHeading=utils.GetMethod("UnityYawToTrueHeading",new[]{typeof(float),position.ValueType}) ?? throw new MissingMethodException("native_heading_conversion");
         machine=Bind(actor,"StateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         route=Method(actor,"GetAllWaypointsGeoPositions",typeof(bool));waypointPoint=Bind(route.ReturnType.GetGenericArguments()[0],"Item1");
         signals=new PlayerPlotSignalReader(game,true);
@@ -77,7 +79,13 @@ public sealed class NativeBattlefieldTelemetry
     private static string? Display(object? text)=>text is string s && s.Length<=128 && ContractValidation.DisplayText(s) ? s : null;
     private string? Track(object? actor,object controlledSide)=>actor==null ? null : source.AdmittedTrackId(mapVehicle.Invoke(actor,new[]{controlledSide}));
     private string ShotId(object shot)=>"shot-"+Convert.ToString(instanceId.Invoke(shot,null),CultureInfo.InvariantCulture);
-    private double? Heading(object actor)=>Number(heading.Invoke(actor,null)) is double d ? (d%360+360)%360 : (double?)null;
+    public static double? NormalizeHeadingDegrees(object? value)=>Number(value) is double d ? (d%360+360)%360 : (double?)null;
+    public static double? TrueHeadingDegrees(object? rawYaw,object? fix,Func<float,object,object?> convert)
+        =>Number(rawYaw) is double yaw && fix!=null ? NormalizeHeadingDegrees(convert((float)yaw,fix)) : null;
+    private double? Heading(object actor,object? fix)
+        =>Number(heading.Invoke(actor,null)) is double yaw && fix!=null
+            ? NormalizeHeadingDegrees(toTrueHeading.Invoke(null,new object[]{(float)yaw,fix}))
+            : null;
 
     private string? StoreRelease(object data)=>StoreReleaseKind(ammoType.Read(data)?.ToString(),ammoSubtype.Read(data)?.ToString());
     public static string? StoreReleaseKind(string? type,string? subtype)=>StoreReleaseKind(type)??StoreReleaseKind(subtype);
@@ -97,7 +105,7 @@ public sealed class NativeBattlefieldTelemetry
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
             // Capability projection can already have advertised actions on this observation.
             var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());
-            state.HeightMetres=Number(height.Invoke(actor,null));state.HeadingDegrees=Heading(actor);
+            state.HeightMetres=Number(height.Invoke(actor,null));state.HeadingDegrees=Heading(actor,position.Read(actor));
             damage.Read(actor,state);
             if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter)
             {
@@ -167,11 +175,12 @@ public sealed class NativeBattlefieldTelemetry
                 string? owner=source.OwnActorId(launcher.Read(shot));if (owner==null) continue;
                 object? data=ammo.Read(shot);if (data==null || StoreRelease(data)!=null) continue;
                 object? target=currentTarget.Invoke(shot,null);
+                object? fix=position.Read(shot);
                 inFlight.Add(new OwnWeaponInFlight {ShotId=ShotId(shot),LauncherId=owner,Name=Display(name.Read(data)) ?? "Unknown weapon",
                     WeaponType=Display(kind.Read(data)) ?? "Unknown",WeaponDomain=objectType.Read(shot)?.ToString() switch {
                         "Missile" or "ASROC"=>"missile", "Torpedo"=>"torpedo", _=>"unknown"},
-                    TargetTrackId=Track(target,side),Position=position.Read(shot) is object fix ? source.Point(fix) : null,
-                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot),HeightMetres=Number(height.Invoke(shot,null))});
+                    TargetTrackId=Track(target,side),Position=fix!=null ? source.Point(fix) : null,
+                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot,fix),HeightMetres=Number(height.Invoke(shot,null))});
             }
         observation.OwnWeaponsInFlight=inFlight.ToArray();observation.BattlefieldEvents=events.ToArray();
         observation.BattlefieldEventsDegraded=eventHookFault;

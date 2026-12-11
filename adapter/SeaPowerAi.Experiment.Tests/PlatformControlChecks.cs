@@ -28,6 +28,11 @@ public static class PlatformControlChecks
             NativeBattlefieldTelemetry.ThreatAlertKind(true,targetIsAircraft:false,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_missile_inbound" &&
             NativeBattlefieldTelemetry.ThreatAlertKind(false,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_under_fire",
             "aircraft missile alerts distinguish surface-launched SAMs from air-launched or unattributed missiles");
+        Check(Math.Abs(NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,new SeaPower.GeoPosition(35.15,35.42),(yaw,_)=>yaw+36.68f)!.Value-23.21)<.01 &&
+            Math.Abs(NativeBattlefieldTelemetry.TrueHeadingDegrees(10f,new SeaPower.GeoPosition(35.15,35.42),(yaw,_)=>yaw-30f)!.Value-340)<.01 &&
+            NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,null,(yaw,_)=>yaw+36.68f)==null &&
+            NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,new SeaPower.GeoPosition(35.15,35.42),(_,_)=>float.NaN)==null,
+            "telemetry heading conversion maps Unity grid yaw to normalized true heading and rejects missing positions or non-finite values");
         var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
         var sensor=new SeaPower.SensorSystem();ship._obp._sensorSystems.Add(sensor);
         ship.AmmunitionNameToAmmunitionDictionary.Add("authored-air",new SeaPower.Ammunition { _ap=new SeaPower.AmmunitionParameters {_targetType=SeaPower.Ammunition.Target.AAW}});

@@ -2,25 +2,27 @@ import { Gunzip, Unzip, UnzipInflate } from 'fflate';
 import { at, colors, type Plot } from './replay.ts';
 import {recorderDomain} from './ntds.ts';
 import {groundDisplacement} from './ground-motion.ts';
+import {HeadingCalibrator,correctLegacyHeading,type HeadingCorrection} from './heading-correction.ts';
 import type {MissionClock} from './mission-clock.ts';
 
 const rad=Math.PI/180;
 const unknownTrackLifetimeS=60;
 type State = {time:number; spawnedAt?:number; name?:string; callSign?:string; color?:string; type?:string; lon?:number; lat?:number; deleted?:boolean;
   fixTime?:number;heading?:number;speedKnots?:number;courseDeg?:number};
-export type Recording = {tracks: Map<string,State[]>; start:number; end:number; clock?:MissionClock};
+export type Recording = {tracks: Map<string,State[]>; start:number; end:number; clock?:MissionClock; headingCorrection?:HeadingCorrection};
 
 // Read the subset emitted by the game: sparse T updates, reference coordinates,
 // escaped property values and removals. Store per-object histories, not world copies.
 export async function readAcmi(blob: Blob): Promise<Recording> {
   const tracks = new Map<string,State[]>(); let time=0, start=Infinity,end=0, lon0=0,lat0=0,header=false;
   let pending='', continuation='', referenceTime=NaN, seaPower=false; const decoder=new TextDecoder();
+  const headingCalibrator=new HeadingCalibrator();
   function line(s:string) {
     s=continuation+s.replace(/\r$/,''); continuation='';
     if (s.endsWith('\\')) { continuation=s.slice(0,-1)+'\n'; return; }
     if (!header && s.trim()) { if (!/^FileType=text\/acmi\/tacview$/i.test(s.trim())) throw Error('Not a Tacview text recording.'); header=true;return; }
     if (s.startsWith('#')) { const n=Number(s.slice(1)); if (Number.isFinite(n)) {time=n;start=Math.min(start,time);end=Math.max(end,time);} return; }
-    if (s.startsWith('-')) {const history=tracks.get(s.slice(1)); if(history) history.push({time,deleted:true});return;}
+    if (s.startsWith('-')) {const id=s.slice(1);headingCalibrator.drop(id);const history=tracks.get(id); if(history) history.push({time,deleted:true});return;}
     const comma=s.indexOf(','); if(comma<1)return;
     const id=s.slice(0,comma);let history=tracks.get(id);const prev=history?.at(-1);
     const state:State=prev && !prev.deleted?{...prev,time}:{time,spawnedAt:time};let changed=false,fix=false;
@@ -55,6 +57,9 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
         state.speedKnots=distance/(time-prior.fixTime)*3600;state.courseDeg=distance>0?course:undefined;
       }
     }
+    if(seaPower&&changed&&state.lon!==undefined&&state.lat!==undefined&&state.heading!==undefined){
+      headingCalibrator.observe(id,time,state.lon,state.lat,state.heading,state.speedKnots);
+    }
     if(changed) {if(!history) tracks.set(id,history=[]);if(history.at(-1)?.time===time)history[history.length-1]=state;else history.push(state);}
   }
   function chunk(b:Uint8Array,final=false){
@@ -70,7 +75,8 @@ export async function readAcmi(blob: Blob): Promise<Recording> {
   const reader=blob.stream().getReader();try {for(;;){const {value,done}=await reader.read();if(done)break;feed(value,false);}feed(new Uint8Array(),true);}finally{reader.releaseLock();}
   if(!header||!tracks.size)throw Error('No supported ACMI tracks.');
   const clock=seaPower&&start===0&&Number.isFinite(referenceTime)?{zulu_at_zero_s:referenceTime}:undefined;
-  return {tracks,start:Number.isFinite(start)?start:0,end,clock};
+  const headingCorrection=seaPower?headingCalibrator.fit():undefined;
+  return {tracks,start:Number.isFinite(start)?start:0,end,clock,...(headingCorrection?{headingCorrection}:{})};
 }
 export function acmiPlot(recording:Recording,time:number):Plot[]{
   const out:Plot[]=[];if(time<recording.start||time>recording.end)return out;
@@ -84,6 +90,6 @@ export function acmiPlot(recording:Recording,time:number):Plot[]{
     const affiliation=({blue:'friendly',red:'hostile',green:'neutral'} as const)[s.color?.toLowerCase() as 'blue'|'red'|'green']??'unknown';
     const name=s.name?.trim()||undefined;
     out.push({id:`acmi:${id}`,identity:s.callSign??name,label:s.callSign||name||id,position:[s.lon,s.lat],kind:s.type||'Recorded object',domain,affiliation,color:dot?colors.unknown:colors[affiliation],marker:dot?'dot':undefined,
-      heading:s.heading,details:{...(name?{classLabel:name}:{}),speedKnots:s.speedKnots,courseDeg:s.courseDeg}});}
+      heading:correctLegacyHeading(s.heading,[s.lon,s.lat],recording.headingCorrection),details:{...(name?{classLabel:name}:{}),speedKnots:s.speedKnots,courseDeg:s.courseDeg}});}
   return out;
 }
