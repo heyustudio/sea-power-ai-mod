@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
-import {routeCommand} from '../host/native-route.ts';import {defaults} from './fixture-settings.ts';
+import {nativeWaypointOptions,routeCommand} from '../host/native-route.ts';import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 const actor='helo',link='link',weapon_id='fitted-buoy';
@@ -59,4 +59,28 @@ test('the commander observes deployment mode separately from planning individual
     assert.ok(reports[0].native_waypoint_options.sonobuoy_line&&reports[0].available_actions.includes('set_sonobuoy_mode'));
     live.close();await bridge.assertNoMoreCommandsAfterClose();
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('dip_sonar_line expands with sensible defaults (4 nmi, 120s) and advertises only on dipping-sonar helicopters',()=>{
+  const dipHelo={actor_id:actor,kind:4,formation_control:1,navigation:{availability:2},maximum_waypoints:1,
+    native_waypoint_sensors:['towed_sonar'],
+    platform_controls:{settings:[{setting_id:'sensor-tow-0',label:'AQS-13',value:'stowed',powered:false,choices:['deploy','retract']}]}};
+  const dipReport={navigation_scope:'unit',towed_arrays:{'sensor-tow-0':{choices:['deploy','retract']}}};
+  assert.equal(nativeWaypointOptions(dipHelo,dipReport).dip_sonar_line,true,'unit-scope dipping helo advertises dip_sonar_line');
+  assert.equal(nativeWaypointOptions({...dipHelo,kind:1},dipReport).dip_sonar_line,undefined,'surface ship does not advertise dip_sonar_line');
+  assert.equal(nativeWaypointOptions(dipHelo,{navigation_scope:'unit',towed_arrays:{}}).dip_sonar_line,undefined,'helo without deployable dipping sonar does not advertise dip_sonar_line');
+
+  const defaultLegs=routeCommand({own_units:[dipHelo],contacts:[]},{actor_id:actor,legs:[{dip_sonar_line:{start:p(0),end:p(0.1)}}]}).route_legs;
+  // 0.1 deg = 6 nmi; with default 4 nmi spacing -> start (0), 4 nmi, end (6 nmi) = 3 dip legs, each 120s.
+  assert.equal(defaultLegs.length,3);
+  for(const l of defaultLegs){assert.equal(l.towed_sonar,true);assert.equal(l.towed_duration_s,120);}
+  assert.deepEqual(defaultLegs[0].point,p(0));
+  assert.deepEqual(defaultLegs[2].point,p(0.1));
+
+  const customLegs=routeCommand({own_units:[dipHelo],contacts:[]},{actor_id:actor,legs:[{dip_sonar_line:{start:p(0),end:p(0.05),spacing_nmi:2,duration_s:180}}]}).route_legs;
+  assert.equal(customLegs.length,3);
+  assert.ok(customLegs.every(l=>l.towed_sonar===true&&l.towed_duration_s===180));
+
+  assert.throws(()=>routeCommand({own_units:[unit(4)],contacts:[]},{actor_id:actor,legs:[{dip_sonar_line:{start:p(0),end:p(0.05)}}]}),/dipping-sonar helicopter/);
+  assert.throws(()=>routeCommand({own_units:[dipHelo],contacts:[]},{actor_id:actor,legs:[{dip_sonar_line:{start:p(0),end:p(0.5),spacing_nmi:2}}]}),/Dipping sonar line exceeds the eight-leg/);
 });

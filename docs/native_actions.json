@@ -221,18 +221,18 @@
       "lifecycle": "No automatic deployment, speed changes or retries. Read native readiness and let the game apply constraints.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "bound", "submarine": "offline"}, "notes": "Per-device deploy/retract; reports powered and native deployment state independently with fitted speed bounds when available."}
     },
     {
-      "id": "set_towed_search_depth", "family": "sensors", "platforms": ["surface", "submarine"],
-      "arguments": {"actor_id": "owned_actor", "system_id": "owned_towed_array_or_explicit_unit_family", "mode": "advertised_search_depth_mode"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.TowedSonarsSetSearchDepth", "SeaPower.SensorSystem.get_SearchBelowLayer"], "notes": "The native family setter writes SearchBelowLayer on powered tow sensors. Turning it off disables the below-layer preference; it does not prove the device is above the layer."},
+      "id": "set_towed_search_depth", "family": "sensors", "platforms": ["surface", "submarine", "helicopter"],
+      "arguments": {"actor_id": "owned_actor", "system_id": "owned_towed_array", "search_depth": "above_layer|below_layer"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.TowedSonarsSetSearchDepth", "SeaPower.SensorSystem.get_SearchBelowLayer"], "notes": "Writes SearchBelowLayer on the exact towed/VDS/dipping SensorSystemSonar (depth-<id>) or atomically alongside deploy (deploy_above_layer/deploy_below_layer)."},
       "effect": "Request native towed sonar search-depth mode where fitted.", "observe": ["reported system mode", "deployed state"],
-      "lifecycle": "Not an arbitrary depth or a disclosure of thermal-layer truth.", "bridge": {"operations": [], "evidence": {}}
+      "lifecycle": "Not an arbitrary depth or a disclosure of thermal-layer truth.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline", "submarine": "offline"}}
     },
     {
       "id": "dip_sonar", "family": "sensors", "platforms": ["helicopter"],
-      "arguments": {"actor_id": "owned_actor", "destination": "point_ref"},
-      "native": {"evidence": "symbols", "members": ["SeaPower.ObjectBase.SetDipSonarAtWaypointTask", "SeaPower.TowedSystem.isDippingSonar"], "notes": "Waypoint-associated native actuator. Resolve return from dip, speed/altitude requirements and explicit task ownership rather than copying all surface tow behavior."},
-      "effect": "Request a stock dipping-sonar operation at a waypoint.", "observe": ["arrival/hover", "sonar state", "retraction/route continuation"],
-      "lifecycle": "Audit exact task cleanup and interference with recovery before exposing.", "bridge": {"operations": [], "evidence": {}}
+      "arguments": {"actor_id": "owned_actor", "start": "point_ref", "end": "point_ref", "spacing_nmi": "1|2|4|5|8|10 (default 4)", "duration_s": "positive_seconds (default 120)"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.SetDipSonarAtWaypointTask", "SeaPower.DipSonarLineState", "SeaPower.TowedSystem.isDippingSonar"], "notes": "Expands dip_sonar_line into native waypoints with towed_sonar: true and towed_duration_s (default 120s matching stock SetDipSonarAtWaypointTask)."},
+      "effect": "Request a stock dipping-sonar waypoint or spaced dip line.", "observe": ["arrival/hover", "sonar state", "retraction/route continuation"],
+      "lifecycle": "Uses standard commander waypoint ownership and cleanup.", "bridge": {"operations": ["plan"], "evidence": {"helicopter": "offline"}}
     },
     {
       "id": "set_submarine_mast", "family": "sensors", "platforms": ["submarine"],
@@ -403,15 +403,15 @@
     {
       "id": "set_towed_decoy", "family": "weapons", "platforms": ["surface", "submarine"],
       "arguments": {"actor_id": "owned_actor", "system_id": "fitted_towed_decoy", "state": "deploy|retract"},
-      "native": {"evidence": "symbols", "members": ["SeaPower.ObjectBase.get_IsTowedDecoyDeployed", "SeaPower.TowedSystem.getDecoySystem", "SeaPower.TowedSystem.deploySystem", "SeaPower.TowedSystem.retractSystem"], "notes": "Separate fitted-system variant, not an expendable launch or a towed sonar. Trace the stock device-specific setter before exposing it."},
-      "effect": "Request deployment or recovery of a compatible fitted decoy.", "observe": ["physical state", "deploy constraints"], "lifecycle": "No retract-by-reset or action against another unit's array.", "bridge": {"operations": [], "evidence": {}}
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBaseParameters._towedSystems", "SeaPower.TowedSystem._isDecoySystem", "SeaPower.TowedSystem._towedDecoy", "SeaPower.DecoySystem", "SeaPower.SensorSystem.Enable", "SeaPower.SensorSystem.Disable"], "notes": "Separate fitted-system variant (decoy-tow-N), not an expendable launch or a towed sonar. Matches stock ObjectSensorViewModel.ToggleTowedDecoy via DecoySystem.Enable/Disable with native towed deploy conditions."},
+      "effect": "Request deployment or recovery of a compatible fitted decoy.", "observe": ["physical state", "deploy constraints"], "lifecycle": "No retract-by-reset or action against another unit's array.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline"}}
     },
     {
-      "id": "control_wire_weapon", "family": "weapons", "platforms": ["submarine", "surface"],
-      "arguments": {"actor_id": "launch_platform", "weapon_in_flight_id": "exact_owned_on_wire_weapon", "setting": "advertised_wire_setting", "value": "advertised_wire_value"},
-      "native": {"evidence": "symbols", "members": ["SeaPower.Torpedo.SetWireSpeedSetting", "SeaPower.Torpedo.OrderWireDepth", "SeaPower.Submarine.CutAllTorpedoWires", "SeaPower.ObjectBase.OldestBreakableWeaponOnWire"], "notes": "Do not treat the automated TorpedoWireController as a player command path. Exact owned link control, including wire-cut scope, remains to audit; the multi-wire helper is not a one-weapon cancellation."},
-      "effect": "Request an explicitly supported stock wire setting or release of a still-connected owned weapon.", "observe": ["link ownership and lifetime", "acknowledged wire setting or cut"],
-      "lifecycle": "Do not steer from hidden target truth. Native physical wire protections and loss still apply.", "bridge": {"operations": [], "evidence": {}}
+      "id": "control_wire_weapon", "family": "weapons", "platforms": ["submarine"],
+      "arguments": {"actor_id": "launch_platform", "shot_id": "optional_exact_on_wire_shot_id", "depth_ft": "optional_depth_ft", "speed_knots": "optional_advertised_speed_knots", "cut_wire": "optional_boolean"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.Torpedo.SetWireSpeedSetting", "SeaPower.Torpedo.OrderWireDepth", "SeaPower.WeaponBase.CommandCutWire", "SeaPower.WeaponBase.get_CanCutWire", "SeaPower.Torpedo.get_CanControlDepthOverWire", "SeaPower.Torpedo.get_HasWireSpeedControl"], "notes": "Exposed exclusively to submarine commanders via control_wire_torpedo. Verifies launcher ownership and live _onWire state before invoking native depth, speed, or individual wire-cut methods."},
+      "effect": "Request an explicitly supported stock wire setting or release of a still-connected owned torpedo.", "observe": ["on_wire state", "wire_depth_ft", "wire_speed_index", "can_cut_wire"],
+      "lifecycle": "Do not steer from hidden target truth. Native physical wire protections and loss still apply.", "bridge": {"operations": ["set_setting"], "evidence": {"submarine": "offline"}}
     },
     {
       "id": "launch_aircraft", "family": "flight_deck", "platforms": ["surface", "installation"],

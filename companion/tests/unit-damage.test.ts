@@ -101,4 +101,10 @@ test('flight_deck_inoperable wakes Theater even on a non-leader, alerts on repai
   assert.match(theaterPolicy(),/contact_destroyed.*weapon_hit/);
   assert.match(taskPolicy('Strike','strike'),/contact_destroyed.*weapon_hit/);
   assert.match(theaterPolicy(),/flight_deck\.inoperable/);
+  assert.match(taskPolicy('SAG','fleet'),/sharp beam or course change.*dormant in a ship’s baffles.*wake-homing/);
+  assert.match(taskPolicy('SAG','fleet'),/set_towed_decoy.*acoustic torpedoes/);
+  assert.match(taskPolicy('Sub','submarine'),/MOSS decoy.*engage_point.*control_wire_torpedo/);
+  assert.doesNotMatch(taskPolicy('SAG','fleet'),/MOSS decoy/);
+  assert.doesNotMatch(taskPolicy('Strike','strike'),/dormant in a ship’s baffles|MOSS decoy/);
+  assert.doesNotMatch(theaterPolicy(),/dormant in a ship’s baffles|MOSS decoy/);
 });

@@ -557,6 +557,7 @@ namespace SeaPower
         public readonly System.Collections.Generic.List<SensorSystemRadar> _airSearchRadars=new System.Collections.Generic.List<SensorSystemRadar>();
         public readonly System.Collections.Generic.List<SensorSystemRadar> _surfaceSearchRadars=new System.Collections.Generic.List<SensorSystemRadar>();
         public readonly System.Collections.Generic.List<SensorSystem> _towedSonarSystems=new System.Collections.Generic.List<SensorSystem>();
+        public readonly System.Collections.Generic.List<TowedSystem> _towedSystems=new System.Collections.Generic.List<TowedSystem>();
         public readonly float[] _telegraphVelocities={-6,0,6.4f,12.8f,19.2f,25.6f,32};
     }
     public struct SpeedRequest {public float Value;public static SpeedRequest Knots(float v)=>new SpeedRequest {Value=v};}
@@ -580,12 +581,17 @@ namespace SeaPower
     {
         public readonly System.Collections.Generic.List<ObjectBase> _associatedTargets=new System.Collections.Generic.List<ObjectBase>();
         public TowedSystem? _parentTowedSystem;
-        public bool IsTowedSensor=>_parentTowedSystem!=null;
+        public BoolValue SearchBelowLayer {get;}=new BoolValue();
+        public virtual bool IsTowedSensor=>_parentTowedSystem!=null;
         public bool IsActiveSensor {get;set;}
         public void Enable(bool ui,bool group)
         {if (ui || group) throw new Exception("UI or group input");IsOn.Value=true;if (_parentTowedSystem!=null) _parentTowedSystem.TowedSystemState=TowedSystem.SystemState.Deploying;}
         public void Disable(bool group)
         {if (group) throw new Exception("group input");IsOn.Value=false;if (_parentTowedSystem!=null) _parentTowedSystem.TowedSystemState=TowedSystem.SystemState.Retracting;}
+    }
+    public sealed class DecoySystem : SensorSystem
+    {
+        public override bool IsTowedSensor=>false;
     }
     public sealed class SensorSystemSonar : SensorSystem {public Sonar _sonar=new Sonar();}
     public sealed class SensorSystemRadar : SensorSystem {}
@@ -595,10 +601,12 @@ namespace SeaPower
         public BoolValue IsActive {get;}=new BoolValue();
     }
     public sealed class SonarParameters {public bool _isActiveOnly;}
-    public sealed class TowedSystem
+    public sealed class TowedSystem : BaseSystem
     {
         public enum SystemState {Stowed,Deploying,Deployed,Retracting}
         public SystemState TowedSystemState {get;set;}
+        public bool _isDecoySystem;
+        public DecoySystem? _towedDecoy;
     }
     public sealed class SensorSystemECM : SensorSystem
     {
@@ -696,6 +704,10 @@ namespace SeaPower
         public bool GuidanceRequiresTarget;
         public string NativeLabel="Authored point missile";
         public string _displayedName=>NativeLabel;
+        public string _displayedType="Torpedo";
+        public readonly System.Collections.Generic.List<UnityEngine.Vector2> _torpedoSpeedSettings=new System.Collections.Generic.List<UnityEngine.Vector2>();
+        public float _maxSpeedOnWireInKnots;
+        public float _maxDepthUnity;
     }
     public static class Utils
     {
@@ -729,8 +741,25 @@ namespace SeaPower
     public class WeaponBase : ObjectBase
     {
         public bool _isLaunched;
+        public bool _onWire;
+        public bool CanCutWire=>!IsDestroyed && _onWire;
+        public void CommandCutWire(){if (CanCutWire) _onWire=false;}
         public ObjectBase? _launchPlatform,_currentIntendedTargetObject;
+        public ObjectBase? get_CurrentIntendedTargetObject()=>_currentIntendedTargetObject;
         public AmmunitionParameters _ap=new AmmunitionParameters();
+        public int InstanceIdValue=1001;
+        public int GetInstanceID()=>InstanceIdValue;
+    }
+    public sealed class WireIntValue {public int Value {get;set;}}
+    public sealed class Torpedo : WeaponBase
+    {
+        public bool WireDepthAllowed;
+        public bool CanControlDepthOverWire=>_onWire && WireDepthAllowed;
+        public bool HasWireSpeedControl=>_ap._torpedoSpeedSettings.Count>0;
+        public FloatValue OrderedWireDepthFeet {get;}=new FloatValue();
+        public WireIntValue SpeedSetting {get;}=new WireIntValue();
+        public void OrderWireDepth(float depthInFeet){if (CanControlDepthOverWire) OrderedWireDepthFeet.Value=depthInFeet;}
+        public void SetWireSpeedSetting(int index){if (_onWire && index>=0 && index<_ap._torpedoSpeedSettings.Count) SpeedSetting.Value=index;}
     }
     public sealed class Missile : WeaponBase {}
 }

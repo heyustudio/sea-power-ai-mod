@@ -189,6 +189,14 @@ public sealed class OwnWeaponInFlight : StrictMessage
     [DataMember(Name="speed_knots",EmitDefaultValue=false)] public double? SpeedKnots {get;set;}
     [DataMember(Name="heading_deg",EmitDefaultValue=false)] public double? HeadingDegrees {get;set;}
     [DataMember(Name="height_m",EmitDefaultValue=false)] public double? HeightMetres {get;set;}
+    [DataMember(Name="on_wire",EmitDefaultValue=false)] public bool? OnWire {get;set;}
+    [DataMember(Name="can_cut_wire",EmitDefaultValue=false)] public bool? CanCutWire {get;set;}
+    [DataMember(Name="can_control_wire_depth",EmitDefaultValue=false)] public bool? CanControlWireDepth {get;set;}
+    [DataMember(Name="wire_depth_ft",EmitDefaultValue=false)] public double? WireDepthFeet {get;set;}
+    [DataMember(Name="wire_max_depth_ft",EmitDefaultValue=false)] public double? WireMaxDepthFeet {get;set;}
+    [DataMember(Name="wire_speed_index",EmitDefaultValue=false)] public int? WireSpeedIndex {get;set;}
+    [DataMember(Name="wire_speed_options_knots",EmitDefaultValue=false)] public double[]? WireSpeedOptionsKnots {get;set;}
+    [DataMember(Name="wire_max_speed_knots",EmitDefaultValue=false)] public double? WireMaxSpeedKnots {get;set;}
 }
 
 [DataContract]

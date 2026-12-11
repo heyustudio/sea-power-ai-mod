@@ -9,7 +9,7 @@ import {Harness,createRegistry,defineTool,defineExtension,hook,GenerationTask,Co
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
-import {obj,str,num,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
+import {obj,str,num,bool,arr,opt,oneOf,lit,union} from '@earendil-works/pi-schema';
 import {verticalReport} from './vertical.ts';
 import {formationReport,movementScope,ownerOf,formationMembers,requireWholeFormations,formationConflicts,formationToolArgs,inspectFormation,validateFormationInput} from './formation.ts';
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
@@ -21,7 +21,7 @@ import {distanceNmi,point,pointRef,validPoint} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
-import {towedArrayReport,arrayActions} from './towed-array.ts';
+import {towedArrayReport,towedDecoyReport,arrayActions,towedSearchDepths} from './towed-array.ts';
 import {deckReport,flightDeckToolArgs,takeoffReports,validateFlightDeckInput} from './deck.ts';
 import {activeVisualIdentifyReport,canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations,reportedAffiliation,reportedContactPoint} from './contacts.ts';
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
@@ -60,6 +60,8 @@ const landingBatchMaxSimS=300;
 const commandCreditWaitMs=12_000;
 const eventThreatRadiusNmi=25;
 const eventOrdnanceRadiusNmi=60;
+const eventDormantTorpedoRadiusNmi=4;
+const eventDormantTorpedoAgeS=180;
 const unitEventKinds=new Set(['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered']);
 
 /** Hold takeoff-only wakes while another air peer in the same native formation is still launching on deck. */
@@ -153,17 +155,19 @@ function compactEventUnit(full:Row,baseline?:Row):Row{
       if(Object.keys(compact).length||Object.keys(baseWeapons).length)out.weapons=compact;
       continue;
     }
-    if(key==='towed_arrays'&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline.towed_arrays&&typeof baseline.towed_arrays==='object'){
-      const baseMap=baseline.towed_arrays as Record<string,Row>;
+    if((key==='towed_arrays'||key==='towed_decoys')&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
+      const baseMap=baseline[key] as Record<string,Row>;
       const compact:Record<string,Row>={};
       for(const [sid,entry] of Object.entries(value as Record<string,Row>)){
         const prev=baseMap[sid];
         if(prev&&entry.label===prev.label&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)&&
-          entry.minimum_deploy_knots===prev.minimum_deploy_knots&&entry.maximum_deploy_knots===prev.maximum_deploy_knots){
-          compact[sid]={observed_deployment:entry.observed_deployment,...(entry.powered!=null?{powered:entry.powered}:{})};
+          entry.minimum_deploy_knots===prev.minimum_deploy_knots&&entry.maximum_deploy_knots===prev.maximum_deploy_knots&&
+          JSON.stringify(entry.search_depth_choices)===JSON.stringify(prev.search_depth_choices)){
+          compact[sid]={observed_deployment:entry.observed_deployment,...(entry.powered!=null?{powered:entry.powered}:{}),
+            ...(entry.observed_search_depth!==undefined?{observed_search_depth:entry.observed_search_depth}:{})};
         }else compact[sid]=entry;
       }
-      if(Object.keys(compact).length||Object.keys(baseMap).length)out.towed_arrays=compact;
+      if(Object.keys(compact).length||Object.keys(baseMap).length)out[key]=compact;
       continue;
     }
     if((sensorPowerMapKeys as readonly string[]).includes(key)&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
@@ -206,7 +210,8 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('set_emcon',{description:'on silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; off clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON).'}),state:oneOf(emconStates)}),obj({op:lit('set_submarine_mast'),action:oneOf(snorkelActions)}),
   obj({op:lit('set_sensor_power',{description:'Toggle sensor group or device power. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),setting_id:reportedId('Setting ID from this unit’s sensor_power.'),state:oneOf(powerStates)}),obj({op:lit('set_radar_role',{description:'Toggle air- or surface-search radars. Enabling clears EMCON; submerged submarine masts require periscope depth and Sea State <= 5.'}),role:oneOf(radarRoles),state:oneOf(powerStates)}),
   obj({op:lit('set_sonar_mode'),setting_id:reportedId('Setting ID from this unit’s sonar_modes.'),mode:oneOf(sonarModes,{description:'Use this setting’s choices (on/off for the active-sonar group; active/passive for a device).'})}),
-  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:oneOf(arrayActions,{description:'Physical deploy/retract within reported deploy speed, altitude, and water-depth bounds.'})}),
+  obj({op:lit('set_towed_array'),system_id:reportedId('System ID from this unit’s towed_arrays.'),state:opt(oneOf(arrayActions,{description:'Physical deploy/retract within reported deploy speed, altitude, and water-depth bounds.'})),search_depth:opt(oneOf(towedSearchDepths,{description:'Optional towed/VDS/dipping sonar layer depth (above_layer or below_layer). May be set alone or together with state: "deploy".'}))}),
+  obj({op:lit('set_towed_decoy'),system_id:reportedId('System ID from this unit’s towed_decoys.'),state:oneOf(arrayActions,{description:'Deploy or retract a fitted towed torpedo decoy within reported deploy speed and water-depth bounds. Deploying clears EMCON; EMCON on retracts it.'})}),
   obj({op:lit('set_sonobuoy_mode',{description:'Aircraft-wide depth mode for future sonobuoy drops.'}),mode:oneOf(sonobuoyModes)}),
   ...weaponActions,
   ...movementActions,
@@ -214,15 +219,31 @@ export const actToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; cancel active visual_identify and return_to_base orders; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
   obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall (preserves weapons posture; independent members may continue).'})}),
 ])});
+export const controlWireTorpedoToolArgs=obj({...unitArgs,
+  shot_id:opt(reportedId('On-wire torpedo shot_id from own_weapons_in_flight. Optional when actor_id has exactly one active on-wire torpedo.')),
+  depth_ft:opt(num({minimum:0,maximum:10000,description:'Optional ordered run/search depth in feet (requires can_control_wire_depth: true).'})),
+  speed_knots:opt(num({exclusiveMinimum:0,description:'Optional speed in knots from wire_speed_options_knots (speeds above wire_max_speed_knots break the wire).'})),
+  cut_wire:opt(bool({description:'Optional: true cuts the guidance wire (e.g., before going flank speed to evade).'})),
+});
 export function validateActInput(args:Row){
   if(args.action?.op==='jam'&&(args.action.track_id!==undefined)===(args.action.destination!==undefined))
     throw Error('Provide either track_id or destination for jam, not both');
+  if(args.action?.op==='set_towed_array'){
+    if(args.action.state===undefined&&args.action.search_depth===undefined)
+      throw Error('Provide state and/or search_depth for set_towed_array');
+    if(args.action.state==='retract'&&args.action.search_depth!==undefined)
+      throw Error('Cannot combine state: "retract" with search_depth');
+  }
+}
+export function validateWireTorpedoInput(args:Row){
+  if(args.depth_ft===undefined&&args.speed_knots===undefined&&args.cut_wire!==true)
+    throw Error('Provide at least one of depth_ft, speed_knots, or cut_wire: true');
 }
 function availableActions(u:Row,r:Row){
-  const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length);
+  const choices=(entries?:Row)=>Object.values(entries??{}).some((v:Row)=>v.choices?.length||v.search_depth_choices?.length);
   const stores=u.surface_weapons,canEngage=stores?.known&&stores.remaining_request_budget>0&&u.engage_contact?.availability===2;
   const usableWeapon=(w:Row)=>w.ready_to_launch!==false&&(w.available_rounds==null||w.available_rounds>0)&&w.weapon_type!=='Chaff'&&w.weapon_type!=='Noisemaker';
-  const hasTrackWeapon=canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.weapon_type!=='Sonobuoy');
+  const hasTrackWeapon=canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.weapon_type!=='Sonobuoy'&&w.weapon_type!=='MOSS');
   const releasable=u.cancel_own_task?.availability===2&&u.owned_tasks_known;
   const hasTask=(...kinds:number[])=>releasable&&u.owned_tasks?.some((t:Row)=>kinds.includes(t.kind));
   const leader=r.formation.role==='leader',native=u.tactical_state?.native_actions;
@@ -230,7 +251,7 @@ function availableActions(u:Row,r:Row){
     [r.speed_scope,'set_unit_speed'],[r.navigation_scope||u.native_route?.length,'plan'],[canOrderRefuel(u),'refuel'],
     [r.formation?.can_return_to_station,'return_to_station'],[r.can_return_to_base,'return_to_base'],[r.can_cancel_rtb,'cancel_rtb'],[r.vertical_presets,'set_vertical_preset'],
     [r.can_set_silent_running,'silent_running'],[r.can_set_doctrine,'set_doctrine'],[r.emcon_choices?.length,'set_emcon'],[r.snorkel_choices?.length,'set_submarine_mast'],
-    [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],
+    [choices(r.sensor_power),'set_sensor_power'],[choices(r.radar_roles),'set_radar_role'],[choices(r.sonar_modes),'set_sonar_mode'],[choices(r.towed_arrays),'set_towed_array'],[choices(r.towed_decoys),'set_towed_decoy'],
     [r.sonobuoy_mode_choices?.length,'set_sonobuoy_mode'],
     [r.can_radio_identify,'radio_identify'],[r.can_visual_identify,'visual_identify'],[r.can_cancel_action,'cancel_action'],[r.can_jam,'jam'],
     [hasTrackWeapon,'attack_track'],[hasTrackWeapon,'engage_track'],[canEngage&&stores.entries.some((w:Row)=>usableWeapon(w)&&w.accepts_point),'engage_point'],
@@ -285,7 +306,7 @@ function fallbackWaypoints(unit:Row){
 }
 function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckSummaryOnly:boolean){
   const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row,i:number)=>{const {task_id,...rest}=reportedReceipt(t);return [typeof task_id==='string'&&task_id?task_id:String(i),rest];})):undefined;
-  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
+  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),...towedDecoyReport(u),can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
     ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
       fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
       ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),
@@ -602,10 +623,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     }
     const includeThreats=activeUnitList.length>0||triggers.some(isThreatWarning);
     if(includeThreats){
+      const vesselPoints=activeUnitList.filter(u=>(u.kind===1||u.kind===2)&&validPoint(u.position)).map(u=>u.position);
       for(const c of s.contacts??[]){
-        if(reportedAffiliation(c)!=='hostile'||c.details?.track_state===2||c.details?.track_state===3)continue;
+        if(reportedAffiliation(c)!=='hostile'||c.details?.track_state===3)continue;
         const type=c.details?.reported_type;
         const pt=reportedContactPoint(c);
+        if(c.details?.track_state===2){
+          if(type==='torpedo'&&pt&&vesselPoints.length&&typeof c.age_sim_s==='number'&&Number.isFinite(c.age_sim_s)&&c.age_sim_s>=0&&c.age_sim_s<=eventDormantTorpedoAgeS&&
+            vesselPoints.some(up=>distanceNmi(up,pt)<=eventDormantTorpedoRadiusNmi))trackIds.add(c.track_id);
+          continue;
+        }
         if(type==='missile'||type==='torpedo'){
           if(!unitPoints.length||!pt||unitPoints.some(up=>distanceNmi(up,pt)<=eventOrdnanceRadiusNmi))trackIds.add(c.track_id);
         }else if(unitPoints.length&&pt&&unitPoints.some(up=>distanceNmi(up,pt)<=eventThreatRadiusNmi)){
@@ -942,14 +969,43 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         case 'set_sensor_power':return live.setSensorPower(session,actor_id,action.setting_id,action.state,name,linkId);
         case 'set_radar_role':return live.setRadarRole(session,actor_id,action.role,action.state,name,linkId);
         case 'set_sonar_mode':return live.setSonarMode(session,actor_id,action.setting_id,action.mode,name,linkId);
-        case 'set_towed_array':return live.setTowedArray(session,actor_id,action.system_id,action.state,name,linkId);
+        case 'set_towed_array':return live.setTowedArray(session,actor_id,action.system_id,action.state,action.search_depth,name,linkId);
+        case 'set_towed_decoy':return live.setTowedDecoy(session,actor_id,action.system_id,action.state,name,linkId);
         case 'set_sonobuoy_mode':return live.setSonobuoyMode(session,actor_id,action.mode,name,linkId);
         case 'attack_track':case 'engage_track':case 'engage_point':case 'deploy_store':return live.issueNativeOrder(session,action,name,linkId);
       }
       throw Error('Unsupported immediate action');
     },op==='radio_identify'?radioResult:undefined);
   }});
+  const controlWireTorpedo=defineTool({name:'control_wire_torpedo',description:'Control a submarine’s active on-wire torpedo or MOSS decoy (listed in own_weapons_in_flight with on_wire: true): adjust depth_ft, select speed_knots from wire_speed_options_knots, or set cut_wire: true before flank evasion. Omit shot_id when the unit has only one on-wire weapon.',
+    parameters:controlWireTorpedoToolArgs,replay:'unsafe',execute:async(a,api)=>{
+      const epoch=live.playEpoch;
+      try{validateWireTorpedoInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'control_wire_torpedo',a,error);throw error;}
+      return assignedOrder(api.conversationId,'control_wire_torpedo',a,(name,linkId)=>{
+        const snap=fresh(),onWire=(snap.own_weapons_in_flight??[]).filter((w:Row)=>w.launcher_id===a.actor_id&&w.on_wire===true);
+        const torp=a.shot_id?onWire.find((w:Row)=>w.shot_id===a.shot_id):onWire.length===1?onWire[0]:undefined;
+        if(!torp){
+          if(a.shot_id)throw Error('No active on-wire torpedo matching shot_id for this unit');
+          if(onWire.length===0)throw Error('No active on-wire torpedo launched by this unit');
+          throw Error(`Multiple on-wire torpedoes active (${onWire.map((w:Row)=>w.shot_id).join(', ')}); specify shot_id`);
+        }
+        let wire_speed_index:number|undefined;
+        if(a.speed_knots!==undefined){
+          const opts:number[]=Array.isArray(torp.wire_speed_options_knots)?torp.wire_speed_options_knots:[];
+          if(!opts.length)throw Error('Wire speed control is unavailable for this torpedo');
+          let best=-1,bestDiff=Infinity;
+          for(let i=0;i<opts.length;i++){const d=Math.abs(opts[i]-a.speed_knots);if(d<bestDiff){bestDiff=d;best=i;}}
+          if(best<0||bestDiff>2)throw Error(`Unsupported wire speed ${a.speed_knots} kt; advertised options: ${opts.join(', ')} kt`);
+          wire_speed_index=best;
+        }
+        return live.controlWireTorpedo(session,a.actor_id,{shot_id:torp.shot_id,
+          ...(a.depth_ft!==undefined?{wire_depth_ft:a.depth_ft}:{}),
+          ...(wire_speed_index!==undefined?{wire_speed_index}:{}),
+          ...(a.cut_wire===true?{cut_wire:true}:{})},name,linkId);
+      });
+    }});
   const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,markContact]});registry.install(groupTools);
+  const submarineTools=defineExtension({name:'submarine-control',tools:[controlWireTorpedo]});registry.install(submarineTools);
   const sandbox=new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=createCodemodeExtension({sandbox,models:false});registry.install(code);
   const requester=async(id:ConversationId)=>{
@@ -1078,6 +1134,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   });registry.install(delegation);
   const taskTools=defineExtension({name:'task-control',tools:[giveBack,taskMessage]});registry.install(taskTools);
   const taskExtensions=[readTools,groupTools,taskTools,delegation,contextRecovery,briefingAttachments,requestHealth];
+  const extensionsForTask=(r:TaskRole)=>r==='submarine'?[...taskExtensions,submarineTools]:taskExtensions;
   const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{
@@ -1101,7 +1158,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const id=actors.length?(prev?.id??(await tx.createConversation({ownership:{kind:'ownerless'}})).id):undefined;
           const taskRole=prevRole??args.role??(actors.length>0&&actors.every(id=>snap.own_units.find((u:Row)=>u.actor_id===id)?.kind===2)?'submarine':'fleet');
           const target=id===undefined?undefined:{id,name:args.name,role:taskRole,actors,order};
-          if(target&&!prev)await configure(tx,target.id,{...role(taskRole,taskInstructions(target.name,taskRole)),extensions:taskExtensions});
+          if(target&&!prev)await configure(tx,target.id,{...role(taskRole,taskInstructions(target.name,taskRole)),extensions:extensionsForTask(taskRole)});
           requirePlay(epoch);if(target)after.push(target);state.items=after;
           return {before,after,target,prevRole,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
         const g=change.target;
@@ -1317,7 +1374,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       for(const a of (await tx.doc(assignments,root.id)).items){
         const taskRole=assignmentRole(a);
         conversationRoles.set(a.id,taskRole);
-        await configure(tx,a.id,{...role(taskRole,taskInstructions(a.name,taskRole)),extensions:taskExtensions,modelTools:null});
+        await configure(tx,a.id,{...role(taskRole,taskInstructions(a.name,taskRole)),extensions:extensionsForTask(taskRole),modelTools:null});
       }
       await restoreAnalysisWorkers(tx,analysisAgent());
     },ctx);

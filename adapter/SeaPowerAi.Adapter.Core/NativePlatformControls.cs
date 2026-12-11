@@ -15,15 +15,19 @@ public sealed class NativePlatformControls
     private const float TowedDeploySpeedToKnots=130.6266f;
     private readonly NativePlayerObservationSource source;
     private readonly Member parameters,sensors,speed,commandSpeed,maximumSpeed,emcon,on,label,text,boolValue,weaponStatus,vesselParameters,telegraphSpeeds,previousTelegraph;
-    private readonly Member controllable,hasControl,destroyed,towedSonars,isTowed,parentTowed,towedState,minimumDeploySpeed,maximumDeploySpeed;
+    private readonly Member controllable,hasControl,destroyed,towedSonars,towedSystems,isDecoySystem,towedDecoy,isTowed,parentTowed,towedState,minimumDeploySpeed,maximumDeploySpeed,searchBelowLayer;
     private readonly MethodInfo deployConditions;
     private readonly MethodInfo? towedSpeedOk,towedAltOk,tooShallow,surfacedSub,subNearBottom,subBelowPeriscope,envExists;
     private readonly PropertyInfo? envInstance,envSeaState;
     private readonly Member? isSubMast,associatedTargets,subParameters,subTelegraphSpeeds,subSubmerged,subSubmergedValue;
+    private readonly Member sideWeapons,weaponLauncher,weaponLaunched;
+    private readonly Member? weaponOnWire,weaponCanCutWire,weaponAmmo,torpSpeedSettings,torpCanControlDepth,torpHasWireSpeed;
+    private readonly MethodInfo? weaponInstanceId,weaponCommandCutWire,torpOrderWireDepth,torpSetWireSpeed;
     private readonly NativeSensorModes sensorModes;
     private readonly NativeRadarRoles radarRoles;
     private readonly MethodInfo knots,setSpeed,setTelegraph,setEmcon,enable,disable,setWeaponStatus,overrideRelation,readRelation;
-    private readonly Type landUnit,aircraft,helicopter,submarine;
+    private readonly Type landUnit,aircraft,helicopter,submarine,decoySystem,sonarSensor,weaponBase;
+    private readonly Type? torpedoType;
     private readonly Member aircraftInFlight,helicopterInFlight;
     private readonly Member visualSensors,ecmSystems,currentOrder,orderValue,orderType,orderTarget,contactTarget;
     private readonly ConstructorInfo makePoint,jamAtPoint;
@@ -41,8 +45,10 @@ public sealed class NativePlatformControls
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,request=game.GetType("SeaPower.SpeedRequest",true)!,sensor=game.GetType("SeaPower.SensorSystem",true)!,system=game.GetType("SeaPower.BaseSystem",true)!;
         parameters=Bind(actor,"_obp");sensors=Bind(parameters.ValueType,"_sensorSystems");
         controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
-        towedSonars=Bind(parameters.ValueType,"_towedSonarSystems");isTowed=Bind(sensor,"IsTowedSensor");parentTowed=Bind(sensor,"_parentTowedSystem");
-        towedState=Bind(parentTowed.ValueType,"TowedSystemState");
+        towedSonars=Bind(parameters.ValueType,"_towedSonarSystems");towedSystems=Bind(parameters.ValueType,"_towedSystems");
+        isTowed=Bind(sensor,"IsTowedSensor");parentTowed=Bind(sensor,"_parentTowedSystem");searchBelowLayer=Bind(sensor,"SearchBelowLayer");
+        towedState=Bind(parentTowed.ValueType,"TowedSystemState");isDecoySystem=Bind(parentTowed.ValueType,"_isDecoySystem");towedDecoy=Bind(parentTowed.ValueType,"_towedDecoy");
+        decoySystem=game.GetType("SeaPower.DecoySystem",true)!;sonarSensor=game.GetType("SeaPower.SensorSystemSonar",true)!;
         deployConditions=system.GetMethod("getTowedSystemDeployConditions",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null)
             ?? throw new MissingMethodException("fitted_sensor_deploy_conditions");
         minimumDeploySpeed=Bind(deployConditions.ReturnType,"_minTowedSystemDeploySpeed");maximumDeploySpeed=Bind(deployConditions.ReturnType,"_maxTowedSystemDeploySpeed");
@@ -90,6 +96,18 @@ public sealed class NativePlatformControls
         pointTargeted=Bind(jammer,"_geoPositionTargeted");jamTarget=Bind(jammer,"_associatedTarget");
         currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
         Type plot=game.GetType("SeaPower.Vehicle",true)!,side=game.GetType("SeaPower.Taskforce",true)!;
+        sideWeapons=Bind(side,"_taskforceWeapons");
+        weaponBase=game.GetType("SeaPower.WeaponBase",true)!;
+        weaponLauncher=Bind(weaponBase,"_launchPlatform");weaponLaunched=Bind(weaponBase,"_isLaunched");
+        weaponOnWire=TryBind(weaponBase,"_onWire");weaponCanCutWire=TryBind(weaponBase,"CanCutWire");weaponAmmo=TryBind(weaponBase,"_ap");
+        weaponInstanceId=weaponBase.GetMethod("GetInstanceID",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null);
+        weaponCommandCutWire=weaponBase.GetMethod("CommandCutWire",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null);
+        torpedoType=game.GetType("SeaPower.Torpedo",false);
+        torpSpeedSettings=weaponAmmo!=null ? TryBind(weaponAmmo.ValueType,"_torpedoSpeedSettings") : null;
+        torpCanControlDepth=torpedoType!=null ? TryBind(torpedoType,"CanControlDepthOverWire") : null;
+        torpHasWireSpeed=torpedoType!=null ? TryBind(torpedoType,"HasWireSpeedControl") : null;
+        torpOrderWireDepth=torpedoType?.GetMethod("OrderWireDepth",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{typeof(float)},null);
+        torpSetWireSpeed=torpedoType?.GetMethod("SetWireSpeedSetting",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{typeof(int)},null);
         mapVehicle=actor.GetMethod("GetMapVehicle",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{side},null) ?? throw new MissingMethodException("native_map_vehicle");
         contactTarget=Bind(plot,"Object");identify=Enum.Parse(orderType.ValueType,"Identify");
         noOrder=Enum.Parse(orderType.ValueType,"None");
@@ -105,9 +123,40 @@ public sealed class NativePlatformControls
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
+    private bool IsTowedDeployment(object device)=>(bool)isTowed.Read(device)! || decoySystem.IsInstanceOfType(device);
+    private bool HasTowedSearchDepth(object device)=>(bool)isTowed.Read(device)! && sonarSensor.IsInstanceOfType(device);
+    private bool ApplyWireTorpedo(object actor,CommandEnvelope command,out string reason)
+    {
+        reason="wire_torpedo_unavailable";
+        if (source.ControlledSide is not object side || sideWeapons.Read(side) is not IList active || weaponInstanceId==null || weaponOnWire==null) return false;
+        object? shot=null;
+        foreach (object? item in active)
+        {
+            if (item==null || !weaponBase.IsInstanceOfType(item) || !(bool)weaponLaunched.Read(item)! || (bool)destroyed.Read(item)!) continue;
+            if (!ReferenceEquals(weaponLauncher.Read(item),actor)) continue;
+            if ("shot-"+Convert.ToString(weaponInstanceId.Invoke(item,null),CultureInfo.InvariantCulture)==command.ShotId) {shot=item;break;}
+        }
+        if (shot==null) {reason="wire_torpedo_not_found";return false;}
+        if (!(bool)weaponOnWire.Read(shot)!) {reason="torpedo_not_on_wire";return false;}
+        if (command.WireDepthFeet!=null && (torpedoType==null || !torpedoType.IsInstanceOfType(shot) || torpCanControlDepth==null || !(bool)torpCanControlDepth.Read(shot)! || torpOrderWireDepth==null))
+        {reason="wire_depth_control_unavailable";return false;}
+        if (command.WireSpeedIndex!=null)
+        {
+            if (torpedoType==null || !torpedoType.IsInstanceOfType(shot) || torpHasWireSpeed==null || !(bool)torpHasWireSpeed.Read(shot)! || torpSetWireSpeed==null ||
+                weaponAmmo?.Read(shot) is not object ap || torpSpeedSettings?.Read(ap) is not IList speeds || command.WireSpeedIndex<0 || command.WireSpeedIndex>=speeds.Count)
+            {reason="wire_speed_control_unavailable";return false;}
+        }
+        if (command.CutWire==true && (weaponCanCutWire==null || !(bool)weaponCanCutWire.Read(shot)! || weaponCommandCutWire==null))
+        {reason="wire_cut_unavailable";return false;}
+        if (command.WireDepthFeet!=null) torpOrderWireDepth!.Invoke(shot,new object[]{(float)command.WireDepthFeet.Value});
+        if (command.WireSpeedIndex!=null) torpSetWireSpeed!.Invoke(shot,new object[]{command.WireSpeedIndex.Value});
+        if (command.CutWire==true) weaponCommandCutWire!.Invoke(shot,null);
+        reason="native_wire_torpedo_ordered_check_observation";
+        return true;
+    }
     private string? SensorEnableBlockReason(object actor,object device)
     {
-        if ((bool)isTowed.Read(device)!)
+        if (IsTowedDeployment(device))
         {
             if (towedSpeedOk!=null && towedSpeedOk.Invoke(device,new[]{actor}) is false) return "towed_speed_out_of_range";
             if (towedAltOk!=null && towedAltOk.Invoke(device,new[]{actor}) is false) return "towed_altitude_out_of_range";
@@ -143,18 +192,32 @@ public sealed class NativePlatformControls
             for (int i=0;i<Math.Min(64,list.Count) && seen.Count<64;i++)
                 if (list[i] is object system && seen.Add(system)) yield return (prefix+i,system);
         }
+        if (towedSystems.Read(p) is IList towedList)
+        {
+            int decoyIndex=0;
+            for (int i=0;i<Math.Min(64,towedList.Count) && seen.Count<64;i++)
+            {
+                if (towedList[i] is not object tow || !(bool)isDecoySystem.Read(tow)!) continue;
+                if (towedDecoy.Read(tow) is object decoy && seen.Add(decoy))
+                    yield return ("decoy-tow-"+(decoyIndex++),decoy);
+            }
+        }
     }
     private PlatformSetting SensorSetting(string id,object device)
     {
+        bool isDecoy=decoySystem.IsInstanceOfType(device);
         string? name=label.Read(device) is object display ? text.Read(display) as string : null;
+        object? tow=parentTowed.Read(device);
+        if (!ContractValidation.DisplayText(name) && tow!=null && label.Read(tow) is object towDisplay)
+            name=text.Read(towDisplay) as string;
         bool powered=on.Read(device) is object power && (bool)boolValue.Read(power)!;
-        bool deployment=(bool)isTowed.Read(device)!;
+        bool deployment=IsTowedDeployment(device);
         bool operable=Operable(device) && !radarRoles.IsRadar(device);
-        var setting=new PlatformSetting {SettingId=id,Label=ContractValidation.DisplayText(name) ? name! : "Sensor",
+        var setting=new PlatformSetting {SettingId=id,Label=ContractValidation.DisplayText(name) ? name! : isDecoy ? "Towed decoy" : "Sensor",
             Value=powered ? "on" : "off",Choices=operable ? deployment ? new[]{"deploy","retract"} : new[]{"on","off"} : Array.Empty<string>()};
         if (!deployment) return setting;
         setting.Powered=powered;
-        object? state=parentTowed.Read(device) is object tow ? towedState.Read(tow) : null;
+        object? state=tow!=null ? towedState.Read(tow) : null;
         setting.Value=state is Enum value && Enum.IsDefined(value.GetType(),value) ? value.ToString().ToLowerInvariant() : "unknown";
         if (deployConditions.Invoke(device,null) is object limits &&
             NativePlayerObservationSource.FiniteNumber(minimumDeploySpeed.Read(limits)) is double minimum && minimum>=0 &&
@@ -172,7 +235,7 @@ public sealed class NativePlatformControls
     // Unknown device types retain their explicit control instead of being swept into an unrelated switch.
     private (string Id,string Label)? PowerGroup(object device)
     {
-        if ((bool)isTowed.Read(device)!) return null; // Physical deployment is not a power group.
+        if (IsTowedDeployment(device)) return null; // Physical deployment is not a power group.
         return device.GetType().Name switch
         {
             "SensorSystemSonar"=>("sonar","Sonar power"),
@@ -200,6 +263,13 @@ public sealed class NativePlatformControls
         {
             var sensor=SensorSetting(id,device);details.Add(sensor);
             var mode=sensorModes.SonarMode(sensor,device,Powered(device));if (mode!=null) details.Add(mode);
+            if (HasTowedSearchDepth(device) && searchBelowLayer.Read(device) is object depthProp)
+            {
+                string depthLabel=sensor.Label+" search depth";
+                details.Add(new PlatformSetting {SettingId="depth-"+id,Label=ContractValidation.DisplayText(depthLabel) ? depthLabel : "Towed sonar search depth",
+                    Value=(bool)boolValue.Read(depthProp)! ? "below_layer" : "above_layer",
+                    Choices=Operable(device) ? new[]{"above_layer","below_layer"} : Array.Empty<string>()});
+            }
             if (PowerGroup(device) is not { } group) continue;
             sensor.CoveredBySensorGroup=true;
             if (!radarRoles.IsRadar(device) || !radarRoles.IsSearchRadar(fitted,device))
@@ -445,6 +515,10 @@ public sealed class NativePlatformControls
         {
             if (!sensorModes.TrySetSnorkel(actor,value,out reason)) return false;
         }
+        else if (command.SettingId=="control-wire-torpedo")
+        {
+            return ApplyWireTorpedo(actor,command,out reason);
+        }
         else if (radarRoles.Handles(command.SettingId))
         {
             if (!radarRoles.Apply(actor,parameters.Read(actor),command.SettingId!,value,Operable,d=>SensorEnableBlockReason(actor,d),out var radarBlock))
@@ -457,20 +531,29 @@ public sealed class NativePlatformControls
         }
         else
         {
-            foreach (var (id,device) in Sensors(actor)) if (id==command.SettingId || "mode-"+id==command.SettingId)
+            foreach (var (id,device) in Sensors(actor)) if (id==command.SettingId || "mode-"+id==command.SettingId || "depth-"+id==command.SettingId)
             {
                 if ((bool)boolValue.Read(inoperable.Read(device))!) {reason="fitted_system_inoperable";return false;}
-                if (id!=command.SettingId)
+                if ("mode-"+id==command.SettingId)
                 {
                     if (!sensorModes.TrySetSonarMode(device,Powered(device),value)) {reason="native_sonar_mode_unavailable";return false;}
                     reason="native_setting_order_returned_check_observation";return true;
                 }
+                if ("depth-"+id==command.SettingId)
+                {
+                    if (!HasTowedSearchDepth(device) || searchBelowLayer.Read(device) is not object depthProp) {reason="native_towed_search_depth_unavailable";return false;}
+                    if (value!="above_layer" && value!="below_layer") {reason="unknown_setting_value";return false;}
+                    boolValue.Write(depthProp,value=="below_layer");
+                    reason="native_setting_order_returned_check_observation";return true;
+                }
                 if (radarRoles.IsRadar(device)) {reason="use_advertised_radar_role";return false;}
-                bool deployment=(bool)isTowed.Read(device)!;
-                if (deployment ? value!="deploy" && value!="retract" : value!="on" && value!="off") {reason="unknown_setting_value";return false;}
-                if (value=="on" || value=="deploy")
+                bool deployment=IsTowedDeployment(device);
+                bool deployWithDepth=HasTowedSearchDepth(device) && (value=="deploy_above_layer" || value=="deploy_below_layer");
+                if (deployment ? value!="deploy" && value!="retract" && !deployWithDepth : value!="on" && value!="off") {reason="unknown_setting_value";return false;}
+                if (value=="on" || value=="deploy" || deployWithDepth)
                 {
                     if (SensorEnableBlockReason(actor,device) is string block) {reason=block;return false;}
+                    if (deployWithDepth && searchBelowLayer.Read(device) is object depthProp) boolValue.Write(depthProp,value=="deploy_below_layer");
                     enable.Invoke(device,new object[]{false,false});
                 }
                 else disable.Invoke(device,new object[]{false});

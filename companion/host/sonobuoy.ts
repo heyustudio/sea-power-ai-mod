@@ -13,14 +13,14 @@ export function sonobuoyModeReport(unit:Row):{observed_sonobuoy_mode:SonobuoyMod
 const radians=Math.PI/180,earthNmi=3440.065;
 
 /** Sea Power's line spacing and endpoint rule, over a short geographic segment. */
-export function sonobuoyDropPoints(start:Point,end:Point,spacing:number,limit:number):Point[]{
+export function sonobuoyDropPoints(start:Point,end:Point,spacing:number,limit:number,label='Sonobuoy line'):Point[]{
   const vector=(p:Point)=>{const a=p.latitude_deg*radians,b=p.longitude_deg*radians;
     return [Math.cos(a)*Math.cos(b),Math.cos(a)*Math.sin(b),Math.sin(a)] as const;};
   const a=vector(start),b=vector(end),angle=2*Math.asin(Math.min(1,Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])/2));
-  if(angle<1e-10)throw Error('Sonobuoy line needs distinct start and end points');
+  if(angle<1e-10)throw Error(`${label} needs distinct start and end points`);
   const distance=angle*earthNmi,regular=Math.floor(distance/spacing);
   const endpoint=regular===0||distance-regular*spacing>spacing/2;
-  if(regular+Number(endpoint)>limit)throw Error('Sonobuoy line exceeds the eight-leg waypoint plan (including its approach)');
+  if(regular+Number(endpoint)>limit)throw Error(`${label} exceeds the eight-leg waypoint plan (including its approach)`);
   const drops:Point[]=[];
   for(let i=1;i<=regular;i++){
     const along=i*spacing/earthNmi,first=Math.sin(angle-along),second=Math.sin(along);

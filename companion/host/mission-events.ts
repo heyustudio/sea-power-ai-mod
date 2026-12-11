@@ -51,7 +51,7 @@ const isBingoFuel=(u:Row)=>/^bingofuel$/i.test(String(u.platform_controls?.activ
 function isOffensiveSalvoWeapon(w:Row,targetType?:string){
   if(targetType==='missile'||targetType==='torpedo'||targetType==='aircraft'||targetType==='helicopter')return false;
   const label=typeof w.weapon_type==='string'?w.weapon_type:'';
-  if(/\b(?:projectile|shell|gun|ciws|cannon|autocannon|rocket|sonobuoy|chaff|flare|noisemaker|fuel\s*tank|paratrooper)\b/i.test(label))return false;
+  if(/\b(?:projectile|shell|gun|ciws|cannon|autocannon|rocket|sonobuoy|chaff|flare|noisemaker|moss|decoy|fuel\s*tank|paratrooper)\b/i.test(label))return false;
   const kind=filmStore(w.weapon_domain,w.weapon_type);
   if(kind==='rocket')return false;
   const offensiveLabel=/\b(?:bomb|lgb|cluster|depth\s*charge|rbu|asroc|mortar|missile|torpedo|asm|ashm|agm|ssm|slcm|alcm|tlam|arm)\b/i.test(label);

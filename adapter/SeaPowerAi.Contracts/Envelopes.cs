@@ -154,6 +154,10 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name="aircraft_id",EmitDefaultValue=false)] public string? AircraftId {get;set;}
     [DataMember(Name="loadout_id",EmitDefaultValue=false)] public string? LoadoutId {get;set;}
     [DataMember(Name="aircraft_count",EmitDefaultValue=false)] public int? AircraftCount {get;set;}
+    [DataMember(Name="shot_id",EmitDefaultValue=false)] public string? ShotId {get;set;}
+    [DataMember(Name="wire_depth_ft",EmitDefaultValue=false)] public double? WireDepthFeet {get;set;}
+    [DataMember(Name="wire_speed_index",EmitDefaultValue=false)] public int? WireSpeedIndex {get;set;}
+    [DataMember(Name="cut_wire",EmitDefaultValue=false)] public bool? CutWire {get;set;}
 }
 
 [DataContract]

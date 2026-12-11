@@ -16,6 +16,7 @@ const actions:Record<string,string>={
   inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',
   join:'Join formation',detach:'Detach from formation',merge:'Merge formations',disband:'Disband formation',set_control_mode:'Set formation control mode',
    cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
+   control_wire_torpedo:'Control wire torpedo',
 };
 export function actionLabel(id:string){const key=id.replaceAll('-','_');return actions[key]??key.replaceAll('_',' ').replace(/^./,letter=>letter.toUpperCase());}
 
@@ -57,7 +58,7 @@ export function orderAction(c:Row){
   const setting=typeof c.setting_id==='string'?c.setting_id:undefined;
   return c.kind===1?(c.route_loop?'Loop waypoints':Array.isArray(c.route_legs)?'Plan waypoints':c.relative_waypoint?'Set relative waypoint':'Set waypoint'):
     c.kind===2?'Set speed':c.kind===3?'Release task':c.kind===4?c.track_id?'Engage estimated position':'Engage point':
-      c.kind===5?contactOrderLabel(c):c.kind===6?'Hail contact':setting?actionLabel(setting):'Native order';
+      c.kind===5?contactOrderLabel(c):c.kind===6?'Hail contact':setting?/^decoy-tow-\d+$/.test(setting)?'Set towed decoy':/^depth-sensor-(?:tow-)?\d+$/.test(setting)?'Set towed sonar depth':actionLabel(setting):'Native order';
 }
 
 export function orderTitle(c:Row,actorName?:string){return `${actorName??'Unnamed unit'} · ${orderAction(c)}`;}
@@ -78,6 +79,7 @@ export function orderSummary(c:Row,contactName?:(id:string)=>string|undefined){
 const stages=['Status unknown','Received by bridge','Queued for game','Accepted by game','Native task running','Applied','Effect observed','Interrupted','Order completed','Cancelled','Rejected','Expired'];
 const outcomes:Record<string,string>={
   native_setting_order_returned_check_observation:'Setting sent',native_speed_order_returned_not_motion_proof:'Speed ordered',
+  native_wire_torpedo_ordered_check_observation:'Wire torpedo ordered',
   native_prepared_launch_authorized_not_airborne:'Launch authorized',native_aircraft_launch_queued_not_airborne:'Launch queued',
   native_force_recover_requested_check_observation:'Force Recover requested',
    native_recovery_ordered_not_landed:'Recovery ordered',native_rtb_cancel_requested_check_observation:'RTB cancellation requested',native_station_ordered_not_on_station:'Return to station ordered',

@@ -37,11 +37,15 @@ const waypoint=obj({
 });
 const line=obj({sonobuoy_line:obj({start:pointRef,end:pointRef,weapon_id:weaponId,spacing_nmi:oneOf([1,2,4,5,8,10])},
   {description:'Unit-scope aircraft with sonobuoy_line option; approach and each drop count toward the 8-leg limit.'})});
-const leg=union([waypoint,line]);
+const dipLine=obj({dip_sonar_line:obj({start:pointRef,end:pointRef,
+  spacing_nmi:opt(oneOf([1,2,4,5,8,10],{description:'Spacing between dip stations in nmi. Defaults to 4.'})),
+  duration_s:opt(num({exclusiveMinimum:0,maximum:3600,description:'Listening time per dip station in seconds. Defaults to 120.'}))},
+  {description:'Unit-scope dipping-sonar helicopter with dip_sonar_line option; start and each spaced dip station count toward the 8-leg limit.'})});
+const leg=union([waypoint,line,dipLine]);
 export const waypointToolArgs=obj({...unitArgs,
   keep_active_leg:opt(bool({description:'Revise only the unstarted legs of an existing commander route. Keep its active leg, or pass legs: [] to clear just its unstarted legs.'})),
   legs:arr(leg,{maxItems:8,description:'Replaces the unit’s user-order queue unless keep_active_leg: true. During ship flight operations, waypoints queue while the deck retains steering.'}),
-  loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, or sonobuoy_line).'}))});
+  loop:opt(bool({description:'Repeat 2–8 navigation legs (no attack, finish, sonobuoy_line, or dip_sonar_line).'}))});
 export const movementActions=[
   obj({op:returnToBase,base_actor_id:opt(baseActorId),speed:opt(rtbSpeed)}),
   obj({op:returnToStation}),
@@ -53,7 +57,7 @@ type WaypointToolInput=Static<typeof waypointToolArgs>;
 type Target<T>={track_id:string;point?:never}|{point:T;track_id?:never};
 type Attack=StaticObject<typeof salvo>&Target<Static<typeof pointRef>>;
 type WaypointLeg=Omit<Static<typeof waypoint>,'attack'|'point'>&{point:Static<typeof pointRef>;attack?:Attack};
-type RoutePlan=WaypointToolInput&{legs:(WaypointLeg|Static<typeof line>)[]};
+type RoutePlan=WaypointToolInput&{legs:(WaypointLeg|Static<typeof line>|Static<typeof dipLine>)[]};
 type WireAttack=StaticObject<typeof salvo>&Target<Point>;
 type ResolvedLeg=Omit<WaypointLeg,'point'|'attack'|'wake_on_arrival'>&{point:Point;attack?:WireAttack};
 export type NativeRouteBody={kind:1;navigation_policy:1;route_legs:ResolvedLeg[];route_loop?:true;replace_active_leg?:true;movement_scope?:1;formation_roster?:string[];target_task_id?:string};
@@ -63,8 +67,8 @@ export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan{
   if(a.loop&&a.legs.length<2)throw Error('loop: true requires at least two navigation legs');
   for(const [i,entry] of a.legs.entries()){
     const n=i+1;
-    if('sonobuoy_line' in entry){
-      if(a.loop)throw Error(`Leg ${n}: loop: true only allows navigation legs (no sonobuoy_line)`);
+    if('sonobuoy_line' in entry||'dip_sonar_line' in entry){
+      if(a.loop)throw Error(`Leg ${n}: loop: true only allows navigation legs (no sonobuoy_line or dip_sonar_line)`);
       continue;
     }
     if(entry.attack&&(entry.attack.track_id===undefined)===(entry.attack.point===undefined))
@@ -86,9 +90,12 @@ export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;
   const sensors=Array.isArray(unit.native_waypoint_sensors)?unit.native_waypoint_sensors:null;
   const weapons=report.weapons?Object.values(report.weapons as Record<string,Row>):[];
+  const hasDipSonar=unit.kind===4&&report.navigation_scope==='unit'&&Array.isArray(sensors)&&sensors.includes('towed_sonar')&&
+    Object.values((report.towed_arrays??{}) as Record<string,Row>).some(t=>t.choices?.includes('deploy'));
   return {speed:true,vertical:sub?[...subDepthBands]:null,altitude_ft:air,
     sensors,posture:report.can_set_doctrine??false,
     explicit_weapon:weapons.length>0,sonobuoy_line:air&&report.navigation_scope==='unit'&&weapons.some(w=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0),
+    ...(hasDipSonar?{dip_sonar_line:true}:{}),
     return_to_base:report.can_return_to_base??false};
 }
 
@@ -116,6 +123,12 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
         throw Error('A sonobuoy line requires a fitted buoy on an eligible unit-scope aircraft');
       const from=fix(start),drops=sonobuoyDropPoints(from,fix(end),spacing_nmi,8-expanded.length-1);
       expanded.push({point:from},...drops.map(point=>({point,attack:{point,weapon_id,rounds:1}})));
+    }else if('dip_sonar_line' in entry){
+      const {start,end,spacing_nmi=4,duration_s=120}=entry.dip_sonar_line;
+      if(unit.kind!==4||effectiveScope==='formation'||movementScope(unit)!=='unit'||!Array.isArray(unit.native_waypoint_sensors)||!unit.native_waypoint_sensors.includes('towed_sonar'))
+        throw Error('A dipping sonar line requires a dipping-sonar helicopter at unit scope');
+      const from=fix(start),rest=sonobuoyDropPoints(from,fix(end),spacing_nmi,8-expanded.length-1,'Dipping sonar line');
+      expanded.push(...[from,...rest].map(point=>({point,towed_sonar:true,towed_duration_s:duration_s})));
     }else expanded.push(entry);
     if(expanded.length>8)throw Error('Expanded waypoint plan exceeds eight legs');
   }
@@ -151,6 +164,11 @@ export function plannedRouteLegs(s:Row,a:RoutePlan):{point:Point;wake:boolean}[]
       if(!from||!to)continue;
       const drops=sonobuoyDropPoints(from,to,entry.sonobuoy_line.spacing_nmi,8-legs.length-1);
       legs.push({point:from,wake:false},...drops.map(point=>({point,wake:false})));
+    }else if('dip_sonar_line' in entry){
+      const from=resolvePoint(s,entry.dip_sonar_line.start),to=resolvePoint(s,entry.dip_sonar_line.end);
+      if(!from||!to)continue;
+      const rest=sonobuoyDropPoints(from,to,entry.dip_sonar_line.spacing_nmi??4,8-legs.length-1,'Dipping sonar line');
+      legs.push(...[from,...rest].map(point=>({point,wake:false})));
     }else{
       const p=resolvePoint(s,entry.point);
       if(p)legs.push({point:p,wake:entry.wake_on_arrival===true&&!entry.attack});
