@@ -52,7 +52,7 @@ test('delegated actions carry native orders, receipts and shared observations',{
       await bridge.receipt({session_id:link,scene_generation:1,actor_id:actor,command_id,simulation_s:i+5,stage:c.handle?3:9,
         task_id:c.handle??cmd.target_task_id,reason_code:c.handle?'fixture_task_admitted':'exact_release_confirmed'});
     }
-    await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/exact owned engagement ID/);assert.match(refused[3],/Selection unavailable/);
+    await done;assert.equal(refused.length,4);assert.match(refused[0],/different commander/);assert.match(refused[1],/position estimate/);assert.match(refused[2],/exact owned engagement ID/);assert.match(refused[3],/not in this unit’s fitted weapons/);
     const reports=live.chat.filter(l=>l.thread==='Survey'),initial=reports.find(l=>l.text==='read_report')!.data!.result;
     assert.deepEqual(initial.own_units.map((u:Row)=>u.id),[actor,peer]);
     assert.deepEqual(initial.own_units[0].weapons,Object.fromEntries(inventory.entries.map(({weapon_id,...rest})=>[weapon_id,rest])));

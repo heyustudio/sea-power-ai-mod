@@ -253,11 +253,12 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
   assert.throws(()=>routeCommand(noPointSnap,{actor_id:'A',legs:[{point,attack:{target:point,weapon_id:'w-sam'}}]}),
     /Leg 1: RIM-66C \(w-sam\) does not accept a point target \(accepts_point: false\)/);
   // Reloading chaff mount is rejected before dispatch and omitted from available_actions.
-  assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',weapon_id:'w-chaff-busy'}),/Chaff mount is currently reloading/);
+  assert.throws(()=>storeCommand(snap,{op:'deploy_store',actor_id:'A',weapon_id:'w-chaff-busy'}),/w-chaff-busy mount is currently reloading/);
   // Inoperable non-chaff weapon mount (ready_to_launch: false) is also rejected before dispatch and excluded from available_actions.
   const brokenSnap={...snap,own_units:[{...snap.own_units[0],surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-gun',weapon_type:'Projectile',available_rounds:289,gun_window_sim_s:30,accepts_point:true,ready_to_launch:false}]}}]};
-  assert.throws(()=>storeCommand(brokenSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-gun'}),/inoperable or offline/);
+  assert.throws(()=>storeCommand(brokenSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-gun'}),/w-gun mount is inoperable or offline/);
+  assert.throws(()=>storeCommand(brokenSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-gun',rounds:2}),/continuous gun mount/);
   const brokenActions=playerReport(brokenSnap).own_units[0].available_actions;
   assert.equal(brokenActions.includes('engage'),false);
   assert.equal(brokenActions.includes('attack_track'),false);
@@ -268,14 +269,19 @@ test('ergonomic defaults and native limits: rounds default, chaff readiness, sno
   assert.equal(buoyActions.includes('attack_track'),false);
   assert.equal(buoyActions.includes('engage'),true);
   assert.equal(buoyActions.includes('deploy_store'),true);
-  // Continuous aircraft gun engagements ignore rounds above remaining stock when at least 1 round remains, and still reject empty guns.
+  // Continuous aircraft gun engagements ignore rounds above remaining stock when at least 1 round remains, and empty/low stores name the weapon and remaining rounds.
   const airGunSnap={...snap,own_units:[{...snap.own_units[0],kind:3,surface_weapons:{known:true,remaining_request_budget:10,entries:[
     {weapon_id:'w-cannon',weapon_type:'Projectile',available_rounds:2,accepts_point:true},
-    {weapon_id:'w-empty',weapon_type:'Projectile',available_rounds:0,accepts_point:true}]}}]};
+    {weapon_id:'w-empty',label:'AGM-88A',weapon_type:'Missile',available_rounds:0,accepts_point:false},
+    {weapon_id:'w-low',label:'CBU-100',weapon_type:'Bomb',available_rounds:1,accepts_point:true}]}}]};
   assert.deepEqual(storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-cannon',rounds:5}),
     {kind:5,weapon_id:'w-cannon',rounds:5,track_id:'track-1'});
-  assert.throws(()=>storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-empty',rounds:1}),
-    /Selection unavailable for this unit or count/);
+  assert.throws(()=>storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-empty',rounds:2}),
+    /AGM-88A \(w-empty\) has 0 rounds remaining/);
+  assert.throws(()=>storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-low',rounds:3}),
+    /CBU-100 \(w-low\) only has 1 round remaining \(requested 3\)/);
+  assert.throws(()=>storeCommand(airGunSnap,{op:'engage',actor_id:'A',target:{track_id:'track-1'},weapon_id:'w-missing',rounds:1}),
+    /Weapon w-missing is not in this unit’s fitted weapons/);
   // return_to_base schema allows optional speed: 'cruise' while defaulting to native behavior when omitted.
   check(actToolArgs,[
     {...unit,action:{op:'return_to_base'}},

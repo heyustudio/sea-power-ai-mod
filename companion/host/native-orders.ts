@@ -9,7 +9,7 @@ const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
 const rounds=opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1. Ignored for continuous gun engagements (use cease_fire or a new target to stop guns).'}));
 export const weaponActions=[
   obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon (single default shot; use engage or plan attack with explicit rounds for multi-missile salvos).'}),track_id:track}),
-  obj({op:lit('engage',{description:'Engage target with the selected weapon. Set target to {"track_id":"..."} for a positioned track, or coordinates / contact_estimate / area_center for a point-capable weapon (accepts_point: true). Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists.'}),target:targetRef,weapon_id:weapon,rounds}),
+  obj({op:lit('engage',{description:'Engage target with the selected weapon. Prefer target: {"track_id":"..."} for any positioned track; use coordinates, contact_estimate, or area_center only for area/point attacks with an accepts_point: true weapon (avoid area_center when a specific track fix exists).'}),target:targetRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted Chaff, Noisemaker, or airborne Sonobuoy.'}),weapon_id:weapon}),
 ] as const;
 export type NativeOrder=Static<typeof weaponActions[number]>&{actor_id:string};
@@ -48,14 +48,21 @@ export function storeCommand(s:Row,o:NativeOrder):StoreBody{
     return {kind:5,track_id:o.track_id,rounds:1};
   }
   const item=inv.entries.find((w:Row)=>w.weapon_id===o.weapon_id),count='rounds' in o&&o.rounds!==undefined?o.rounds:1,air=unit.kind===3||unit.kind===4;
-  const needed=item?.weapon_type==='Projectile'&&!item.gun_window_sim_s?1:count;
-  if(!item||(air&&!(item.available_rounds>=needed))||(item.gun_window_sim_s&&count!==1))throw Error('Selection unavailable for this unit or count');
+  if(!item)throw Error(`Weapon ${o.weapon_id} is not in this unit’s fitted weapons.`);
+  const label=item.label?`${item.label} (${o.weapon_id})`:o.weapon_id;
+  if(item.gun_window_sim_s&&count!==1)throw Error(`${label} is a continuous gun mount; omit rounds or pass rounds: 1.`);
+  const needed=item.weapon_type==='Projectile'&&!item.gun_window_sim_s?1:count;
+  const remaining=typeof item.available_rounds==='number'&&Number.isFinite(item.available_rounds)?item.available_rounds:undefined;
   if(o.op==='deploy_store'){
-    if(!(item.available_rounds>0)||!(item.weapon_type==='Chaff'||item.weapon_type==='Noisemaker'||(air&&item.weapon_type==='Sonobuoy')))throw Error('No untargeted release for this store');
-    if(item.weapon_type==='Chaff'&&item.ready_to_launch===false)throw Error('Chaff mount is currently reloading');
+    if(!(item.weapon_type==='Chaff'||item.weapon_type==='Noisemaker'||(air&&item.weapon_type==='Sonobuoy')))throw Error('No untargeted release for this store');
+    if(!(remaining!==undefined&&remaining>0))throw Error(`${label} has 0 rounds remaining.`);
+    if(item.weapon_type==='Chaff'&&item.ready_to_launch===false)throw Error(`${label} mount is currently reloading.`);
     return {kind:5,weapon_id:o.weapon_id,rounds:1};
   }
-  if(item.ready_to_launch===false)throw Error('Weapon mount is inoperable or offline');
+  if(remaining!==undefined&&remaining<=0)throw Error(`${label} has 0 rounds remaining; choose another fitted weapon with available_rounds > 0.`);
+  if(air&&!(remaining!==undefined&&remaining>=needed))
+    throw Error(`${label} only has ${remaining??0} round${remaining===1?'':'s'} remaining (requested ${needed}).`);
+  if(item.ready_to_launch===false)throw Error(`${label} mount is inoperable or offline.`);
   const target=o.target;
   if(isTrackTarget(target)){
     if(!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===target.track_id)))throw Error(missingTrackPointReason(s,target.track_id,'engage'));

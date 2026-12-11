@@ -13,7 +13,7 @@ const subDepthBands=['surface','periscope','shallow','above_layer','below_layer'
 const salvo={weapon_id:weaponId,rounds:opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1.'})),
   salvo:opt(oneOf(['per_launcher','total'],{description:'Defaults to per_launcher (each aircraft in a formation fires rounds). Use total to cap rounds across the formation.'}))};
 const attack=obj({target:targetRef,...salvo},
-  {description:'On arrival at leg.point (the launch position), fire weapon_id at required attack.target ({"track_id":"..."} for a positioned track, or coordinates / contact_estimate / area_center for a point-capable weapon; separate from leg.point). Formation attacks require a non-local control mode.'});
+  {description:'On arrival at leg.point (the launch position), fire weapon_id at required attack.target. Prefer {"track_id":"..."} for any positioned track; use coordinates, contact_estimate, or area_center only for area/point drops with an accepts_point: true weapon (separate from leg.point). Formation attacks require a non-local control mode.'});
 const returnToBase=lit('return_to_base',{description:'Start stock recovery (defaults to home base, or pass base_actor_id for an alternate friendly deck/airfield). Stock RTB clears waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps current speed and altitude (including combat afterburner); pass speed: "cruise" to reset fixed-wing throttle to cruise, or use plan with speed/altitude and finish: "return_to_base". New routes are blocked during recovery.'});
 const rtbSpeed=oneOf(['cruise'] as const,{description:'Optional: reset fixed-wing throttle to cruise on RTB instead of keeping current speed.'});
 const returnToStation=lit('return_to_station',{description:'Return an eligible formation follower to its assigned station.'});
@@ -141,10 +141,12 @@ export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody
     if(rest.vertical!==undefined&&unit.kind!==2)throw Error('vertical applies only to submarines; use altitude_ft for aircraft');
     if(attack){
       const item=fitted(attack.weapon_id),rounds=attack.rounds??1;
-      if(!item)throw Error('Waypoint weapon is not in this unit’s fitted inventory');
+      if(!item)throw Error(`Leg ${i+1}: weapon ${attack.weapon_id} is not in this unit’s fitted weapons.`);
+      const label=item.label?`${item.label} (${attack.weapon_id})`:attack.weapon_id;
       if(item.weapon_type==='Sonobuoy'){
         const count=(buoys.get(attack.weapon_id)??0)+rounds;
-        if(!(count<=item.available_rounds))throw Error('Queued sonobuoy drops exceed the fitted stock');
+        const rem=Number.isFinite(item.available_rounds)?item.available_rounds:0;
+        if(!(count<=rem))throw Error(`Leg ${i+1}: ${label} only has ${rem} round${rem===1?'':'s'} remaining (queued ${count}).`);
         buoys.set(attack.weapon_id,count);
       }
       const {target,...salvoFields}=attack;

@@ -5,12 +5,12 @@ import {trackId} from './tool-inputs.ts';
 
 const coordinates={latitude_deg:num({minimum:-90,maximum:90}),longitude_deg:num({minimum:-180,maximum:180})};
 export const point=obj(coordinates);
-export const areaCenter=obj({kind:lit('area_center'),area_id:str()},{description:'Center of a mission area, not a specific contact.'});
-export const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()},{description:'Current plot position of a track.'});
+export const areaCenter=obj({kind:lit('area_center'),area_id:str()},{description:'Center of a mission area (fixed point target, not a specific contact; requires accepts_point: true for weapons).'});
+export const contactEstimate=obj({kind:lit('contact_estimate'),track_id:str()},{description:'Fixed point at a track’s current plot position (area/point drop only when accepts_point: true; prefer {"track_id":"..."} for direct track attacks).'});
 export const pointRef=union([obj({kind:opt(lit('coordinates')),...coordinates}),areaCenter,contactEstimate]);
-export const trackTarget=obj({track_id:trackId},{description:'Current positioned track on your side plot.'});
+export const trackTarget=obj({track_id:trackId},{description:'Current positioned track on your side plot (preferred for direct track attacks).'});
 export const targetRef=union([trackTarget,obj({kind:opt(lit('coordinates')),...coordinates}),areaCenter,contactEstimate],
-  {description:'Target: {"track_id":"..."} for a positioned track, OR a point ({"latitude_deg":...,"longitude_deg":...}, {"kind":"contact_estimate","track_id":"..."}, or {"kind":"area_center","area_id":"..."}).'});
+  {description:'Target: prefer {"track_id":"..."} for any positioned track. Use a fixed point ({"latitude_deg":...,"longitude_deg":...}, {"kind":"contact_estimate","track_id":"..."}, or {"kind":"area_center","area_id":"..."}) only for area/point attacks with an accepts_point: true weapon.'});
 export type Point=Static<typeof point>;
 export type PointRef=Static<typeof pointRef>;
 export type TargetRef=Static<typeof targetRef>;
