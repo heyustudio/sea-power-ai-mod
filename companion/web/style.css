@@ -1035,6 +1035,18 @@ button.clock-switch:active:not(:disabled){transform:none;box-shadow:none}
   background:transparent;border:1.2px solid currentColor;
 }
 .map-annotation.annotation-point>i{background:currentColor;border-radius:1px;transform:rotate(45deg)}
+.map-annotation.annotation-label-only{
+  padding:1px 3px!important;
+  background:transparent!important;border-color:transparent!important;box-shadow:none!important;
+  color:color-mix(in srgb,currentColor 72%,#8fb2c9);
+  font:600 10.5px/1.2 var(--font-panel);letter-spacing:.14em;
+  text-shadow:0 1px 3px rgba(3,8,18,.95),0 0 6px rgba(3,8,18,.85)!important;
+}
+.map-annotation.annotation-label-only>i{display:none}
+.map-annotation.annotation-label-only:hover{
+  background:rgba(6,15,32,.65)!important;
+  border-color:color-mix(in srgb,currentColor 45%,transparent)!important;
+}
 .map-annotation.annotation-patrol>i{border-radius:1px;background:color-mix(in srgb,currentColor 35%,transparent)}
 .map-annotation.annotation-moving>i{box-shadow:0 0 0 1.5px color-mix(in srgb,currentColor 35%,transparent)}
 .map-annotation.annotation-completed{opacity:.58}

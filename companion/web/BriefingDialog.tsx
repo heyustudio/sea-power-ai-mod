@@ -1,5 +1,5 @@
 import {createEffect,createSignal,For,Index,onCleanup,Show} from 'solid-js';
-import type {MissionBriefing,MissionObjectiveItem,MissionReportItem} from '../shared/mission-briefing.ts';
+import {stripRichText,type MissionBriefing,type MissionObjectiveItem,type MissionReportItem} from '../shared/mission-briefing.ts';
 import type {MapAnnotation} from '../shared/replay.ts';
 import {ModalDialog} from './ModalDialog.tsx';
 
@@ -24,9 +24,9 @@ export function BriefingDialog(props:{
   onSelectAnnotation?:(id:string)=>void;
   close:()=>void;
 }){
-  const description=()=>props.briefing?.description?.trim();
-  const briefing=()=>props.briefing?.briefing?.trim();
-  const orders=()=>props.briefing?.orders?.trim();
+  const description=()=>props.briefing?.description?stripRichText(props.briefing.description)||undefined:undefined;
+  const briefing=()=>props.briefing?.briefing?stripRichText(props.briefing.briefing)||undefined:undefined;
+  const orders=()=>props.briefing?.orders?stripRichText(props.briefing.orders)||undefined:undefined;
   const [images,setImages]=createSignal<BriefingImage[]>([]);
   createEffect(()=>{
     const url=props.imagesUrl;

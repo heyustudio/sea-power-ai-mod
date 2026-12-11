@@ -18,8 +18,27 @@ export function objectiveState(value:unknown):ObjectiveState{
   return 'unknown';
 }
 
+const tmpTagNames='size|color|alpha|mark|b|i|u|s|align|font(?:-weight)?|cspace|mspace|line-height|line-indent|indent|margin|pos|voffset|sup|sub|uppercase|lowercase|smallcaps|allcaps|nobr|noparse|style|sprite|space|link|gradient|rotate|width|page';
+const xamlInlineNames='span|run|bold|italic|underline|hyperlink';
+const richTagPattern=new RegExp(
+  `<(?:\\/(?:${tmpTagNames}|${xamlInlineNames})|(?:${tmpTagNames})(?:=[^<>\\r\\n]*|\\s+[^<>\\r\\n]*)?|(?:${xamlInlineNames})(?:\\s+[^<>\\r\\n]*)?|#[0-9a-f]{3,8})\\s*\\/?>`,
+  'gi',
+);
+
+/** Strip Unity TMP and Noesis XAML inline markup from native mission text while preserving plain angle brackets. */
+export function stripRichText(text:string):string{
+  if(!text.includes('<'))return text.replace(/\r\n?/g,'\n').trim();
+  return text
+    .replace(/\r\n?/g,'\n')
+    .replace(/<(?:LineBreak|br)\s*\/?>/gi,'\n')
+    .replace(richTagPattern,'')
+    .replace(/[ \t]+\n/g,'\n')
+    .replace(/\n{3,}/g,'\n\n')
+    .trim();
+}
+
 function joined(chunks:unknown){
-  return Array.isArray(chunks)&&chunks.every(part=>typeof part==='string')?chunks.join('').trim()||undefined:undefined;
+  return Array.isArray(chunks)&&chunks.every(part=>typeof part==='string')?stripRichText(chunks.join(''))||undefined:undefined;
 }
 
 /** Use only the published opening briefing, not later mission reports or local asset paths. */
@@ -62,7 +81,7 @@ export function snapshotReports(snapshot?:Row):MissionReportItem[]{
   const items:MissionReportItem[]=[];
   for(const r of list){
     if(!r||typeof r!=='object')continue;
-    const text=joined(r.text_chunks)??(typeof r.text==='string'?r.text.trim():'');
+    const text=joined(r.text_chunks)??(typeof r.text==='string'?stripRichText(r.text):'');
     if(!text)continue;
     items.push({
       kind:reportKind(r.kind),
