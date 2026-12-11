@@ -1,5 +1,6 @@
 import type {Api,Model} from '@earendil-works/pi-ai';
 import {minTurnOutputTokens,type Choice,type Profile,type ToolSchemaMode} from '../shared/settings.ts';
+import {isEndpointProvider} from './endpoint-providers.ts';
 
 const outputFields:Partial<Record<Api,readonly string[]>>={
   'openai-completions':['max_completion_tokens','max_tokens'],
@@ -52,9 +53,11 @@ export function applyModelCompatibility(model:Model<Api>,payload:unknown,profile
   const field=limit===undefined?undefined:outputTokenFields(model)?.find(key=>typeof payload[key]==='number'&&payload[key]>limit);
   const defaults=defaultToolSchema(model);
   const tools=defaults&&(profile.toolSchema??defaults)==='typed'&&Array.isArray(payload.tools)?payload.tools:undefined;
-  if(!field&&!tools)return;
+  const dropDefaultEffort=isEndpointProvider(model.provider)&&profile.effort==='default'&&Object.hasOwn(payload,'reasoning_effort');
+  if(!field&&!tools&&!dropDefaultEffort)return;
   const request={...payload};
   if(field)request[field]=limit;
+  if(dropDefaultEffort)delete request.reasoning_effort;
   if(tools)request.tools=tools.map(tool=>{
     if(!isRecord(tool)||tool.type!=='function'||!isRecord(tool.function)||!Object.hasOwn(tool.function,'parameters'))return tool;
     return {...tool,function:{...tool.function,parameters:typedToolSchema(tool.function.parameters)}};

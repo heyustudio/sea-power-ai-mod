@@ -1,11 +1,23 @@
-import type {AssistantMessage} from '@earendil-works/pi-ai';
+import type {Api,AssistantMessage,Model} from '@earendil-works/pi-ai';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {AssistantMessageEventStream} from '@earendil-works/pi-ai/utils/event-stream';
 import {sanitizeAssistantMessage} from './assistant-sanitize.ts';
+import {isEndpointProvider} from './endpoint-providers.ts';
 
 export const requestDeadlineMs=120_000;
 export const deadlineError='Commander model request timed out';
+export type DeadlinePolicy={ttftMs:number;stallMs:number;totalMs:number};
 const retryAfterDelays=new WeakMap<AssistantMessage,number>();
+
+export function streamAwareDeadline(baseMs=requestDeadlineMs):(model:Model<Api>)=>DeadlinePolicy{
+  return model=>{
+    if(isEndpointProvider(model.provider)){
+      return {ttftMs:Math.round(baseMs*1.5),stallMs:Math.min(baseMs,60_000),totalMs:Math.round(baseMs*2.5)};
+    }
+    return {ttftMs:baseMs,stallMs:Math.min(baseMs,60_000),totalMs:baseMs*2};
+  };
+}
+const progressEventTypes=new Set(['thinking_start','thinking_delta','thinking_end','text_start','text_delta','text_end','toolcall_start','toolcall_delta','toolcall_end']);
 
 function headerValue(headers:Record<string,string>,name:string){
   for(const [key,value] of Object.entries(headers))if(key.toLowerCase()===name)return value;
@@ -35,8 +47,10 @@ export function retryAfterDelayMs(message:AssistantMessage):number|undefined{
 
 /** Bound one inference, including credential resolution and the body after HTTP headers.
  * Pi receives exactly one terminal result. A late provider tool call cannot cross this boundary. */
-export function withModelDeadline(models:Models,ms:number):Models{
+export function withModelDeadline(models:Models,deadline:number|((model:Model<Api>)=>DeadlinePolicy)):Models{
+  const resolvePolicy=(model:Model<Api>):DeadlinePolicy=>typeof deadline==='number'?{ttftMs:deadline,stallMs:deadline,totalMs:deadline}:deadline(model);
   const stream:Models['streamSimple']=(model,context,options)=>{
+    const policy=resolvePolicy(model);
     const output=new AssistantMessageEventStream(),controller=new AbortController(),timestamp=Date.now();
     const parent=options?.signal;
     let retryAfterMs:number|undefined;
@@ -51,8 +65,14 @@ export function withModelDeadline(models:Models,ms:number):Models{
       output.push({type:'error',reason,error});output.end();cleanup();
     };
     const cancel=()=>finish('aborted','Request cancelled');
-    const timer=setTimeout(()=>finish('error',deadlineError),ms);
-    function cleanup(){clearTimeout(timer);parent?.removeEventListener('abort',cancel);}
+    const totalTimer=setTimeout(()=>finish('error',deadlineError),policy.totalMs);
+    let idleTimer:ReturnType<typeof setTimeout>|undefined=policy.ttftMs<policy.totalMs?setTimeout(()=>finish('error',deadlineError),policy.ttftMs):undefined;
+    const resetStall=()=>{
+      if(settled)return;
+      if(idleTimer)clearTimeout(idleTimer);
+      idleTimer=policy.stallMs<policy.totalMs?setTimeout(()=>finish('error',deadlineError),policy.stallMs):undefined;
+    };
+    function cleanup(){clearTimeout(totalTimer);if(idleTimer)clearTimeout(idleTimer);parent?.removeEventListener('abort',cancel);}
     if(parent?.aborted){cancel();return output;}
     parent?.addEventListener('abort',cancel,{once:true});
     void (async()=>{
@@ -64,6 +84,7 @@ export function withModelDeadline(models:Models,ms:number):Models{
           }});
         for await(const e of source){
           if(settled||controller.signal.aborted)return;
+          if(progressEventTypes.has(e.type))resetStall();
           if(e.type==='text_end'){
             const partial=sanitizeAssistantMessage(e.partial);
             const block=partial.content[e.contentIndex];

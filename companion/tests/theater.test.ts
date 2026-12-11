@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
+import {openTheater,roleAgent,workingCompaction,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
@@ -316,6 +316,11 @@ test('all commander roles start background compaction at 80% of the model window
       });
     }
   }
+  // Custom LAN/local endpoints cap working context at 64k and disable concurrent background compaction on 1-slot servers.
+  const endpoint='endpoint-0123456789abcdef01234567';
+  assert.deepEqual(workingCompaction(131_072,endpoint,2),{reserveTokens:65_536,backgroundTokens:13_108,keepRecentTokens:16_384});
+  assert.deepEqual(workingCompaction(131_072,endpoint,1),{reserveTokens:78_644,backgroundTokens:0,keepRecentTokens:16_384});
+  assert.deepEqual(workingCompaction(16_384,endpoint,2),{reserveTokens:2_048,backgroundTokens:1_229,keepRecentTokens:4_096});
 });
 
 test('model default explicitly clears a previously saved reasoning effort',()=>{

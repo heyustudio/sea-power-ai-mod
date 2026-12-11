@@ -30,7 +30,8 @@ import {ReportCursor} from '../shared/report-delta.ts';
 import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
-import {requestDeadlineMs,retryAfterDelayMs,withModelDeadline} from './model-deadline.ts';
+import {requestDeadlineMs,retryAfterDelayMs,streamAwareDeadline,withModelDeadline} from './model-deadline.ts';
+import {endpointTotalSlots,isEndpointProvider} from './endpoint-providers.ts';
 import {sanitizeAssistantText,sanitizeHistoryMessages} from './assistant-sanitize.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
@@ -354,14 +355,26 @@ function availableActions(u:Row,r:Row){
     [native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
-function workingCompaction(window:number){
-  const reserve=Math.min(16384,Math.floor(window/8));
-  return {reserveTokens:reserve,backgroundTokens:window-reserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
+const endpointWorkingWindowCap=65_536;
+export function workingCompaction(window:number,provider?:string,totalSlots?:number){
+  const baseReserve=Math.min(16384,Math.floor(window/8));
+  if(isEndpointProvider(provider)){
+    const effective=Math.min(window,endpointWorkingWindowCap);
+    const keepRecent=Math.min(16384,Math.floor(effective/4));
+    const targetTrigger=Math.floor(effective*0.8);
+    if(totalSlots===1){
+      // Single-slot local servers contend on slot 0 during concurrent background compaction; compact cleanly between turns instead.
+      return {reserveTokens:Math.max(baseReserve,window-targetTrigger),backgroundTokens:0,keepRecentTokens:keepRecent};
+    }
+    const reserve=Math.max(baseReserve,window-effective);
+    return {reserveTokens:reserve,backgroundTokens:Math.max(0,window-reserve-targetTrigger),keepRecentTokens:keepRecent};
+  }
+  return {reserveTokens:baseReserve,backgroundTokens:window-baseReserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
 }
-export function roleAgent(settings:Settings,role:Role,window:number,instructions:string):AgentChange{
+export function roleAgent(settings:Settings,role:Role,window:number,instructions:string,totalSlots?:number):AgentChange{
   const p=resolveProfile(settings,role);
   return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:workingCompaction(window)};
+    compaction:workingCompaction(window,p.provider,totalSlots)};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;
@@ -482,7 +495,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,i
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
    recent_contact_events:contactEvents??null};}
 
-const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:60_000,backoffMs:2000};
+const defaultTiming:{deadlineMs:number;delayedMs:number;backoffMs:number;streamAware?:boolean}={deadlineMs:requestDeadlineMs,delayedMs:60_000,backoffMs:2000,streamAware:true};
 export async function openTheater(live:LiveSession,data:string,models:Models,settings:MatchSettings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const singleCommander=settings.singleCommander===true;
@@ -518,7 +531,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   function role(key:Role,instructions:string,custom=true){
     const p=resolveProfile(settings,key),model=models.getModel(p.provider,p.model);
     if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
-    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening);
+    return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening,endpointTotalSlots(models,p.provider));
   }
   const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
   const playerExcluded=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true).map((u:Row)=>u.actor_id));
@@ -1605,7 +1618,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${brief?.initial_orders_chunks?.join('')??brief?.text_chunks?.join('')??''}`;
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
-  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,timing.deadlineMs),registry,
+  const modelDeadline=timing.streamAware?streamAwareDeadline(timing.deadlineMs):timing.deadlineMs;
+  harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,modelDeadline),registry,
     settings:{steeringMode:'all',afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{
     root=await harness.root(ctx,{agent:{...role('theater',theaterInstructions),extensions:theaterExtensions}});
