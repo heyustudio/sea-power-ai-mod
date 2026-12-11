@@ -12,7 +12,7 @@ import {streamSimple} from '@earendil-works/pi-ai/api/openai-responses';
 import {normalizeContext} from '@earendil-works/pi-ai/utils/transcript';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {withModelDeadline,deadlineError,parseRetryAfterMs} from '../host/model-deadline.ts';
+import {withModelDeadline,streamAwareDeadline,deadlineError,parseRetryAfterMs} from '../host/model-deadline.ts';
 import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -31,6 +31,52 @@ test('one inference deadline covers missing headers and a silent SSE body on the
     }
     assert.equal(requests,2,'each attempt actually reached the local HTTP server exactly once');
   }finally{server.closeAllConnections();server.close();}
+});
+
+test('stream-aware model deadline allows steady streaming past TTFT, aborts on mid-stream stall, and gives endpoints wider prefill budget',{timeout:10_000},async()=>{
+  const models=createModels();
+  const fake=fauxProvider({models:[{id:'m1'}]});models.setProvider(fake.provider);
+  const cloudModel=models.getModel(fake.provider.id,'m1')!;
+  const endpointModel={...cloudModel,provider:'endpoint-0123456789abcdef01234567'};
+  assert.deepEqual(streamAwareDeadline(120_000)(cloudModel),{ttftMs:120_000,stallMs:60_000,totalMs:240_000});
+  assert.deepEqual(streamAwareDeadline(120_000)(endpointModel),{ttftMs:180_000,stallMs:60_000,totalMs:300_000});
+
+  const {AssistantMessageEventStream}=await import('@earendil-works/pi-ai/utils/event-stream');
+  const makeMsg=(text:string)=>({role:'assistant' as const,content:[{type:'text' as const,text}],provider:cloudModel.provider,model:cloudModel.id,api:cloudModel.api,timestamp:0,
+    stopReason:'stop' as const,usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
+  let mode:'steady'|'stall'|'silent'='steady';
+  const baseModels={...models,streamSimple:(m:typeof cloudModel,_c:unknown,opts?:{signal?:AbortSignal})=>{
+    const s=new AssistantMessageEventStream();
+    const timers:ReturnType<typeof setTimeout>[]=[];
+    opts?.signal?.addEventListener('abort',()=>{for(const t of timers)clearTimeout(t);s.end();},{once:true});
+    if(mode==='steady'){
+      // 4 chunks spaced 80ms apart = 320ms total (> ttftMs=150ms and > stallMs=140ms, < totalMs=600ms) -> must succeed.
+      for(let i=0;i<4;i++){
+        timers.push(setTimeout(()=>{
+          if(opts?.signal?.aborted)return;
+          const partial=makeMsg('a'.repeat(i+1));
+          s.push({type:'text_delta',contentIndex:0,delta:'a',partial});
+          if(i===3){s.push({type:'done',reason:'stop',message:partial});s.end(partial);}
+        },(i+1)*80));
+      }
+    }else if(mode==='stall'){
+      // First token arrives quickly at 40ms, then hangs forever -> must abort at stallMs (140ms).
+      timers.push(setTimeout(()=>{if(!opts?.signal?.aborted)s.push({type:'text_delta',contentIndex:0,delta:'a',partial:makeMsg('a')});},40));
+    }
+    // 'silent': sends nothing -> must abort at ttftMs (150ms).
+    return s;
+  }} as unknown as ReturnType<typeof createModels>;
+
+  const guarded=withModelDeadline(baseModels,()=>({ttftMs:150,stallMs:140,totalMs:600}));
+  mode='steady';
+  const ok=await guarded.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
+  assert.equal(ok.stopReason,'stop');
+  mode='stall';
+  const stalled=await guarded.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
+  assert.equal(stalled.stopReason,'error');assert.equal(stalled.errorMessage,deadlineError);
+  mode='silent';
+  const silent=await guarded.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
+  assert.equal(silent.stopReason,'error');assert.equal(silent.errorMessage,deadlineError);
 });
 
 test('a timeout places one fresh review with a queued directive; other roles and issued work keep running',{timeout:10_000},async()=>{

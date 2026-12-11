@@ -10,8 +10,8 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { bridgeMarker } from '../host/desktop-launch.ts';
-import { endpointProviders } from '../host/endpoint-providers.ts';
-import { companionModels, companionProviders } from '../host/providers.ts';
+import { endpointProviders, endpointTotalSlots } from '../host/endpoint-providers.ts';
+import { companionModels, companionProviders, providerCatalog } from '../host/providers.ts';
 import { encodePrivate } from '../host/private-config.ts';
 import type { Row } from '../shared/replay.ts';
 import { connectFixtureOffer, fixtureReady, fixtureRendezvous } from './fixture-bridge.ts';
@@ -283,6 +283,63 @@ test('endpoint context windows preserve old overrides, detect per-model limits, 
   assert.equal(store.config(id)?.contextWindow,undefined);assert.deepEqual(limits(),[64000,4096,32768]);assert.deepEqual(outputLimits(),[32768,4096,32768]);
   await store.save({...input,provider:id,contextWindow:65536});assert.deepEqual(limits(),[65536,65536,65536]);assert.deepEqual(outputLimits(),[32768,32768,32768]);
   await assert.rejects(store.save({...input,provider:id,contextWindow:0}),/at least 2/);
+});
+
+test('endpoint discovery reads llama.cpp meta.n_ctx and /props capabilities and preserves reasoning_content across turns',{timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-llama-props-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const calls:Row[]=[];
+  const endpoint=createServer(async(req,res)=>{
+    if(req.url==='/v1/models'){
+      res.setHeader('content-type','application/json');
+      res.end(JSON.stringify({data:[{id:'Qwen4-35B-A3B',meta:{n_ctx:131072}}]}));
+      return;
+    }
+    if(req.url==='/props'){
+      res.setHeader('content-type','application/json');
+      res.end(JSON.stringify({
+        total_slots:2,
+        default_generation_settings:{n_ctx:131072},
+        chat_template_caps:{reasoning_effort_levels:['low','high','xhigh'],reasoning_effort_rejected:['minimal','medium','max']},
+      }));
+      return;
+    }
+    if(req.url==='/v1/chat/completions'){
+      let text='';for await(const chunk of req)text+=chunk;const body=JSON.parse(text);calls.push(body);
+      const turn=calls.length;
+      const delta=turn===1
+        ?{reasoning_content:'Initial tactical thought.',tool_calls:[{index:0,id:'call_1',type:'function',function:{name:'inspect_counter',arguments:'{}'}}]}
+        :{reasoning_content:'Final synthesis.',content:'7'};
+      res.writeHead(200,{'content-type':'text/event-stream'});
+      res.end(`data: ${JSON.stringify({id:`turn-${turn}`,object:'chat.completion.chunk',model:'Qwen4-35B-A3B',choices:[{index:0,delta,finish_reason:turn===1?'tool_calls':'stop'}]})}\n\ndata: [DONE]\n\n`);
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  endpoint.listen(0,'127.0.0.1');await once(endpoint,'listening');t.after(()=>{endpoint.closeAllConnections();endpoint.close();});
+  const addr=endpoint.address();assert.ok(addr&&typeof addr!=='string');const url=`http://127.0.0.1:${addr.port}/v1`;
+  let models=companionModels(dir),store=await endpointProviders(models,dir);
+  const {provider}=await store.save({url,reasoning:'openai'});
+  assert.equal(models.getModel(provider,'Qwen4-35B-A3B')?.contextWindow,131072);
+  assert.equal(endpointTotalSlots(provider),2);
+  // Reload from persisted endpoints.json and verify /props metadata + efforts survive restart.
+  models=companionModels(dir);store=await endpointProviders(models,dir);
+  assert.equal(endpointTotalSlots(provider),2);
+  const catalog=await providerCatalog(models,async()=>false);
+  const local=catalog.find(p=>p.id===provider)!;
+  assert.deepEqual(local.models[0].efforts,['default','low','high','xhigh']);
+  // Verify reasoning_content is echoed back verbatim on historical assistant messages across turns.
+  const model=models.getModel(provider,'Qwen4-35B-A3B')!;
+  const first=await models.streamSimple(model,{messages:[{role:'user',content:'Turn 1',timestamp:1}],tools:[{name:'inspect_counter',description:'Read counter',parameters:{type:'object',properties:{}}}]},{reasoning:'low'}).result();
+  const second=await models.streamSimple(model,{messages:[
+    {role:'user',content:'Turn 1',timestamp:1},
+    first,
+    {role:'toolResult',toolCallId:'call_1',toolName:'inspect_counter',content:[{type:'text',text:'7'}],isError:false,timestamp:2},
+    {role:'user',content:'Turn 2',timestamp:3},
+  ]},{reasoning:'low'}).result();
+  assert.equal(second.stopReason,'stop');
+  assert.equal(calls[0].reasoning_effort,'low');
+  const replayedAssistant=calls[1].messages.find((m:Row)=>m.role==='assistant');
+  assert.equal(replayedAssistant?.reasoning_content,'Initial tactical thought.');
 });
 
 test('a saved LAN-compatible endpoint lists models and completes a streamed tool round trip after restart', {timeout:15000},async t=>{
