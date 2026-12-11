@@ -109,7 +109,7 @@ test('flight_deck_inoperable wakes Theater even on a non-leader, alerts on repai
   assert.match(taskPolicy('SAG','fleet'),/allow_alignment: false/);
   assert.match(taskPolicy('Sub','submarine'),/sprint and drift.*plan/);
   assert.match(taskPolicy('Sub','submarine'),/raised masts expose you.*mask launch transients/);
-  assert.match(taskPolicy('Sub','submarine'),/MOSS decoy.*engage_point.*acoustically mask.*control_wire_torpedo/);
+  assert.match(taskPolicy('Sub','submarine'),/MOSS decoy.*engage with a point target.*acoustically mask.*control_wire_torpedo/);
   assert.doesNotMatch(taskPolicy('SAG','fleet'),/MOSS decoy/);
   assert.doesNotMatch(taskPolicy('Strike','strike'),/dormant in a ship’s baffles|MOSS decoy/);
   assert.doesNotMatch(theaterPolicy(),/dormant in a ship’s baffles|MOSS decoy/);

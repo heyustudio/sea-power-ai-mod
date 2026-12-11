@@ -56,7 +56,7 @@ test('assigned visual identification rechecks the plot fix, observes identificat
     const stop=await bridge.command();assert.deepEqual([stop.kind,stop.actor_id,stop.setting_id,stop.setting_value,stop.source_snapshot_sequence],[7,actor,'cancel-action','visual_identify',6]);
     for(const k of ['track_id','target_task_id','waypoints'])assert.equal(stop[k],undefined);
     const stopped={...receipt,command_id:stop.command_id,simulation_s:6};await bridge.receipt(stopped);await done;
-    assert.equal(refused.length,6);assert.match(refused[0],/different commander/);for(const r of refused.slice(1,3))assert.match(r,/current position estimate/);assert.match(refused[3],/unavailable/);
+    assert.equal(refused.length,6);assert.match(refused[0],/different commander/);assert.match(refused[1],/no longer on the current plot \(destroyed or lost\)/);assert.match(refused[2],/bearing-only with no current position estimate/);assert.match(refused[3],/unavailable/);
     assert.match(refused[4],/different commander/);assert.match(refused[5],/No cancellable platform action/);
     const [opening,result,atReceipt,next,changed,stopResult,,activityChange,latest,card]=received;assert.equal(opening.own_units[0].can_visual_identify,true);assert.ok(opening.contacts[gone].position_estimate);
     const stamp={status:'acknowledged',command_id:receipt.command_id,simulation_s:receipt.simulation_s};

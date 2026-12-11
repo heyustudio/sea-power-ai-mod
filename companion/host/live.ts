@@ -11,19 +11,19 @@ import {canReturnToStation,movementScope,requireMovementScope,wireMovementScope,
 import {canCancelRtb,canReturnToBase} from './recovery.ts';
 import {storeCommand,type NativeOrder,type StoreBody} from './native-orders.ts';
 import {canRadioIdentify,radioBatchLimit} from './radio.ts';
-import {canCancelAction,canMarkContact,canVisualIdentify,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
+import {canCancelAction,canMarkContact,canVisualIdentify,missingTrackPointReason,reportedContactPoint,type MarkAffiliation} from './contacts.ts';
 import {ContactHistory} from './contact-history.ts';
 import {bundledLandDistance,CoastalShips} from './coastal-ships.ts';
 import {canSetSilentRunning} from './silent-running.ts';
 import {validateDoctrineUpdate,type AaSalvoSize,type Doctrine,type DoctrineUpdate} from './doctrine.ts';
 import {canJam,emconReport,snorkelReport,type EmconState,type SnorkelAction} from './platform-switches.ts';
-import {resolvePoint,type Point,type PointRef} from './point-ref.ts';
+import {missingPointReason,resolvePoint,type Point,type PointRef} from './point-ref.ts';
 import {isRadarRole,isSensorPowerId,radarRoleReport,sensorPowerReport,type PowerState,type RadarRole} from './sensor-power.ts';
 import {isSonarModeId,sonarModeReport,type SonarMode,type SonarModeId} from './sonar-mode.ts';
 import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDecoyDeviceId,isDeviceId,isTowedDepthId,towedArrayReport,towedDecoyReport,type ArrayAction,type DecoyDeviceId,type DeviceId,type TowedArrayValue,type TowedDepthId,type TowedSearchDepth} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,ownedPendingOnDeck,pendingGroupOnDeck,readyOnDeck} from './deck.ts';
-import type {ReferenceQuery} from './reference.ts';
+import {toWireReferenceQuery,type ReferenceQuery} from './reference.ts';
 import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptRequestId,type CommanderPromptRejection,type CommanderPromptScope} from './commander-traffic.ts';
@@ -363,7 +363,7 @@ export class LiveSession extends EventEmitter{
   }
   jamPoint(session:string,actor:string,destination:PointRef,thread:string,linkId:string){
     const fixed=this.snapshot&&resolvePoint(this.snapshot,destination);
-    if(!fixed)throw Error('Jam point requires valid coordinates or a current published point');
+    if(!fixed)throw Error(this.snapshot?missingPointReason(this.snapshot,destination,'jam'):'Jam point requires valid coordinates or a current published point');
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'jam-point',setting_value:'start',waypoints:[fixed]});
   }
   jamTrack(session:string,actor:string,track:string,thread:string,linkId:string){
@@ -504,12 +504,12 @@ export class LiveSession extends EventEmitter{
         if(!row.contacts.some((c:Row)=>c.track_id===body.track_id))throw Error('Contact mark requires a current player-side track');
       }else if(body.setting_id==='visual-identify'){
         if(!canVisualIdentify(unit))throw Error('Visual identification unavailable for this unit');
-        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Visual identification requires a current position estimate for this track');
+        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error(missingTrackPointReason(row,body.track_id,'visual_identify'));
       }else if(body.setting_id==='jam-point'){
         if(!canJam(unit))throw Error('Point jamming unavailable for this unit');
       }else if(body.setting_id==='jam-track'){
         if(!canJam(unit))throw Error('Offensive jamming unavailable for this unit');
-        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error('Contact jamming requires a current position estimate for this track');
+        if(!reportedContactPoint(row.contacts.find((c:Row)=>c.track_id===body.track_id)))throw Error(missingTrackPointReason(row,body.track_id,'jam'));
       }else if(body.setting_id==='cancel-action'){
         if(!canCancelAction(unit))throw Error('No cancellable platform action advertised for this unit');
       }else if(body.setting_id==='set-doctrine'){
@@ -760,12 +760,13 @@ export class LiveSession extends EventEmitter{
   referenceLookup(session:string,q:ReferenceQuery):Promise<Row|undefined>{
     const wire=this.wire,profile=this.profile;
     if(this.ended||!wire||!profile||this.state.session!==session||!this.snapshot||!this.hasNativeCapability('reference_lookup','resolved-v1'))return Promise.resolve(undefined);
-    const key=JSON.stringify([q.reference_id?.trim().toLowerCase()??'',q.name?.trim().toLowerCase()??'',q.kind??'',q.section??'']);
+    const wireQuery=toWireReferenceQuery(q);
+    const key=JSON.stringify([wireQuery.reference_id?.toLowerCase()??'',wireQuery.name?.toLowerCase()??'',wireQuery.kind??'',wireQuery.section??'']);
     const cached=this.referenceCache.get(key);
     if(cached)return Promise.resolve(structuredClone(cached));
     const existing=this.referenceInFlight.get(key);
     if(existing)return existing.then(card=>!this.ended&&this.wire===wire&&this.profile===profile&&this.state.session===session&&card?structuredClone(card):undefined);
-    const request=this.readFastReference(session,q,'reference_lookup','resolved-v1',5000).then(card=>{
+    const request=this.readFastReference(session,wireQuery,'reference_lookup','resolved-v1',5000).then(card=>{
       if(card&&this.wire===wire&&this.profile===profile&&['found','ambiguous','not_found','section_unavailable','reference_too_large','invalid_query'].includes(card.status)){
         if(this.referenceCache.size>=512){const oldest=this.referenceCache.keys().next().value;if(oldest!==undefined)this.referenceCache.delete(oldest);}
         this.referenceCache.set(key,structuredClone(card));

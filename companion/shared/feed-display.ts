@@ -6,13 +6,13 @@ const actions:Record<string,string>={
   read_player_report:'Read player report',read_player_changes:'Read player changes',contact_info:'Inspect contact',
   read_report:'Read report',read_changes:'Read changes',read_fuel_range:'Read fuel range',preview_engagement_range:'Preview engagement range',sample_terrain:'Sample terrain',
   assign_group:'Assign units',release_units:'Return units to Theater',engage_contact:'Engage contact',engage_estimate:'Engage estimated position',
-  assign_task_group:'Assign task group',attack_track:'Attack track',engage_track:'Engage track',
+  assign_task_group:'Assign task group',attack_track:'Attack track',engage:'Engage',engage_track:'Engage track',engage_point:'Engage point',
   radio_identify:'Hail contact',visual_identify:'Request visual identification',mark_contact:'Mark contact',set_unit_speed:'Set speed',
   set_speed:'Set speed',set_height:'Set altitude',set_height_preset:'Set altitude',height_preset:'Set altitude',set_depth:'Set depth',depth_preset:'Set depth',
   emcon:'Set emissions control',set_emcon:'Set emissions control',release_route:'Release route',release_owned_task:'Release task',
   jam:'Jam',jam_point:'Jam area',jam_track:'Jam contact',launch_prepared_aircraft:'Authorize prepared launch',set_doctrine:'Set doctrine',
   launch:'Launch standby aircraft',authorize_launch:'Authorize prepared launch',cancel_launch:'Cancel pending launch',
-  force_recover_launch:'Force Recover aircraft',
+  force_recover:'Force Recover aircraft',force_recover_launch:'Force Recover aircraft',
   inspect_formation:'Inspect formation',change_station:'Change station',formation_station:'Change station',reform:'Reform flight',formation_reform:'Reform flight',
   join:'Join formation',detach:'Detach from formation',merge:'Merge formations',disband:'Disband formation',set_control_mode:'Set formation control mode',
    cease_fire:'Cease Fire',formation_cease_fire:'Formation Cease Fire',cancel_rtb:'Cancel RTB',
@@ -23,6 +23,10 @@ export function actionLabel(id:string){const key=id.replaceAll('-','_');return a
 function toolAction(row:Row){
   const op=row.data?.requested?.op,tool=row.event==='agent_tool_refused'?row.data?.tool:row.text;
   if(tool==='flight_deck'&&op==='cancel_launch'&&typeof row.data?.requested?.aircraft_actor_id==='string')return actionLabel('force_recover_launch');
+  if(tool==='engage'||op==='engage'){
+    const t=row.data?.requested?.target;
+    if(t&&typeof t==='object')return actionLabel(typeof t.track_id==='string'&&!('kind' in t)?'engage_track':'engage_point');
+  }
   const action=tool==='formation'&&op==='inspect'?'inspect_formation':typeof op==='string'?op:tool;
   return typeof action==='string'&&action.trim()?actionLabel(action):'Unrecorded action';
 }

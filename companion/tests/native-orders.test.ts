@@ -22,8 +22,8 @@ test('delegated actions carry native orders, receipts and shared observations',{
     const cases:{order:Row;body:Row;handle?:string}[]=[
       {order:{op:'attack_track',track_id:track},body:{kind:5,track_id:track,rounds:1},handle:'admitted-1'},
       {order:{op:'release_engagement',task_id:'admitted-1'},body:{kind:3,target_task_id:'admitted-1'}},
-      {order:{op:'engage_track',track_id:track,weapon_id:fixtureStore,rounds:2},body:{kind:5,track_id:track,weapon_id:fixtureStore,rounds:2},handle:'admitted-2'},
-      {order:{op:'engage_point',destination:{kind:'contact_estimate',track_id:track},weapon_id:fixtureStore,rounds:1},body:{kind:5,weapon_id:fixtureStore,rounds:1,waypoints:[point]},handle:'admitted-3'},
+      {order:{op:'engage',target:{track_id:track},weapon_id:fixtureStore,rounds:2},body:{kind:5,track_id:track,weapon_id:fixtureStore,rounds:2},handle:'admitted-2'},
+      {order:{op:'engage',target:{kind:'contact_estimate',track_id:track},weapon_id:fixtureStore,rounds:1},body:{kind:5,weapon_id:fixtureStore,rounds:1,waypoints:[point]},handle:'admitted-3'},
       {order:{op:'deploy_store',weapon_id:buoy},body:{kind:5,weapon_id:buoy,rounds:1},handle:'admitted-4'},
     ];
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
@@ -58,7 +58,7 @@ test('delegated actions carry native orders, receipts and shared observations',{
     assert.deepEqual(initial.own_units[0].weapons,Object.fromEntries(inventory.entries.map(({weapon_id,...rest})=>[weapon_id,rest])));
     assert.deepEqual(initial.recent_store_events,[{kind:'sonobuoy_deployed',actor_id:peer}]);
     assert.deepEqual(initial.own_units[0].engage_contact,eligible);
-    const weaponOps=['attack_track','engage_track','engage_point','deploy_store'];
+    const weaponOps=['attack_track','engage','deploy_store'];
     assert.ok(weaponOps.every(op=>initial.own_units[0].available_actions.includes(op)));
     assert.deepEqual(reports.filter(l=>[...weaponOps,'act'].includes(l.text)).map(l=>l.data?.native_receipt.task_id),cases.map(c=>c.handle??c.body.target_task_id));
     live.close();await bridge.assertNoMoreCommandsAfterClose();

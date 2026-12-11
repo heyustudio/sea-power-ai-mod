@@ -1,6 +1,6 @@
 import {lit,num,obj,opt,type Static} from '@earendil-works/pi-schema';
-import {reportedContactPoint} from './contacts.ts';
-import {pointRef,resolvePoint,type Point} from './point-ref.ts';
+import {missingTrackPointReason,reportedContactPoint} from './contacts.ts';
+import {isTrackTarget,missingPointReason,resolvePoint,targetRef,type Point} from './point-ref.ts';
 import {reportedId} from './tool-inputs.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -8,9 +8,8 @@ const track=reportedId('Track ID with a current position_estimate. Check native_
 const weapon=reportedId('Fitted weapon_id from this unit’s weapons.');
 const rounds=opt(num({minimum:1,maximum:32,multipleOf:1,description:'Defaults to 1. Ignored for continuous gun engagements (use cease_fire or a new target to stop guns).'}));
 export const weaponActions=[
-  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon (single default shot; use engage_track or plan attack with explicit rounds for multi-missile salvos).'}),track_id:track}),
-  obj({op:lit('engage_track',{description:'Engage a track with the selected weapon.'}),track_id:track,weapon_id:weapon,rounds}),
-  obj({op:lit('engage_point',{description:'Engage a point with the selected weapon. Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists.'}),destination:pointRef,weapon_id:weapon,rounds}),
+  obj({op:lit('attack_track',{description:'Let Sea Power choose the weapon (single default shot; use engage or plan attack with explicit rounds for multi-missile salvos).'}),track_id:track}),
+  obj({op:lit('engage',{description:'Engage target with the selected weapon. Set target to {"track_id":"..."} for a positioned track, or coordinates / contact_estimate / area_center for a point-capable weapon (accepts_point: true). Aim at a confirmed track’s contact_estimate or coordinates rather than a search area_center when a tight fix exists.'}),target:targetRef,weapon_id:weapon,rounds}),
   obj({op:lit('deploy_store',{description:'Release one fitted Chaff, Noisemaker, or airborne Sonobuoy.'}),weapon_id:weapon}),
 ] as const;
 export type NativeOrder=Static<typeof weaponActions[number]>&{actor_id:string};
@@ -44,8 +43,10 @@ export function storeCommand(s:Row,o:NativeOrder):StoreBody{
   const unit=s.own_units.find((u:Row)=>u.actor_id===o.actor_id);if(!unit)throw Error('Unit not currently owned');
   const inv=unit.surface_weapons;
   if(unit.engage_contact?.availability!==2||!inv?.known||inv.remaining_request_budget<=0)throw Error('Native request unavailable for this unit');
-  if('track_id' in o&&!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===o.track_id)))throw Error('Track has no current player-side position estimate');
-  if(o.op==='attack_track')return {kind:5,track_id:o.track_id,rounds:1};
+  if(o.op==='attack_track'){
+    if(!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===o.track_id)))throw Error(missingTrackPointReason(s,o.track_id,'attack_track'));
+    return {kind:5,track_id:o.track_id,rounds:1};
+  }
   const item=inv.entries.find((w:Row)=>w.weapon_id===o.weapon_id),count='rounds' in o&&o.rounds!==undefined?o.rounds:1,air=unit.kind===3||unit.kind===4;
   const needed=item?.weapon_type==='Projectile'&&!item.gun_window_sim_s?1:count;
   if(!item||(air&&!(item.available_rounds>=needed))||(item.gun_window_sim_s&&count!==1))throw Error('Selection unavailable for this unit or count');
@@ -55,10 +56,12 @@ export function storeCommand(s:Row,o:NativeOrder):StoreBody{
     return {kind:5,weapon_id:o.weapon_id,rounds:1};
   }
   if(item.ready_to_launch===false)throw Error('Weapon mount is inoperable or offline');
-  if('destination' in o){
-    const p=resolvePoint(s,o.destination);if(!p)throw Error('Current published point required');
-    if(!item.accepts_point)throw Error('Store does not accept a point');
-    return {kind:5,weapon_id:o.weapon_id,rounds:count,waypoints:[p]};
+  const target=o.target;
+  if(isTrackTarget(target)){
+    if(!reportedContactPoint(s.contacts.find((c:Row)=>c.track_id===target.track_id)))throw Error(missingTrackPointReason(s,target.track_id,'engage'));
+    return {kind:5,weapon_id:o.weapon_id,rounds:count,track_id:target.track_id};
   }
-  return {kind:5,weapon_id:o.weapon_id,rounds:count,track_id:o.track_id};
+  if(!item.accepts_point)throw Error(`${item.label??o.weapon_id} (${o.weapon_id}) does not accept a point target (accepts_point: false); use target: {"track_id":"..."} against a positioned track, or choose a weapon with accepts_point: true.`);
+  const p=resolvePoint(s,target);if(!p)throw Error(missingPointReason(s,target,'engage'));
+  return {kind:5,weapon_id:o.weapon_id,rounds:count,waypoints:[p]};
 }

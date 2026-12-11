@@ -27,7 +27,7 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
     const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'}),read=()=>call('read_report',{});
     const cancel=(id:string)=>call('flight_deck',{actor_id:deck,action:{op:'cancel_launch',launch_id:id}});
-    const recover=(id:string)=>call('flight_deck',{actor_id:deck,action:{op:'cancel_launch',aircraft_actor_id:id}});
+    const recover=(id:string)=>call('flight_deck',{actor_id:deck,action:{op:'force_recover',aircraft_actor_id:id}});
     let step=0;const refused:string[]=[];
     fake.setResponses(Array.from({length:24},()=>async context=>{
       const last=context.messages.filter(m=>m.role==='toolResult').at(-1);if(last?.isError)refused.push(JSON.stringify(last.content));
@@ -64,7 +64,7 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     await ack(force,'native_force_recover_requested_check_observation');await done;
     assert.equal(refused.length,8);assert.match(refused[0],/Unknown launch_id/);assert.match(refused[1],/Unknown launch_id/);assert.match(refused[2],/No cancellable owned pending/);assert.match(refused[3],/Cancellation already sent/);assert.match(refused[4],/Cancellation already requested/);
     assert.match(refused[5],/not currently eligible/);assert.match(refused[6],/Force Recover already sent/);assert.match(refused[7],/not currently eligible/);
-    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='flight_deck'&&l.data?.requested.op==='cancel_launch');
+    const logs=live.chat.filter(l=>l.thread==='Theater');const receipts=logs.filter(l=>l.text==='flight_deck'&&(l.data?.requested.op==='cancel_launch'||l.data?.requested.op==='force_recover'));
     assert.deepEqual(receipts.map(r=>r.data?.native_receipt.command_id),[abort.command_id,force.command_id]);
     const views=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result);assert.deepEqual(views.map(r=>r.snapshot_sequence),[1,4,5,6,7]);
     assert.deepEqual(views.map(r=>r.own_units[0].flight_deck.owned_pending.find((p:Row)=>p.launch_id===owned)?.cancel_requested),[false,false,true,undefined,undefined]);

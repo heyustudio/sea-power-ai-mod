@@ -20,7 +20,7 @@ Theater hears global contact changes and batches comparable repeated air notices
 | `read_changes` | Pass the last complete report’s positive integer `snapshot_sequence` as `since`. Omit it to recover a baseline. Each conversation has its own cursor; an event-only notice is not a new baseline. |
 | `read_report` | Inspect the full current side picture, or select `actor_ids` and/or a `section` (`summary`, `movement`, `formation`, `deck`). Scoped reads leave the conversation’s full-report cursor alone. |
 | `read_fuel_range` | Pass `actor_ids` (1–16 unique aircraft or helicopter IDs from your side’s report) to inspect the stock range rings from one observation. Leaves the report cursor alone. |
-| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Pass `reference_id` or `name` (with optional `kind`), and optional `section`. |
+| `lookup_reference` | Read the game’s encyclopedia for nominal equipment capabilities. Pass a game name or `reference_id` in `query` (with optional `kind` for names), and optional `section`. |
 | `preview_engagement_range` | Read Sea Power’s stock weapon-hover envelope for an owned `actor_id`, its fitted `weapon_id`, and a live, positioned `track_id`. Compare `estimated_contact_distance_nmi` with `min_range_nmi` and `max_range_nmi`; check `limiting_factor` and `observed_simulation_s`. Skip calling when already well beyond the weapon’s known `max_range_nmi`. This is a preview, not launch authorization. |
 | `sample_terrain` | Sample a 15×15 local grid of the game’s terrain at explicit `center` coordinates. Choose `spacing_nmi` from 0.25 to 5 (default 1). Keep the whole grid below 89.5° absolute latitude. Rows run north to south, columns west to east: `.` water, `#` land, `?` unknown. Coordinates and step sizes come with the samples. |
 | `delegate_analysis` | Give a read-only worker one question. The caller continues its turn and receives the result later. The worker can use `sample_terrain` and calculate detour waypoints, but cannot issue orders. |
@@ -61,7 +61,7 @@ For surface ships and submarines, the bridge samples fixed movement legs against
     { "point": { "latitude_deg": 14.6, "longitude_deg": 142.7 }, "speed": "full", "surface_radar": true },
     {
       "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 },
-      "attack": { "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 4, "salvo": "total" }
+      "attack": { "target": { "track_id": "track-7006" }, "weapon_id": "weapon-2", "rounds": 4, "salvo": "total" }
     },
     { "point": { "latitude_deg": 14.6, "longitude_deg": 142.9 }, "posture": "tight" }
   ]
@@ -93,7 +93,7 @@ Omit optional leg fields to keep the unit’s current settings unchanged.
 | Final leg only | `finish` | `return_to_base`, or `refuel` with `tanker_id`. Refuel must still be available at arrival; `BingoFuel` locks out new orders. An order is not observed fuel transfer. |
 | Native attack trigger | `attack` | Choose one form below. The game's attack trigger can differ from ordinary waypoint arrival. |
 
-**Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; a `track_id` inside `attack` instead binds a native target.
+**Point forms:** `{ "latitude_deg": 14.8, "longitude_deg": 142.3 }` (optional `kind: "coordinates"`); `{ "kind": "area_center", "area_id": "area-3" }`; `{ "kind": "contact_estimate", "track_id": "track-7006" }`. These resolve to fixed points at submission; `{ "track_id": "track-7006" }` inside `attack.target` instead binds a native track target.
 
 ### Single units and formations
 
@@ -107,12 +107,12 @@ An eligible independent unit or follower takes a unit-scoped waypoint plan. A fo
 | Explicit attack | Lets the game recruit eligible native participants. An explicit fitted-weapon formation attack requires a non-`local` mode and suitable matching ammunition. A single-unit attack does not request formation participation. |
 | Terminal RTB / refuel | Addresses the selected actor, not all followers. |
 
-### Two `attack` forms
+### Two `attack.target` forms
 
 | Intent | Example `attack` object |
 | --- | --- |
-| Fitted weapon against a reported track | `{ "track_id": "track-7006", "weapon_id": "weapon-2", "rounds": 2 }` |
-| Fitted weapon or compatible store against a point | `{ "point": { "latitude_deg": 14.8, "longitude_deg": 142.3 }, "weapon_id": "weapon-2", "rounds": 2 }` |
+| Fitted weapon against a reported track | `{ "target": { "track_id": "track-7006" }, "weapon_id": "weapon-2", "rounds": 2 }` |
+| Fitted weapon or compatible store against a point | `{ "target": { "latitude_deg": 14.8, "longitude_deg": 142.3 }, "weapon_id": "weapon-2", "rounds": 2 }` |
 
 Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default — each participating launcher in a formation fires `rounds`) or `total` (cap `rounds` across the formation). Native fit and salvo constraints still apply. An explicit formation attack needs a non-`local` formation mode.
 
@@ -137,8 +137,7 @@ Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific
 | `op` | Additional fields |
 | --- | --- |
 | `attack_track` | `track_id`; Sea Power chooses the weapon. |
-| `engage_track` | `track_id`, fitted `weapon_id`, and optional `rounds` (defaults to 1; 1–32, or 1 for one native gun firing window). Up to 7 concurrent engagements per unit. |
-| `engage_point` | `destination`, fitted point-compatible `weapon_id`, and optional `rounds` (defaults to 1; same bounds). |
+| `engage` | `target` (`{ "track_id": "..." }` for a positioned track, or `{ "latitude_deg", "longitude_deg" }` / `{ "kind": "contact_estimate", "track_id" }` / `{ "kind": "area_center", "area_id" }` for a point-capable weapon), fitted `weapon_id`, and optional `rounds` (defaults to 1; 1–32, or 1 for one native gun firing window). Up to 7 concurrent engagements per unit. |
 | `deploy_store` | `weapon_id` for one supported untargeted expendable (chaff requires a ready mount). |
 | `set_unit_speed` | `speed_knots` (the host applies `speed_scope` automatically). Aircraft speed is clamped by altitude/performance; submarine speed is capped while `silent_running` is on. |
 | `set_vertical_preset` | `preset_id` (the host infers altitude vs depth from unit type). Updates queued waypoint heights/depths too. |
@@ -150,7 +149,7 @@ Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific
 | `set_sonar_mode` | `setting_id`; `mode`: `on`/`off` for the active-sonar group, or `active`/`passive` for a device. |
 | `set_sonobuoy_mode` | `mode`: `above_layer`, `below_layer`, or `intermittent`, from the aircraft's `sonobuoy_mode_choices`. Confirm the aircraft-wide setting in `observed_sonobuoy_mode`; it remains in effect for later releases. |
 | `set_towed_array` | `system_id`; `state`: `deploy` or `retract` (enforces deploy speed, altitude, and water-depth bounds). |
-| `jam` | Either `track_id` (positioned track, dynamically tracked; idempotent if already jamming that track) or `destination` (fixed point). Bounded by range, horizon/LOS, and jam cone. |
+| `jam` | `target`: `{ "track_id": "..." }` (positioned track, dynamically tracked; idempotent if already jamming that track) or a point (`{ "latitude_deg", "longitude_deg" }`, `contact_estimate`, or `area_center`). Bounded by range, horizon/LOS, and jam cone. |
 | `radio_identify` | `track_ids`: one to eight distinct current tracks. Any surfaced/airborne player unit (ship, aircraft, helicopter, surfaced sub, land unit) may hail; range is LOS + 1.2× radio horizon. `communication_failed` (out of range/no LOS) does not burn the per-target attempt. Returns `radio_results` with immediate plot identification on `reply_received`. |
 | `visual_identify` | `track_id`: a current positioned track (mobile units only). |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
@@ -197,7 +196,8 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 | --- | --- |
 | `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16, within both the aircraft and selected loadout `max_launch_count`). Use `flight_deck.standby_aircraft`. |
 | `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
-| `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
+| `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. |
+| `force_recover` | Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 
 `pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `act` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
 
