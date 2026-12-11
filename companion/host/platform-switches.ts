@@ -24,8 +24,9 @@ export function emconReport(unit:Row){
   const {choices,observed}=fittedSwitch(unit,'emcon',emconStates);
   return {can_set_emcon:choices.length>0,emcon_choices:choices,observed_emcon:observed};
 }
-export function snorkelReport(unit:Row){
+export function snorkelReport(unit:Row):{snorkel_choices?:SnorkelAction[];observed_snorkel?:string|null;snorkel_max_depth_ft?:number;snorkel_max_speed_knots?:number}{
   const row=unit.platform_controls?.settings?.find((s:Row)=>s.setting_id==='snorkel');
+  if(unit.kind!==2&&!row)return {};
   const {choices,observed}=fittedSwitch(unit,'snorkel',snorkelActions);
   return {snorkel_choices:choices,observed_snorkel:observed,
     ...(row?.maximum_depth_ft!=null?{snorkel_max_depth_ft:row.maximum_depth_ft}:{}),

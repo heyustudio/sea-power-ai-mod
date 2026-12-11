@@ -87,15 +87,19 @@ export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.inc
 
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;
-  const sensors=Array.isArray(unit.native_waypoint_sensors)?unit.native_waypoint_sensors:null;
+  const sensors=Array.isArray(unit.native_waypoint_sensors)&&unit.native_waypoint_sensors.length?unit.native_waypoint_sensors:null;
   const weapons=report.weapons?Object.values(report.weapons as Record<string,Row>):[];
   const hasDipSonar=unit.kind===4&&report.navigation_scope==='unit'&&Array.isArray(sensors)&&sensors.includes('towed_sonar')&&
     Object.values((report.towed_arrays??{}) as Record<string,Row>).some(t=>t.choices?.includes('deploy'));
-  return {speed:true,vertical:sub?[...subDepthBands]:null,altitude_ft:air,
-    sensors,posture:report.can_set_doctrine??false,
-    explicit_weapon:weapons.length>0,sonobuoy_line:air&&report.navigation_scope==='unit'&&weapons.some(w=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0),
+  return {speed:true,
+    ...(sub?{vertical:[...subDepthBands]}:{}),
+    ...(air?{altitude_ft:true}:{}),
+    ...(sensors?{sensors}:{}),
+    ...(report.can_set_doctrine?{posture:true}:{}),
+    ...(weapons.length>0?{explicit_weapon:true}:{}),
+    ...(air&&report.navigation_scope==='unit'&&weapons.some(w=>w.weapon_type==='Sonobuoy'&&w.available_rounds>0)?{sonobuoy_line:true}:{}),
     ...(hasDipSonar?{dip_sonar_line:true}:{}),
-    return_to_base:report.can_return_to_base??false};
+    ...(report.can_return_to_base?{return_to_base:true}:{})};
 }
 
 export function routeCommand(s:Row,a:RoutePlan,roster?:string[]):NativeRouteBody{

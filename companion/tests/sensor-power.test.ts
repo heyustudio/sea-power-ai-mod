@@ -51,12 +51,12 @@ test('assigned sensor power uses the exact group or device choice and observes c
     await done;assert.equal(refused.length,5);assert.match(refused[0],/different commander/);assert.match(refused[4],/choice unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text==='set_sensor_power').map(l=>[l.data?.requested.setting_id,l.data?.native_receipt.reason_code]),[[group,reason],[device,reason]]);
     const [opening,groupReceipt,deviceReceipt]=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0].sensor_power);
-    assert.deepEqual(opening,{[group]:{label:'Optics',observed_power:'mixed',choices:both},[device]:{label:'Survey sensor',observed_power:'on',choices:both}});
-    assert.equal(groupReceipt[group].observed_power,'mixed');assert.equal(deviceReceipt[device].observed_power,'on');
+    assert.deepEqual(opening,{[group]:'mixed',[device]:{label:'Survey sensor',observed_power:'on'}});
+    assert.equal(groupReceipt[group],'mixed');assert.equal(deviceReceipt[device].observed_power,'on');
     const [base,groupChange,deviceChange]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
-    assert.equal(base.battlefield_baseline.state.units[actor].sensor_power[group].observed_power,'mixed');
-    const changed=(id:string,v:string)=>({patch:{units:{patch:{[actor]:{patch:{sensor_power:{patch:{[id]:{set:{observed_power:v}}}}}}}}}});
-    assert.deepEqual(groupChange.battlefield_delta.state_changes,changed(group,'on'));assert.deepEqual(deviceChange.battlefield_delta.state_changes,changed(device,'off'));
+    assert.equal(base.battlefield_baseline.state.units[actor].sensor_power[group],'mixed');
+    assert.deepEqual(groupChange.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{patch:{sensor_power:{set:{[group]:'on'}}}}}}}});
+    assert.deepEqual(deviceChange.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{patch:{sensor_power:{patch:{[device]:{set:{observed_power:'off'}}}}}}}}}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn group choice: 0 commands. Group on acknowledged at 3; still mixed at 4, observed on at 5. Device off acknowledged at 5 and observed at 6.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

@@ -49,9 +49,14 @@ export function canReturnToStation(unit:Row):boolean {
 
 export function formationReport(unit:Row){
   const state=unit.tactical_state;
+  const canReturn=canReturnToStation(unit);
   return {role:(['unknown','independent','leader','follower'] as const)[unit.formation_control]??'unknown',
-    id:state?.formation_id??null,mode:state?.formation_mode??null,leader_id:state?.formation_leader_id??null,following_formation:state?.following_formation??null,
-    on_station:state?.on_station??null,can_return_to_station:canReturnToStation(unit)};
+    ...(state?.formation_id!=null?{id:state.formation_id}:{}),
+    ...(state?.formation_mode!=null?{mode:state.formation_mode}:{}),
+    ...(state?.formation_leader_id!=null?{leader_id:state.formation_leader_id}:{}),
+    ...(state?.following_formation!=null?{following_formation:state.following_formation}:{}),
+    ...(state?.on_station!=null?{on_station:state.on_station}:{}),
+    ...(canReturn?{can_return_to_station:true}:{})};
 }
 
 // Station membership, not currently following, is the indivisible ownership unit.

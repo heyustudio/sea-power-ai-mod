@@ -9,5 +9,5 @@ export function canCancelRtb(unit:Row){
 }
 export function landingReports(snapshot:Row,actors?:readonly string[]){
   return (snapshot.battlefield_events??[]).filter((e:Row)=>e.kind==='own_aircraft_landed'&&typeof e.actor_id==='string'&&(!actors||actors.includes(e.actor_id)))
-    .map((e:Row)=>({actor_id:e.actor_id,simulation_s:e.simulation_s,sequence:e.sequence}));
+    .map((e:Row)=>({actor_id:e.actor_id,simulation_s:typeof e.simulation_s==='number'?Math.round(e.simulation_s*10)/10:e.simulation_s,sequence:e.sequence}));
 }

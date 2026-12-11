@@ -14,8 +14,8 @@ test('reports carry native alignment reasons separately, and the next delta can 
   assert.equal(before.state.units.A.activity_target_track_id,'track-9');
   assert.equal(before.state.units.A.observed_activity_reason,'target_too_far');
   const next=cursor.next('link',2,11,{units:{A:view(false)}},1).battlefield_delta!;
-  assert.deepEqual(next.state_changes,{patch:{units:{patch:{A:{set:{observed_activity:'Heading to waypoint',observed_activity_reason:null},
-    remove:['activity_target_track_id']}}}}});
+  assert.deepEqual(next.state_changes,{patch:{units:{patch:{A:{set:{observed_activity:'Heading to waypoint'},
+    remove:['activity_target_track_id','observed_activity_reason']}}}}});
 });
 
 test('aerial refueling status and tanker queue project into full reports, deltas, and scoped reads only when present',()=>{

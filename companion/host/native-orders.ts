@@ -18,13 +18,19 @@ export type StoreBody={kind:5;rounds:number;weapon_id?:string;track_id?:string;w
 export function storeReport(unit:Row){
   const inv=unit.surface_weapons;
   if(!inv&&!unit.engage_contact)return {};
-  const weapons=inv?.known?Object.fromEntries(inv.entries.map((w:Row)=>{const {weapon_id,...rest}=w;return [weapon_id,rest];})):null;
+  const weapons=inv?.known?Object.fromEntries(inv.entries.map((w:Row)=>{
+    const {weapon_id,...rest}=w;
+    return [weapon_id,{...rest,
+      ...(rest.reference_range_nmi!==undefined?{reference_range_nmi:round1(rest.reference_range_nmi)}:{}),
+      ...(rest.reference_aa_range_nmi!==undefined?{reference_aa_range_nmi:round1(rest.reference_aa_range_nmi)}:{})}];
+  })):null;
   return {engage_contact:unit.engage_contact??null,
     weapons,remaining_request_budget:inv?.remaining_request_budget??null};
 }
 const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
 const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
 const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
+const maxRecentStoreEvents=20;
 function projectWeaponInFlight(w:Row,i:number){
   const {shot_id,...rest}=w;
   return [typeof shot_id==='string'&&shot_id?shot_id:String(i),{...rest,
@@ -35,8 +41,9 @@ function projectWeaponInFlight(w:Row,i:number){
 export function storeObservations(s:Row,actors?:readonly string[]){
   const list=s.own_weapons_in_flight?.filter((e:Row)=>!actors||actors.includes(e.launcher_id));
   const inFlight=list?Object.fromEntries(list.map(projectWeaponInFlight)):null;
-  return {own_weapons_in_flight:inFlight,
-    recent_store_events:s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)))??null};
+  const rawEvents=s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)));
+  const recentStoreEvents=rawEvents?rawEvents.slice(-maxRecentStoreEvents).map((e:Row)=>e.simulation_s!==undefined?{...e,simulation_s:round1(e.simulation_s)}:e):null;
+  return {own_weapons_in_flight:inFlight,recent_store_events:recentStoreEvents};
 }
 
 export function storeCommand(s:Row,o:NativeOrder):StoreBody{

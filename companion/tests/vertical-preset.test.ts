@@ -29,7 +29,7 @@ for(const spec of [
         switch(child++){
           case 0:return call('read_report',{});
           case 1:{const unit=live.chat.find(x=>x.thread==='Survey'&&x.text==='read_report')?.data?.result.own_units[0];
-            assert.deepEqual(unit.vertical_presets[spec.action],[spec.withdrawn,spec.valid]);assert.equal(unit[spec.measurement],spec.feet[0]);
+            assert.deepEqual(unit.vertical_presets[spec.action],{[spec.withdrawn.preset_id]:'feet' in spec.withdrawn?spec.withdrawn.feet:null,[spec.valid.preset_id]:'feet' in spec.valid?spec.valid.feet:null});assert.equal(unit[spec.measurement],spec.feet[0]);
             // Withdraw a choice after the group sees it. The other unit still offers it.
             await bridge.observation(frame(2,spec.before));return preset(spec.withdrawn.preset_id);}
           case 2:{const last=request.messages.filter(m=>m.role==='toolResult').at(-1);rejected=last?.isError===true;return preset(spec.valid.preset_id);}

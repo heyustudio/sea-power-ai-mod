@@ -51,12 +51,12 @@ test('assigned sonar mode uses group and device choices and waits for observed m
     await done;assert.equal(refused.length,5);assert.match(refused[0],/different commander/);for(const r of refused.slice(1))assert.match(r,/Sonar mode choice unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text==='set_sonar_mode').map(l=>[l.data?.requested.setting_id,l.data?.requested.mode,l.data?.native_receipt.reason_code]),[[group,'on',reason],[device,'active',reason]]);
     const [opening,afterDeviceReceipt]=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0].sonar_modes);
-    assert.deepEqual(opening,{[group]:{label:group,observed_mode:'mixed',choices:['on','off']},[device]:{label:device,observed_mode:'passive',choices:['active','passive']}});
+    assert.deepEqual(opening,{[group]:'mixed',[device]:{label:device,observed_mode:'passive'}});
     assert.equal(afterDeviceReceipt[device].observed_mode,'passive');
     const [base,unchanged,groupChanged,deviceChanged]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
-    assert.equal(base.battlefield_baseline.state.units[actor].sonar_modes[group].observed_mode,'mixed');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
-    const change=(id:string,v:string)=>({patch:{units:{patch:{[actor]:{patch:{sonar_modes:{patch:{[id]:{set:{observed_mode:v}}}}}}}}}});
-    assert.deepEqual(groupChanged.battlefield_delta.state_changes,change(group,'on'));assert.deepEqual(deviceChanged.battlefield_delta.state_changes,change(device,'active'));
+    assert.equal(base.battlefield_baseline.state.units[actor].sonar_modes[group],'mixed');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
+    assert.deepEqual(groupChanged.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{patch:{sonar_modes:{set:{[group]:'on'}}}}}}}});
+    assert.deepEqual(deviceChanged.battlefield_delta.state_changes,{patch:{units:{patch:{[actor]:{patch:{sonar_modes:{patch:{[device]:{set:{observed_mode:'active'}}}}}}}}}});
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn device choice: 0 commands. Group on acknowledged at 3; still mixed at 4, observed on at 5. Device active acknowledged at 5; observed passive until snapshot 6.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}

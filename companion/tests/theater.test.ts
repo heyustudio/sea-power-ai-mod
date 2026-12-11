@@ -1599,3 +1599,90 @@ test('inherited_route_note appears only for the commander currently owning scena
     assert.ok(removed.includes('inherited_route_note'),'inherited_route_note is removed once inherited route is replaced with a commander plan');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
+
+test('baselines compact flight decks, prune same-class formation followers, bound store events, and restore full state on detach',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-baseline-compact-')),session='baseline-compact';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Compact baseline fixture',briefing:'',description:'',session};
+  live.playEnabled=true;
+  const presets=[{preset_id:'height-0',feet:50.000003814697266},{preset_id:'height-1',feet:10000.0009765625}];
+  const weapons=(id:string,rounds:number)=>({known:true,remaining_request_budget:8,entries:[
+    {weapon_id:id,label:'AGM-88A',weapon_type:'Missile',target_roles:'ASuW,Land',accepts_point:false,reference_range_nmi:60.0000123,reference_aa_range_nmi:6.76099443,available_rounds:rounds}]});
+  const jet=(actor_id:string,name:string,weaponId:string,following:boolean,leader=false)=>({
+    actor_id,kind:3,identity:{display_name:name,class_label:'A-7E'},position:{latitude_deg:31.5,longitude_deg:16.7},speed_knots:420,
+    formation_control:leader?2:following?3:1,
+    engage_contact:{availability:2},surface_weapons:weapons(weaponId,2),
+    tactical_state:{damage_state:'undamaged',critical_effects:[],height_m:3048,native_actions:['set_height'],vertical_presets:presets,
+      formation_id:leader||following?'f-1':undefined,formation_leader_id:leader||following?'lead':undefined,following_formation:following},
+    platform_controls:{settings:[{setting_id:'radar-air-search',label:'Air-search',value:'on',choices:['on','off']}]},
+  });
+  const cv={actor_id:'cv-1',kind:1,identity:{display_name:'Saratoga',class_label:'Forrestal'},position:{latitude_deg:34.4,longitude_deg:18.9},
+    tactical_state:{native_actions:['launch_aircraft','launch_prepared_aircraft'],
+      aircraft:[{aircraft_id:'usn_f-14a',name:'F-14A',count:4,max_launch_count:4,loadouts:[
+        {loadout_id:'loadout-0',name:'CAP',available:true,max_launch_count:4,stores:[{reference_id:'ammunition:aim-54',rounds_per_aircraft:4}]}]}],
+      flight_deck:{deck_kind:'carrier',pending_groups:[{launch_id:'l-1',name:'F-14A',count:2,loadout_name:'CAP',phase:'ready',launch_allowed:false}],owned_pending:[]}}};
+  const storeEvents=Array.from({length:30},(_,i)=>({kind:'weapon_launched',sequence:i+1,shot_id:`shot-${i+1}`,launcher_id:'lead',simulation_s:10+i+0.123456}));
+  let seq=0;
+  const advance=(t:number,following:boolean,events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],
+      own_units:[cv,jet('lead','Red Falcon 1-1','w-100',false,true),jet('wing','Red Falcon 1-2','w-106',following,false)],
+      battlefield_events:events};
+    live.emit('snapshot',live.snapshot);
+  };
+  advance(0,true,storeEvents);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const packets:Row[]=[];
+  let step=0;
+  fake.setResponses(Array.from({length:8},()=>({messages})=>{
+    const last=messages.at(-1);
+    if(last?.role==='user'&&typeof last.content==='string'&&last.content.includes('{'))packets.push(JSON.parse(last.content.slice(last.content.indexOf('{'))));
+    if(step++===0)return fauxAssistantMessage(fauxToolCall('read_report',{actor_ids:['cv-1'],section:'deck'}),{stopReason:'toolUse'});
+    return fauxAssistantMessage('Checked.');
+  }));
+  const nextReply=()=>new Promise<void>((ok,fail)=>{
+    const timer=setTimeout(()=>fail(Error('Timeout waiting for Theater')),5000);
+    const onChat=(line:ChatLine)=>{if(line.event==='agent_reply'&&line.thread==='Theater'){clearTimeout(timer);live.off('chat',onChat);ok();}};
+    live.on('chat',onChat);
+  });
+  let now=0;
+  const theater=await openTheater(live,dir,models,{...defaults,singleCommander:true},session,()=>now);
+  try{
+    const opening=nextReply();
+    advance(30,true,storeEvents);
+    await opening;
+    const baseState=packets[0].battlefield_baseline.state;
+    // 1. Flight deck baseline omits nested loadouts while keeping standby counts and ready pending_groups; explicit section:'deck' returns full loadouts + stores.
+    assert.deepEqual(baseState.units['cv-1'].flight_deck.standby_aircraft,[{aircraft_id:'usn_f-14a',name:'F-14A',count:4,max_launch_count:4}]);
+    assert.equal(baseState.units['cv-1'].flight_deck.pending_groups[0].launch_id,'l-1');
+    const deckRead=live.chat.find(l=>l.text==='read_report')?.data?.result;
+    assert.equal(deckRead.own_units[0].flight_deck.standby_aircraft[0].loadouts[0].loadout_id,'loadout-0');
+    assert.equal(deckRead.own_units[0].flight_deck.standby_aircraft[0].loadouts[0].stores[0].reference_id,'ammunition:aim-54');
+    // 2. Rounded vertical_presets map, rounded weapon ranges, compact radar_roles string, bounded recent_store_events (<=20).
+    assert.deepEqual(baseState.units.lead.vertical_presets,{set_height:{'height-0':50,'height-1':10000}});
+    assert.equal(baseState.units.lead.weapons['w-100'].reference_range_nmi,60);
+    assert.equal(baseState.units.lead.weapons['w-100'].reference_aa_range_nmi,6.8);
+    assert.equal(baseState.units.lead.radar_roles['radar-air-search'],'on');
+    assert.equal(baseState.recent_store_events.length,20);
+    assert.equal(baseState.recent_store_events[0].shot_id,'shot-11');
+    assert.equal(baseState.recent_store_events[0].simulation_s,20.1);
+    // 3. Same-class active follower is pruned against leader in baseline.
+    assert.equal(baseState.units.wing.same_class_as,'lead');
+    assert.equal(baseState.units.wing.vertical_presets,undefined);
+    assert.deepEqual(baseState.units.wing.weapons['w-106'],{label:'AGM-88A',available_rounds:2});
+    // 4. Event notice for pruned follower does not re-dump unchanged leader static specs.
+    const hit=nextReply();
+    advance(40,true,[...storeEvents,{kind:'own_unit_hit',sequence:100,actor_id:'wing',simulation_s:40.123}]);
+    await hit;
+    const hitUnit=packets.at(-1)!.event_context.units.wing;
+    assert.equal(hitUnit.vertical_presets,undefined,'event_context reuses leader vertical_presets for pruned follower');
+    assert.deepEqual(hitUnit.weapons['w-106'],{label:'AGM-88A',available_rounds:2},'event_context reuses leader weapon metadata for pruned follower');
+    // 5. Detaching follower restores full vertical_presets and weapon metadata via battlefield_delta and removes same_class_as.
+    const review=nextReply();
+    now+=300;
+    advance(100,false,storeEvents);
+    await review;
+    const wingDelta=packets.at(-1)!.battlefield_delta.state_changes.patch.units.patch.wing;
+    assert.ok(wingDelta.remove.includes('same_class_as'));
+    assert.deepEqual(wingDelta.set.vertical_presets,{set_height:{'height-0':50,'height-1':10000}});
+    assert.equal(wingDelta.patch.weapons.patch['w-106'].set.accepts_point,false);
+  }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
