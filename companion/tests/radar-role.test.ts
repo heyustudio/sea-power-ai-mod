@@ -46,10 +46,10 @@ test('assigned radar roles recheck the selected choice and observe role power se
     await done;assert.equal(refused.length,2);assert.match(refused[0],/different commander/);assert.match(refused[1],/Radar role choice unavailable/);
     const logs=live.chat.filter(l=>l.thread==='Survey');assert.deepEqual(logs.filter(l=>l.text==='set_radar_role').map(l=>[l.data?.requested.role,l.data?.native_receipt.reason_code]),[[air,reason],[surface,reason]]);
     const [opening,afterSurfaceReceipt]=logs.filter(l=>l.text==='read_report').map(l=>l.data!.result.own_units[0].radar_roles);
-    assert.deepEqual(Object.keys(opening),[air,surface]);assert.deepEqual(opening[air].choices,both);assert.equal(afterSurfaceReceipt[surface].observed_power,'on');
+    assert.deepEqual(opening,{[air]:'mixed',[surface]:'on'});assert.equal(afterSurfaceReceipt[surface],'on');
     const [base,unchanged,airChanged,surfaceChanged]=logs.filter(l=>l.text==='read_changes').map(l=>l.data!.result);
-    assert.equal(base.battlefield_baseline.state.units[actor].radar_roles[air].observed_power,'mixed');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
-    const change=(role:string,value:string)=>({patch:{units:{patch:{[actor]:{patch:{radar_roles:{patch:{[role]:{set:{observed_power:value}}}}}}}}}});
+    assert.equal(base.battlefield_baseline.state.units[actor].radar_roles[air],'mixed');assert.deepEqual(unchanged.battlefield_delta.state_changes,{});
+    const change=(role:string,value:string)=>({patch:{units:{patch:{[actor]:{patch:{radar_roles:{set:{[role]:value}}}}}}}});
     assert.deepEqual(airChanged.battlefield_delta.state_changes,change(air,'on'));assert.deepEqual(surfaceChanged.battlefield_delta.state_changes,change(surface,'off'));
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('Withdrawn air-search on: 0 commands. Air-search on acknowledged at 3; still mixed at 4, observed on at 5. Surface-search off acknowledged at 5 and observed at 6.');

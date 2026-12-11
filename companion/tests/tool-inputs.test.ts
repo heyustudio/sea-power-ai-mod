@@ -136,11 +136,11 @@ test('per-loadout max_launch_count is reported and enforced before dispatch',()=
 
 test('aircraft waypoints use altitude_ft while submarines keep vertical depth bands',()=>{
   const airOpts=nativeWaypointOptions({kind:3,native_waypoint_sensors:['air_radar','towed_sonar']},{});
-  assert.equal(airOpts.vertical,null);assert.equal(airOpts.altitude_ft,true);
+  assert.equal(airOpts.vertical,undefined);assert.equal(airOpts.altitude_ft,true);
   assert.deepEqual(airOpts.sensors,['air_radar','towed_sonar']);
   const subOpts=nativeWaypointOptions({kind:2},{});
   assert.deepEqual(subOpts.vertical,['surface','periscope','shallow','above_layer','below_layer','deep','very_deep']);
-  assert.equal(subOpts.altitude_ft,false);
+  assert.equal(subOpts.altitude_ft,undefined);
   const airSnap={own_units:[{actor_id:'A',kind:3}]};
   assert.deepEqual(routeCommand(airSnap,{...unit,legs:[{point,altitude_ft:0}]}).route_legs,[{point,altitude_ft:0}]);
   assert.throws(()=>routeCommand(airSnap,{...unit,legs:[{point,vertical:'shallow'}]}),/submarines; use altitude_ft for aircraft/);

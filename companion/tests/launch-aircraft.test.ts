@@ -67,8 +67,8 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     assert.deepEqual(detailDeck.standby_aircraft[0].loadouts.map((l:Row)=>l.stores),[stores,null]);
     assert.deepEqual(detailDeck.pending_groups[0].stores,stores);
     const decks=reports.map(r=>r.own_units[0].flight_deck);assert.deepEqual(reports.map(r=>r.snapshot_sequence),[1,3,4,5]);
-    assert.deepEqual(decks[0].standby_aircraft,[stock(true,6),{...stock(true,1),aircraft_id:'utility'}]);
-    assert.deepEqual(decks.map(d=>d.owned_pending.map((p:Row)=>p.launch_id)),[[],[],[id],[]]);
+    assert.deepEqual(decks[0].standby_aircraft,[{aircraft_id:aircraft,name:'Survey plane',count:6,max_launch_count:4},{aircraft_id:'utility',name:'Survey plane',count:1,max_launch_count:1}]);
+    assert.deepEqual(decks.map(d=>(d.owned_pending??[]).map((p:Row)=>p.launch_id)),[[],[],[id],[]]);
     assert.deepEqual(decks.at(-1).pending_groups,decks[0].pending_groups);assert.deepEqual(queue,[scenario]);
     assert.equal(decks[0].pending_groups[0].stores,undefined);
     live.close();await bridge.assertNoMoreCommandsAfterClose();

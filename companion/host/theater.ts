@@ -22,7 +22,7 @@ import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor
 import {sonarModeReport,sonarModes} from './sonar-mode.ts';
 import {sonobuoyModeReport,sonobuoyModes} from './sonobuoy.ts';
 import {towedArrayReport,towedDecoyReport,arrayActions,towedSearchDepths} from './towed-array.ts';
-import {deckReport,flightDeckToolArgs,takeoffReports,validateFlightDeckInput} from './deck.ts';
+import {deckReport,flightDeckToolArgs,takeoffReports,validateFlightDeckInput,type DeckReportMode} from './deck.ts';
 import {activeVisualIdentifyReport,canCancelAction,canMarkContact,canVisualIdentify,contactInfo,contactsByTrack,knownAffiliations,reportedAffiliation,reportedContactPoint} from './contacts.ts';
 import {canRadioIdentify,radioBatchLimit,radioResult} from './radio.ts';
 import {weaponActions,storeReport,storeObservations} from './native-orders.ts';
@@ -134,22 +134,93 @@ const staticEventUnitKeys=new Set([
 ]);
 const sensorPowerMapKeys=['sensor_power','radar_roles','sonar_modes'] as const;
 const weaponMetaKeys=['weapon_type','target_roles','accepts_point','reference_range_nmi','reference_aa_range_nmi','also_air_defense','gun_window_sim_s'] as const;
-function compactEventUnit(full:Row,baseline?:Row):Row{
+function sameList(a:unknown,b:readonly string[]){return Array.isArray(a)&&a.length===b.length&&b.every((v,i)=>a[i]===v);}
+function compactSensorControls(map:Record<string,Row>|null|undefined,kind:'power'|'sonar'):Record<string,unknown>|undefined{
+  if(!map)return undefined;
+  const entries=Object.entries(map);
+  if(!entries.length)return undefined;
+  const out:Record<string,unknown>={};
+  for(const [sid,entry] of entries){
+    const isGroup=sid.startsWith('sensor-group-')||sid.startsWith('radar-');
+    const state=kind==='sonar'?entry.observed_mode:entry.observed_power;
+    const defaultChoices=kind==='sonar'?(sid==='sensor-group-active-sonar'?['on','off']:['active','passive']):['on','off'];
+    const isDefault=sameList(entry.choices,defaultChoices);
+    if(isGroup&&isDefault){out[sid]=state;}
+    else{
+      const stateKey=kind==='sonar'?'observed_mode':'observed_power';
+      out[sid]={...(isGroup?{}:{label:entry.label}),[stateKey]:state,...(isDefault?{}:{choices:entry.choices})};
+    }
+  }
+  return out;
+}
+function sensorStateValue(entry:unknown,kind:'power'|'sonar'){
+  if(typeof entry==='string')return entry;
+  if(entry&&typeof entry==='object')return kind==='sonar'?(entry as Row).observed_mode??null:(entry as Row).observed_power??null;
+  return null;
+}
+function sensorMetaEqual(a:unknown,b:unknown){
+  if(typeof a==='string'&&typeof b==='string')return true;
+  if(a&&typeof a==='object'&&b&&typeof b==='object'){
+    return (a as Row).label===(b as Row).label&&JSON.stringify((a as Row).choices)===JSON.stringify((b as Row).choices);
+  }
+  return false;
+}
+function sameWeaponMeta(a:Row,b:Row){
+  return weaponMetaKeys.every(m=>JSON.stringify(a[m])===JSON.stringify(b[m]));
+}
+function compactWeaponEntry(w:Row,ref?:Row){
+  return {label:w.label,available_rounds:w.available_rounds,
+    ...(w.ready_to_launch===false?{ready_to_launch:false}:ref?.ready_to_launch===false&&w.ready_to_launch!==false?{ready_to_launch:true}:{})};
+}
+function pruneSameClassFollowers(units:Row[]):Row[]{
+  const byId=new Map<string,Row>(units.map(u=>[u.id,u]));
+  return units.map(u=>{
+    if(u.formation?.role!=='follower'||u.formation?.following_formation!==true||typeof u.formation?.leader_id!=='string')return u;
+    const leader=byId.get(u.formation.leader_id);
+    if(!leader||leader.id===u.id||leader.formation?.role==='follower'||!leader.class||leader.class!==u.class)return u;
+    let changed=false;
+    const next:Row={...u};
+    if(u.vertical_presets!==undefined&&JSON.stringify(u.vertical_presets)===JSON.stringify(leader.vertical_presets)){
+      delete next.vertical_presets;changed=true;
+    }
+    if(u.weapons&&typeof u.weapons==='object'&&leader.weapons&&typeof leader.weapons==='object'){
+      const leaderWeapons=Object.values(leader.weapons as Record<string,Row>);
+      const compactWeapons:Record<string,Row>={};
+      let prunedAny=false;
+      for(const [wid,w] of Object.entries(u.weapons as Record<string,Row>)){
+        const byLabel=leaderWeapons.filter(lw=>lw.label===w.label);
+        if(byLabel.length>0&&byLabel.every(lw=>sameWeaponMeta(w,lw))){compactWeapons[wid]=compactWeaponEntry(w);prunedAny=true;}
+        else compactWeapons[wid]=w;
+      }
+      if(prunedAny){next.weapons=compactWeapons;changed=true;}
+    }
+    if(!changed)return u;
+    if(u.vertical_presets===undefined&&leader.vertical_presets!==undefined)next.vertical_presets=null;
+    return {...next,same_class_as:leader.id};
+  });
+}
+function compactEventUnit(full:Row,baseline?:Row,leaderBaseline?:Row):Row{
   if(!baseline)return full;
   const out:Row={};
   for(const [key,value] of Object.entries(full)){
     if(staticEventUnitKeys.has(key)){
-      if(JSON.stringify(value)!==JSON.stringify(baseline[key]))out[key]=value;
+      const ref=Object.hasOwn(baseline,key)?baseline[key]:(key==='vertical_presets'&&baseline.same_class_as?leaderBaseline?.vertical_presets:undefined);
+      if(JSON.stringify(value)!==JSON.stringify(ref))out[key]=value;
       continue;
     }
     if(key==='weapons'&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline.weapons&&typeof baseline.weapons==='object'){
       const baseWeapons=baseline.weapons as Record<string,Row>;
+      const leaderWeapons=baseline.same_class_as&&leaderBaseline?.weapons&&typeof leaderBaseline.weapons==='object'
+        ?Object.values(leaderBaseline.weapons as Record<string,Row>):[];
       const compact:Record<string,Row>={};
       for(const [wid,w] of Object.entries(value as Record<string,Row>)){
         const bw=baseWeapons[wid];
-        if(bw&&weaponMetaKeys.every(m=>JSON.stringify(w[m])===JSON.stringify(bw[m]))){
-          compact[wid]={label:w.label,available_rounds:w.available_rounds,
-            ...(w.ready_to_launch===false?{ready_to_launch:false}:bw.ready_to_launch===false&&w.ready_to_launch!==false?{ready_to_launch:true}:{})};
+        if(bw){
+          const bwPruned=Boolean(baseline.same_class_as)&&weaponMetaKeys.every(m=>bw[m]===undefined);
+          const sameMeta=bwPruned
+            ?(()=>{const byLabel=leaderWeapons.filter(lw=>lw.label===w.label);return byLabel.length>0&&byLabel.every(lw=>sameWeaponMeta(w,lw));})()
+            :sameWeaponMeta(w,bw);
+          compact[wid]=sameMeta?compactWeaponEntry(w,bw):w;
         }else compact[wid]=w;
       }
       if(Object.keys(compact).length||Object.keys(baseWeapons).length)out.weapons=compact;
@@ -171,12 +242,16 @@ function compactEventUnit(full:Row,baseline?:Row):Row{
       continue;
     }
     if((sensorPowerMapKeys as readonly string[]).includes(key)&&value&&typeof value==='object'&&!Array.isArray(value)&&baseline[key]&&typeof baseline[key]==='object'){
-      const baseMap=baseline[key] as Record<string,Row>;
+      const baseMap=baseline[key] as Record<string,unknown>;
+      const kind=key==='sonar_modes'?'sonar':'power';
+      const stateKey=kind==='sonar'?'observed_mode':'observed_power';
       const compact:Record<string,unknown>={};
-      for(const [sid,entry] of Object.entries(value as Record<string,Row>)){
+      for(const [sid,entry] of Object.entries(value as Record<string,unknown>)){
         const prev=baseMap[sid];
-        if(prev&&entry.label===prev.label&&JSON.stringify(entry.choices)===JSON.stringify(prev.choices)){
-          compact[sid]=key==='sonar_modes'?(entry.observed_mode??null):(entry.observed_power??null);
+        if(prev!==undefined&&sensorMetaEqual(entry,prev)){
+          const hasExplicitChoices=entry!==null&&typeof entry==='object'&&Object.hasOwn(entry as Row,'choices');
+          const state=sensorStateValue(entry,kind);
+          compact[sid]=hasExplicitChoices?{[stateKey]:state,choices:(entry as Row).choices}:state;
         }else compact[sid]=entry;
       }
       if(Object.keys(compact).length||Object.keys(baseMap).length)out[key]=compact;
@@ -185,8 +260,16 @@ function compactEventUnit(full:Row,baseline?:Row):Row{
     out[key]=value;
   }
   for(const key of staticEventUnitKeys){
-    if(Object.hasOwn(baseline,key)&&baseline[key]!==undefined&&baseline[key]!==null&&!Object.hasOwn(full,key)){
+    const hadKey=(Object.hasOwn(baseline,key)&&baseline[key]!==undefined&&baseline[key]!==null)
+      ||(!Object.hasOwn(baseline,key)&&key==='vertical_presets'&&Boolean(baseline.same_class_as)&&leaderBaseline?.vertical_presets!=null);
+    if(hadKey&&!Object.hasOwn(full,key)){
       out[key]=null;
+    }
+  }
+  for(const key of ['sensor_power','radar_roles','sonar_modes','towed_arrays','towed_decoys'] as const){
+    const baseMap=baseline[key];
+    if(baseMap&&typeof baseMap==='object'&&Object.keys(baseMap as Record<string,unknown>).length>0&&!Object.hasOwn(full,key)){
+      out[key]={};
     }
   }
   return out;
@@ -283,7 +366,7 @@ export function roleAgent(settings:Settings,role:Role,window:number,instructions
 function missionAreas(areas?:Row){
   if(!areas)return null;
   return {known:areas.known,reason_code:areas.reason_code,by_id:areas.known?Object.fromEntries(areas.entries.map((a:Row)=>[a.area_id,{
-    label:a.label??null,center:{latitude_deg:a.center.latitude_deg,longitude_deg:a.center.longitude_deg},radius_nmi:a.radius_nmi??null,moving:a.moving,completed:a.completed}])):null};
+    label:a.label??null,center:roundedPoint(a.center),radius_nmi:round1(a.radius_nmi)??null,moving:a.moving,completed:a.completed}])):null};
 }
 function mapAnnotations(annotations?:Row){
   if(!annotations?.known||!Array.isArray(annotations.entries)||!annotations.entries.length)return undefined;
@@ -320,38 +403,84 @@ function fallbackWaypoints(unit:Row){
   });
   return duplicate?undefined:points;
 }
-function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckSummaryOnly:boolean){
-  const tasks=u.owned_tasks?Object.fromEntries(u.owned_tasks.map((t:Row,i:number)=>{const {task_id,...rest}=reportedReceipt(t);return [typeof task_id==='string'&&task_id?task_id:String(i),rest];})):undefined;
-  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...verticalReport(u),...deckReport(u,includeDeckStores,deckSummaryOnly),...silentRunningReport(u),...doctrineReport(u),...emconReport(u),...snorkelReport(u),...sensorPowerReport(u),...radarRoleReport(u),...sonarModeReport(u),...towedArrayReport(u),...towedDecoyReport(u),can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
-    ...storeReport(u),...(u.kind===3||u.kind===4?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),
-      fuel_remaining_pct:u.tactical_state?.fuel_remaining_pct??null,
+function roundEventTime(e:Row){return typeof e?.simulation_s==='number'?{...e,simulation_s:round1(e.simulation_s)}:e;}
+function roundWaypoints(list?:Row[]|null){
+  if(!Array.isArray(list)||!list.length)return undefined;
+  return list.map((w:Row)=>{
+    if(!w||typeof w!=='object')return w;
+    if(w.point||w.attack?.point){
+      return {...w,
+        ...(w.point?{point:roundedPoint(w.point)}:{}),
+        ...(w.attack?.point?{attack:{...w.attack,point:roundedPoint(w.attack.point)}}:{})};
+    }
+    return w.latitude_deg!==undefined?roundedPoint(w):w;
+  });
+}
+function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckMode:DeckReportMode|boolean='full'){
+  const tasks=u.owned_tasks?.length?Object.fromEntries(u.owned_tasks.map((t:Row,i:number)=>{const {task_id,...rest}=reportedReceipt(t);return [typeof task_id==='string'&&task_id?task_id:String(i),rest];})):undefined;
+  const rawSensorPower=sensorPowerReport(u),rawRadarRoles=radarRoleReport(u),rawSonarModes=sonarModeReport(u),rawTowedArrays=towedArrayReport(u);
+  const compactPower=compactSensorControls(rawSensorPower.sensor_power,'power');
+  const compactRadar=compactSensorControls(rawRadarRoles.radar_roles,'power');
+  const compactSonar=compactSensorControls(rawSonarModes.sonar_modes,'sonar');
+  const towedArrays=rawTowedArrays.towed_arrays&&Object.keys(rawTowedArrays.towed_arrays).length?rawTowedArrays.towed_arrays:undefined;
+  const vertical=verticalReport(u),silent=silentRunningReport(u),towedDecoys=towedDecoyReport(u);
+  const air=u.kind===3||u.kind===4,sonobuoyMode=air?sonobuoyModeReport(u):{};
+  const criticalEffects=u.tactical_state?.critical_effects;
+  const doctrine=doctrineReport(u);
+  const emcon=emconReport(u);
+  const snorkel=snorkelReport(u);
+  const navigationScope=u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null;
+  const speedScope=u.speed?.availability===2?movementScope(u):null;
+  const fallbackPts=roundWaypoints(fallbackWaypoints(u));
+  const rawForActions={...vertical,...silent,...doctrine,...emcon,...snorkel,...rawSensorPower,...rawRadarRoles,...rawSonarModes,...rawTowedArrays,...towedDecoys,
+    can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),
+    ...(air?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),...sonobuoyMode}:{}),
+    can_jam:canJam(u),navigation_scope:navigationScope,speed_scope:speedScope};
+  const actions=availableActions(u,rawForActions);
+  const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...vertical,...deckReport(u,includeDeckStores,deckMode),...silent,
+    ...doctrine,...emcon,...snorkel,
+    ...(compactPower?{sensor_power:compactPower}:{}),
+    ...(compactRadar?{radar_roles:compactRadar}:{}),
+    ...(compactSonar?{sonar_modes:compactSonar}:{}),
+    ...(towedArrays?{towed_arrays:towedArrays}:{}),
+    ...towedDecoys,
+    can_radio_identify:rawForActions.can_radio_identify,can_visual_identify:rawForActions.can_visual_identify,can_cancel_action:rawForActions.can_cancel_action,
+    formation:rawForActions.formation,speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
+    ...storeReport(u),...(air?{can_return_to_base:rawForActions.can_return_to_base,can_cancel_rtb:rawForActions.can_cancel_rtb,
+      fuel_remaining_pct:round1(u.tactical_state?.fuel_remaining_pct)??null,
       ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),
       ...(u.tactical_state?.refuel?{refuel:u.tactical_state.refuel}:{}),
-      ...(u.tactical_state?.tanker?{tanker:u.tactical_state.tanker}:{}),...sonobuoyModeReport(u)}:{}),
-     damage_state:u.tactical_state?.damage_state??'unknown',critical_effects:u.tactical_state?.critical_effects??null,
-     electronic_warfare:electronicWarfare(u,true),...activeJammingReport(u),...activeVisualIdentifyReport(u),
-    air_defense_busy:u.air_defense_busy??null,resolved_auto_engagement:u.resolved_auto_engagement??null,
-    native_engagements:u.native_engagements??null,native_engagements_truncated:u.native_engagements_truncated??false,
-     can_jam:canJam(u),maximum_speed_knots:round1(u.maximum_speed_knots),observed_heading_deg:roundInt(u.tactical_state?.heading_deg),
-     course_terrain:u.tactical_state?.course_terrain,
-    observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,activity_target_track_id:u.tactical_state?.activity_target_track_id,
-    observed_activity_reason:u.tactical_state?.activity_reason??null,
-    active_tasks:tasks,active_tasks_known:u.owned_tasks_known,
-     queued_waypoints:fallbackWaypoints(u),
-    navigation_scope:u.navigation?.availability===2&&u.maximum_waypoints>=1?movementScope(u):null,
-     speed_scope:u.speed?.availability===2?movementScope(u):null};
-  return {...r,available_actions:availableActions(u,r)};
+      ...(u.tactical_state?.tanker?{tanker:u.tactical_state.tanker}:{}),...sonobuoyMode}:{}),
+    damage_state:u.tactical_state?.damage_state??'unknown',
+    ...(criticalEffects==null?{critical_effects:null}:criticalEffects.length?{critical_effects:criticalEffects}:{}),
+    electronic_warfare:electronicWarfare(u,true),...activeJammingReport(u),...activeVisualIdentifyReport(u),
+    ...(u.air_defense_busy===true?{air_defense_busy:true}:{}),
+    ...(u.resolved_auto_engagement?{resolved_auto_engagement:u.resolved_auto_engagement}:{}),
+    ...(u.native_engagements?.length?{native_engagements:u.native_engagements}:{}),
+    ...(u.native_engagements_truncated===true?{native_engagements_truncated:true}:{}),
+    can_jam:rawForActions.can_jam,maximum_speed_knots:round1(u.maximum_speed_knots),observed_heading_deg:roundInt(u.tactical_state?.heading_deg),
+    ...(u.tactical_state?.course_terrain?{course_terrain:u.tactical_state.course_terrain}:{}),
+    observed_activity:u.platform_controls?.activity??u.tactical_state?.activity??null,
+    ...(u.tactical_state?.activity_target_track_id?{activity_target_track_id:u.tactical_state.activity_target_track_id}:{}),
+    ...(u.tactical_state?.activity_reason?{observed_activity_reason:u.tactical_state.activity_reason}:{}),
+    ...(tasks?{active_tasks:tasks}:{}),
+    ...(u.owned_tasks_known===false?{active_tasks_known:false}:{}),
+    ...(fallbackPts?{queued_waypoints:fallbackPts}:{}),
+    ...(navigationScope?{navigation_scope:navigationScope}:{}),
+    ...(speedScope?{speed_scope:speedScope}:{})};
+  return {...r,available_actions:actions};
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckSummaryOnly=false){
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckMode:DeckReportMode|boolean='full'){
   const annotations=mapAnnotations(snapshot.map_annotations);
-  return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+  const contactEvents=snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id).map(roundEventTime);
+  return {simulation_s:round1(snapshot.simulation_s),simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:stripRichText(r.text_chunks.join('')),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
   ...(annotations?{map_annotations:annotations}:{}),
-  own_units:snapshot.own_units.map((u:Row)=>projectPlayerUnit(u,includeDeckStores,deckSummaryOnly)),
+  own_units:snapshot.own_units.map((u:Row)=>projectPlayerUnit(u,includeDeckStores,deckMode)),
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
-   recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}
+   recent_contact_events:contactEvents??null};}
 
 const defaultTiming={deadlineMs:requestDeadlineMs,delayedMs:60_000,backoffMs:2000};
 export async function openTheater(live:LiveSession,data:string,models:Models,settings:MatchSettings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
@@ -533,17 +662,25 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>){
     const playerOwned=raw.player_controlled===true;
     const commander=playerOwned?'Player':(owners.get(u.id)??'Theater');
+    const nativeRoute=roundWaypoints(raw.native_route);
+    const waypointQueue=roundWaypoints(raw.waypoint_queue);
     return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:playerOwned?'Player':'Theater'}}:{}),
-      native_route:raw.native_route??null,waypoint_queue:raw.waypoint_queue,native_route_loop:raw.native_route_loop===true,
-      can_tanker:raw.tactical_state?.can_tanker===true,can_receive_fuel:raw.tactical_state?.can_receive_fuel===true,
-      native_waypoint_options:u.navigation_scope||raw.native_route?.length?nativeWaypointOptions(raw,u):null};
+      ...(nativeRoute?{native_route:nativeRoute}:{}),
+      ...(waypointQueue?{waypoint_queue:waypointQueue}:{}),
+      ...(raw.native_route_loop===true?{native_route_loop:true}:{}),
+      ...(raw.tactical_state?.can_tanker===true?{can_tanker:true}:{}),
+      ...(raw.tactical_state?.can_receive_fuel===true?{can_receive_fuel:true}:{}),
+      ...(u.navigation_scope||raw.native_route?.length?{native_waypoint_options:nativeWaypointOptions(raw,u)}:{})};
   }
-  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false,deckSummaryOnly=false){
-    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),includeDeckStores,deckSummaryOnly),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false,deckMode:DeckReportMode|boolean='full'){
+    const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),includeDeckStores,deckMode),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const unitEvents=s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind)).map(roundEventTime);
+    const unconfirmed=live.unconfirmedOrders();
     return {...report,own_units:report.own_units.map((u:Row,i:number)=>projectSharedUnit(s.own_units[i],u,owners)),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
-      recent_unit_events:s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind))??null,
-      battlefield_events_degraded:s.battlefield_events_degraded??false,
-      ...(singleCommander?{}:{assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}]))}),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,unconfirmed_orders:live.unconfirmedOrders()};
+      recent_unit_events:unitEvents??null,
+      ...(s.battlefield_events_degraded===true?{battlefield_events_degraded:true}:{}),
+      ...(singleCommander?{}:{assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}]))}),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,
+      ...(unconfirmed.length?{unconfirmed_orders:unconfirmed}:{})};
   }
   const reads=new ReportReads<ConversationId>();
   const turnReads=new Map<ConversationId,{counts:Map<string,{n:number;seq:number}>;readRounds:number;lastReadRound:number;anyReadRounds:number;lastAnyReadRound:number;roundId:number;refusalRounds:number}>();
@@ -578,13 +715,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         if(guarded){packet=guarded;}
         else{
           const deckSummary=!worker&&id!==root.id;
-          const shared=sharedReport(s,all,section==='deck'&&!deckSummary,deckSummary);
-          if(actor_ids||section)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
+          const scoped=Boolean(actor_ids||section);
+          const shared=sharedReport(s,all,section==='deck'&&!deckSummary,deckSummary?'summary':scoped?'full':'compact');
+          if(scoped)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
           else{
+            const canonical={...shared,own_units:pruneSameClassFollowers(shared.own_units)};
             const pending=worker?[]:await outbound(id,ctx,all);
-            const note=worker?undefined:inheritedRouteNote(shared.own_units,name);
-            const fullPacket={...shared,...(note?{inherited_route_note:note}:{}),...(pending.length?{pending_messages:pending}:{})};
-            packet=reads.start(id,key,s,fullPacket,prepareReport(id,s,all,undefined,shared,worker).placed);
+            const note=worker?undefined:inheritedRouteNote(canonical.own_units,name);
+            const fullPacket={...canonical,...(note?{inherited_route_note:note}:{}),...(pending.length?{pending_messages:pending}:{})};
+            packet=reads.start(id,key,s,fullPacket,prepareReport(id,s,all,undefined,canonical,worker).placed);
           }
         }
       }
@@ -602,12 +741,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(!prev||prev.scope!==scopeKey||seq>prev.sequence)lastUnitEventSeq.set(id,{scope:scopeKey,sequence:seq});
   };
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report?:Row,worker=false){
-    const full=report??sharedReport(s,all,false,!worker&&id!==root.id);
+    const deckMode:DeckReportMode=!worker&&id!==root.id?'summary':'compact';
+    const full=report??sharedReport(s,all,false,deckMode);
     const {own_units,snapshot_sequence,simulation_s,...shared}=full;
+    const projectedUnits=report?own_units:pruneSameClassFollowers(own_units);
     const ownerName=worker?undefined:id===root.id?'Theater':all.find(g=>g.id===id)?.name;
-    const note=inheritedRouteNote(own_units,ownerName);
+    const note=inheritedRouteNote(projectedUnits,ownerName);
     const previous=cursors.get(id),c=previous?.fork()??new ReportCursor(),scopeKey=readScopeKey(s),unitSeq=maxUnitSeq(s.battlefield_events);
-    const packet=c.next(scopeKey,snapshot_sequence,simulation_s,{...shared,...(note?{inherited_route_note:note}:{}),units:Object.fromEntries(own_units.map((u:Row)=>[u.id,u]))},since);
+    const packet=c.next(scopeKey,snapshot_sequence,simulation_s,{...shared,...(note?{inherited_route_note:note}:{}),units:Object.fromEntries(projectedUnits.map((u:Row)=>[u.id,u]))},since);
     // A withdrawn follow-up never became part of the recipient's picture.
     return {packet,placed:()=>{if(cursors.get(id)===previous){cursors.set(id,c);advanceUnitEventSeq(id,scopeKey,unitSeq);}}};
   }
@@ -682,24 +823,26 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const cursor=cursors.get(recipientId),scopeKey=readScopeKey(s);
     // Event context keeps flight decks summarized (except decks waking via deck_group_ready) and omits unchanged static schemas already in the conversation's baseline.
     const units=Object.fromEntries(activeUnitList.map(raw=>{
-      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,!readyDeckIds.has(raw.actor_id)),owners);
-      return [raw.actor_id,compactEventUnit(full,cursor?.knownUnit(scopeKey,raw.actor_id))];
+      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,readyDeckIds.has(raw.actor_id)?'compact':'summary'),owners);
+      const base=cursor?.knownUnit(scopeKey,raw.actor_id);
+      const leaderBase=typeof base?.same_class_as==='string'?cursor?.knownUnit(scopeKey,base.same_class_as):undefined;
+      return [raw.actor_id,compactEventUnit(full,base,leaderBase)];
     }));
     const relevantContacts=trackIds.size?(s.contacts??[]).filter((c:Row)=>trackIds.has(c.track_id)):[];
     const contacts=relevantContacts.length?contactsByTrack(relevantContacts,s.simulation_s,c=>live.contactHistory.motion.read(s,c)):{};
     const actors=activeUnitList.length?[...unitIds]:[];
-    const store=actors.length?storeObservations(s,actors):undefined;
+    const store=actors.length?storeObservations(s,actors,20):undefined;
     const destroyedTracks=new Set<string>([...trackIds,...[...triggers,...deferred].filter(e=>e.kind==='contact_destroyed'&&typeof e.track_id==='string').map(e=>e.track_id as string)]);
     const prevUnit=lastUnitEventSeq.get(recipientId);
     const highestPresent=maxUnitSeq(s.battlefield_events);
     const minSeq=prevUnit&&prevUnit.scope===scopeKey&&highestPresent>=prevUnit.sequence?prevUnit.sequence:0;
     const mentionedSeq=new Set<number>([...triggers,...deferred].filter(e=>unitEventKinds.has(e.kind)&&typeof e.sequence==='number').map(e=>e.sequence as number));
-    const recentUnitEvents=actors.length?(s.battlefield_events?.filter((e:Row)=>unitEventKinds.has(e.kind)&&typeof e.actor_id==='string'&&unitIds.has(e.actor_id)&&(typeof e.sequence!=='number'||e.sequence>minSeq||mentionedSeq.has(e.sequence)))??[]):[];
+    const recentUnitEvents=actors.length?(s.battlefield_events?.filter((e:Row)=>unitEventKinds.has(e.kind)&&typeof e.actor_id==='string'&&unitIds.has(e.actor_id)&&(typeof e.sequence!=='number'||e.sequence>minSeq||mentionedSeq.has(e.sequence))).map(roundEventTime)??[]):[];
     const deliveredSeq=Math.max(minSeq,maxUnitSeq(recentUnitEvents));
-    const recentContactEvents=destroyedTracks.size?(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&typeof e.track_id==='string'&&destroyedTracks.has(e.track_id))??[]):[];
+    const recentContactEvents=destroyedTracks.size?(s.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&typeof e.track_id==='string'&&destroyedTracks.has(e.track_id)).map(roundEventTime)??[]):[];
     return {
       packet:{event_context:{
-        snapshot_sequence:s.snapshot_sequence,simulation_s:s.simulation_s,simulation_rate:s.simulation_rate,
+        snapshot_sequence:s.snapshot_sequence,simulation_s:round1(s.simulation_s),simulation_rate:s.simulation_rate,
         ...(Object.keys(units).length?{units}:{}),
         ...(Object.keys(contacts).length?{contacts}:{}),
         ...(store?.own_weapons_in_flight&&Object.keys(store.own_weapons_in_flight).length?{own_weapons_in_flight:store.own_weapons_in_flight}:{}),

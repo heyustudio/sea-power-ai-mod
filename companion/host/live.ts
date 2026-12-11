@@ -527,7 +527,7 @@ export class LiveSession extends EventEmitter{
       }else if(body.setting_id==='emcon'){
         if(!emconReport(unit).emcon_choices.includes(body.setting_value))throw Error('EMCON choice unavailable for this unit');
       }else if(body.setting_id==='snorkel'){
-        if(!snorkelReport(unit).snorkel_choices.includes(body.setting_value))throw Error('Snorkel choice unavailable for this unit');
+        if(!snorkelReport(unit).snorkel_choices?.includes(body.setting_value))throw Error('Snorkel choice unavailable for this unit');
       }else if(isSonarModeId(body.setting_id)){
         if(!sonarModeReport(unit).sonar_modes?.[body.setting_id]?.choices.some(v=>v===body.setting_value))throw Error('Sonar mode choice unavailable for this unit');
       }else if(body.setting_id==='sonobuoy-mode'){

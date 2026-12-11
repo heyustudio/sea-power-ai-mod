@@ -18,7 +18,12 @@ export type StoreBody={kind:5;rounds:number;weapon_id?:string;track_id?:string;w
 export function storeReport(unit:Row){
   const inv=unit.surface_weapons;
   if(!inv&&!unit.engage_contact)return {};
-  const weapons=inv?.known?Object.fromEntries(inv.entries.map((w:Row)=>{const {weapon_id,...rest}=w;return [weapon_id,rest];})):null;
+  const weapons=inv?.known?Object.fromEntries(inv.entries.map((w:Row)=>{
+    const {weapon_id,...rest}=w;
+    return [weapon_id,{...rest,
+      ...(rest.reference_range_nmi!==undefined?{reference_range_nmi:round1(rest.reference_range_nmi)}:{}),
+      ...(rest.reference_aa_range_nmi!==undefined?{reference_aa_range_nmi:round1(rest.reference_aa_range_nmi)}:{})}];
+  })):null;
   return {engage_contact:unit.engage_contact??null,
     weapons,remaining_request_budget:inv?.remaining_request_budget??null};
 }
@@ -32,11 +37,13 @@ function projectWeaponInFlight(w:Row,i:number){
     ...(rest.heading_deg!==undefined?{heading_deg:roundInt(rest.heading_deg)}:{}),
     ...(rest.height_m!==undefined?{height_m:round1(rest.height_m)}:{})}];
 }
-export function storeObservations(s:Row,actors?:readonly string[]){
+export function storeObservations(s:Row,actors?:readonly string[],maxEvents?:number){
   const list=s.own_weapons_in_flight?.filter((e:Row)=>!actors||actors.includes(e.launcher_id));
   const inFlight=list?Object.fromEntries(list.map(projectWeaponInFlight)):null;
-  return {own_weapons_in_flight:inFlight,
-    recent_store_events:s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)))??null};
+  const rawEvents=s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)));
+  const sliced=rawEvents&&maxEvents!==undefined?rawEvents.slice(-maxEvents):rawEvents;
+  const recentStoreEvents=sliced?sliced.map((e:Row)=>e.simulation_s!==undefined?{...e,simulation_s:round1(e.simulation_s)}:e):null;
+  return {own_weapons_in_flight:inFlight,recent_store_events:recentStoreEvents};
 }
 
 export function storeCommand(s:Row,o:NativeOrder):StoreBody{

@@ -5,6 +5,7 @@ type Previous={scope:string;sequence:number;state:State;seenEvents:Map<string,Se
 type Patch={set?:State;remove?:string[];patch?:Record<string,Patch>};
 const eventListKeys=new Set(['recent_unit_events','recent_store_events','recent_contact_events','recent_observed_takeoffs','recent_observed_landings']);
 const maxSeenPerKey=256;
+const maxBaselineStoreEvents=20;
 function object(v:unknown):v is State{return v!==null&&typeof v==='object'&&!Array.isArray(v);}
 function compare(before:State,after:State,skip?:Set<string>):Patch{
   const delta:Patch={};
@@ -64,7 +65,10 @@ export class ReportCursor {
       this.previous={scope,sequence,state:canonical,seenEvents};
       return {battlefield_delta:{base_snapshot_sequence:p.sequence,snapshot_sequence:sequence,simulation_s,state_changes}};
     }
-    this.previous={scope,sequence,state:canonical,seenEvents:seedEvents(canonical)};
-    return {battlefield_baseline:{snapshot_sequence:sequence,simulation_s,state:canonical}};
+    const seenEvents=seedEvents(canonical);
+    const baselineState=Array.isArray(canonical.recent_store_events)&&canonical.recent_store_events.length>maxBaselineStoreEvents
+      ?{...canonical,recent_store_events:canonical.recent_store_events.slice(-maxBaselineStoreEvents)}:canonical;
+    this.previous={scope,sequence,state:canonical,seenEvents};
+    return {battlefield_baseline:{snapshot_sequence:sequence,simulation_s,state:baselineState}};
   }
 }
