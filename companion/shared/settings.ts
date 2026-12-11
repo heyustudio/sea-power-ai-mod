@@ -22,6 +22,7 @@ export type Profile={provider:string;model:string;effort:string;reviewIntervalSe
 export type InheritedProfile={inheritFleet:true;instructions:string};
 export type SpecialtyProfile=InheritedProfile|Profile;
 export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile};
+export type MatchSettings=Settings & {singleCommander?:boolean};
 export type RoleInstructions=Record<Role,string>;
 export type NamedProfile={id:string;name:string;settings:Settings};
 export type BuiltInState={profileId:string;instructionsHash:string};
@@ -67,13 +68,15 @@ export function builtInKeyForProfile(library:Library,id:string|undefined){
 }
 export function findProfile(library:Library,id:string|undefined){return library.profiles.find(p=>p.id===id);}
 export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side]);}
-export function nextMatchSettings(library:Library,side:CommanderSide):Settings|undefined{
-  return assignedProfile(library,side)?.settings;
+export function nextMatchSettings(library:Library,side:CommanderSide,singleCommander=false):MatchSettings|undefined{
+  const settings=assignedProfile(library,side)?.settings;if(!settings)return;
+  return singleCommander?{...settings,singleCommander:true}:settings;
 }
-export function configuredRoles(settings:Settings):Role[]{
-  return roles.filter(role=>!isInheritedProfile(settings[role]));
+export const activeRoles=(settings:MatchSettings):readonly Role[]=>settings.singleCommander?['theater']:roles;
+export function configuredRoles(settings:MatchSettings):Role[]{
+  return activeRoles(settings).filter(role=>!isInheritedProfile(settings[role]));
 }
-export function readiness(team:Settings|undefined,catalog:ProviderChoice[]){
+export function readiness(team:MatchSettings|undefined,catalog:ProviderChoice[]){
   if(!team)return 'profile';
   for(const role of configuredRoles(team)){
     const p=resolveProfile(team,role),provider=catalog.find(c=>c.id===p.provider);
@@ -88,8 +91,8 @@ function sameProfile(a:SpecialtyProfile,b:SpecialtyProfile){
   if(isInheritedProfile(a)||isInheritedProfile(b))return isInheritedProfile(a)&&isInheritedProfile(b)&&a.instructions===b.instructions;
   return profileFields.every(key=>a[key]===b[key]);
 }
-export function sameSettings(a:Settings,b:Settings){
-  return roles.every(role=>sameProfile(a[role],b[role]));
+export function sameSettings(a:MatchSettings,b:MatchSettings){
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
 }
 
 type LegacyRole=Pick<Profile,'model'|'effort'>&Partial<Profile>;

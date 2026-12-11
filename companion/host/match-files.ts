@@ -1,6 +1,6 @@
 import {closeSync,existsSync,mkdirSync,openSync,readFileSync,readSync,readdirSync,renameSync,rmdirSync,rmSync,statSync,writeFileSync,writeSync} from 'node:fs';
 import {join} from 'node:path';
-import {normalizeSavedSettings,type Settings} from '../shared/settings.ts';
+import {normalizeSavedSettings,type MatchSettings} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -9,13 +9,14 @@ export function matchIdForProfile(profile:Row){
   if(typeof key!=='string'||!uuid.test(key))throw Error('invalid companion match ID');
   return key;
 }
-export function freezeProfiles(dir:string,id:string,defaults:Settings|undefined):Settings|undefined{
+export function freezeProfiles(dir:string,id:string,defaults:MatchSettings|undefined,allowSingleCommander=true):MatchSettings|undefined{
   const path=join(dir,id+'.profiles.json');if(existsSync(path)){
     const saved=JSON.parse(readFileSync(path,'utf8'));
     if(saved===null)return;
-    return normalizeSavedSettings(saved);
+    return {...normalizeSavedSettings(saved),...(allowSingleCommander&&saved.singleCommander===true?{singleCommander:true}:{})};
   }
-  const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(defaults??null),{mode:0o600});renameSync(tmp,path);return structuredClone(defaults);
+  const value=defaults&&!allowSingleCommander?normalizeSavedSettings(defaults):defaults;
+  const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(value??null),{mode:0o600});renameSync(tmp,path);return structuredClone(value);
 }
 export function reconnectTrace(path:string){
   // A killed process may leave one partial JSONL record. Preserve it for inspection
