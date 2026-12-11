@@ -1,4 +1,4 @@
-import { indexTrace,at,original,snapshotPlot,logEntries,lines,replayOpening,type Trace,type Mark,type Snapshot } from '../shared/replay.ts';
+import { indexTrace,at,original,snapshotAnnotations,snapshotPlot,logEntries,lines,replayOpening,type MapAnnotation,type Trace,type Mark,type Snapshot } from '../shared/replay.ts';
 import {readAcmi,acmiPlot,type Recording} from '../shared/acmi.ts';
 import type {ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
@@ -10,7 +10,7 @@ import {snapshotWithLosses} from '../shared/snapshot-losses.ts';
 let trace:Trace|undefined, blob:Blob|undefined, captureUrl:string|undefined, recording:Recording|undefined;
 let side:CommanderSide='player';
 const snapshots=new Map<number,Snapshot[]>();
-let cachedFrame:Snapshot|undefined,cachedRead:Promise<{row:Row;plots:Plot[]}>|undefined;
+let cachedFrame:Snapshot|undefined,cachedRead:Promise<{row:Row;plots:Plot[];annotations:MapAnnotation[]}>|undefined;
 let captureTag:string|undefined;
 async function captureFile(url:string,optional=false){
   const r=await fetch(url);if(optional&&r.status===404)return;
@@ -76,7 +76,7 @@ self.onmessage=async({data:d})=>{try{
     const logs=[];for(const f of d.logs??[])logs.push(...logEntries(await f.text()));
     const initialMap=initial?.map;
     if(initialMap)recording=initialMap;
-    self.postMessage({type:'opened',marks:trace?.marks??[],ownership:trace?.ownership??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},tacviewClock:initialMap?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
+    self.postMessage({type:'opened',marks:trace?.marks??[],ownership:trace?.ownership??[],scenes:trace?.scenes??[],clocks:trace?.clocks??{},missions:trace?.missions??{},objectives:trace?.objectives??{},tacviewClock:initialMap?.clock,skipped:trace?.skipped??0,snapshotCount:trace?.snapshots.length??0,
        acmiCount:initialMap?.tracks.size??0,opening:replayOpening(trace,initialMap?.start,d.resumeAt,initialMap?.end),side,
         end:Math.max(trace?.end??0,initialMap?.end??0),logs,warning:initial?.warning});
     if(pendingTacview){
@@ -96,17 +96,19 @@ self.onmessage=async({data:d})=>{try{
     const sceneLosses=trace?.losses[d.scene]??[];
     if(frame!==cachedFrame){
       cachedFrame=frame;
-      cachedRead=frame&&readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks,trace?.headingCorrections?.[frame.scene])})).catch(error=>{
+      cachedRead=frame&&readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks,trace?.headingCorrections?.[frame.scene]),annotations:snapshotAnnotations(row)})).catch(error=>{
         if(cachedFrame===frame){cachedFrame=undefined;cachedRead=undefined;}
         throw error;
       });
     }
     const picture=await cachedRead,playerRows=picture?.plots??[];
     const rows=d.source==='snapshot'?snapshotWithLosses(playerRows,sceneLosses,d.time,side,d.hideDestroyedAir!==false):recording?acmiPlot(recording,d.time):[];
-    const trackId=typeof d.object==='string'&&!d.object.startsWith('wp:')?d.object:'';
+    // Tacview stays pure Tacview data: side-published annotations only show on Side plot.
+    const annotations=d.source==='snapshot'?picture?.annotations??[]:[];
+    const trackId=typeof d.object==='string'&&!d.object.startsWith('wp:')&&!d.object.startsWith('area:')&&!d.object.startsWith('ann:')?d.object:'';
     const inventory=picture&&d.source==='snapshot'&&trackId?unitInventory(picture.row,trackId):undefined;
     const inspection=picture&&d.source==='snapshot'&&trackId?trackInspection(picture.row,trackId,frame?.launchDecks):undefined;
-    self.postMessage({type:'frame',id:d.id,rows,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,inspection,object:d.object});
+    self.postMessage({type:'frame',id:d.id,rows,annotations,playerRows:d.source==='tacview'?playerRows:undefined,snapshotTime:frame?.time,inventory,inspection,object:d.object});
   }else if(d.type==='detail'&&(blob||captureUrl)){const mark:Mark=d.mark;
     const [row,updates]=await Promise.all([readRecord(mark),Promise.all((mark.updates??[]).map(update=>readRecord(update)))]);
     self.postMessage({type:'detail',offset:mark.offset,row,updates});}

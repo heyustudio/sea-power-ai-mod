@@ -1,10 +1,10 @@
 import maplibregl,{type GeoJSONSource} from 'maplibre-gl';
 import type * as GeoJSON from 'geojson';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type {Plot} from '../shared/replay.ts';
+import type {MapAnnotation,Plot} from '../shared/replay.ts';
 import {symbolLabel} from '../shared/ntds.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
-import {engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
+import {annotationColor,annotationDescription,annotationOverlays,engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
 import {layoutTrackLabels,trackLabelMeta,type LabelPoint} from './track-labels.ts';
 import {createMapWheelClassifier,type WheelLike} from './wheel-gestures.ts';
 
@@ -17,13 +17,19 @@ const graticule:GeoJSON.MultiLineString={type:'MultiLineString',coordinates:[
 export function chart(container:HTMLElement,select:(id:string)=>void) {
   const map=new maplibregl.Map({container,center:[135,15],zoom:3,trackResize:false,attributionControl:false,
     dragRotate:false,touchPitch:false,style:{version:8,sources:{
-    world:{type:'geojson',data:'/charts/world.geojson'},grid:{type:'geojson',data:graticule},lines:{type:'geojson',data:empty()}},layers:[
+    world:{type:'geojson',data:'/charts/world.geojson'},grid:{type:'geojson',data:graticule},annotations:{type:'geojson',data:empty()},lines:{type:'geojson',data:empty()}},layers:[
     {id:'water',type:'background',paint:{'background-color':'#0f2247'}},
     ...([['slope','#091633'],['deep','#050d22'],['land','#1c2d2d']] as const).map(([band,color])=>({id:band,type:'fill' as const,source:'world',filter:['==',['get','band'],band] as maplibregl.FilterSpecification,paint:{'fill-color':color}})),
     {id:'graticule',type:'line',source:'grid',paint:{'line-color':'#4b86c9','line-width':1,'line-opacity':.32}},
     {id:'coast',type:'line',source:'world',filter:['==',['get','band'],'land'],paint:{'line-color':'#44aa77','line-width':1.15}},
+    {id:'annotations-fill',type:'fill',source:'annotations',filter:['==',['get','kind'],'annotation-fill'],paint:{'fill-color':['get','color'],'fill-opacity':['get','fillOpacity']}},
+    {id:'annotations-outline-dashed',type:'line',source:'annotations',filter:['all',['==',['get','kind'],'annotation-outline'],['==',['get','dashed'],1]],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['get','width'],'line-dasharray':[5,4]}},
+    {id:'annotations-outline-solid',type:'line',source:'annotations',filter:['all',['==',['get','kind'],'annotation-outline'],['==',['get','dashed'],0]],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['get','width']}},
+    {id:'annotations-line',type:'line',source:'annotations',filter:['==',['get','kind'],'annotation-line'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':['get','width'],'line-dasharray':[6,3]}},
     {id:'routes',type:'line',source:'lines',filter:['in',['get','kind'],['literal',['route','rtb']]],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[4,3]}},
     {id:'bearings',type:'line',source:'lines',filter:['==',['get','kind'],'bearing'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1.2,'line-dasharray':[4,3]}},
+    {id:'attack-area',type:'line',source:'lines',filter:['==',['get','kind'],'attack-area'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1,'line-dasharray':[3,3]}},
+    {id:'terrain-hazard',type:'line',source:'lines',filter:['==',['get','kind'],'terrain-hazard'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':1.6,'line-dasharray':[2,2]}},
     {id:'engage-planned',type:'line',source:'lines',filter:['==',['get','kind'],'engage-planned'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0.5,4]}},
     {id:'engage-current',type:'line',source:'lines',filter:['==',['get','kind'],'engage-current'],paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5}},
     {id:'uncertainty',type:'line',source:'lines',filter:['==',['get','kind'],'uncertainty'],layout:{'line-cap':'round'},paint:{'line-color':['get','color'],'line-opacity':['get','opacity'],'line-width':0.5,'line-dasharray':[0,6]}}
@@ -31,7 +37,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
-  let last:Plot[]=[],selected='',recordedColors=false;let needsFit=true,hadLines=false;
+  let last:Plot[]=[],lastAnnotations:MapAnnotation[]=[],selected='',recordedColors=false;let needsFit=true,hadLines=false,hadAnnotations=false,lastAnnotationSig='';
   type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement;air?:boolean;unitType?:string};
   const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
   const textWidths=new Map<string,number>();
@@ -157,17 +163,59 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     if(num.textContent!==badge)num.textContent=badge;
     return marker;
   });
+  const annotations=annotationOverlays<maplibregl.Marker>((a,pos,isSelected,marker)=>{
+    if(!marker){
+      const el=document.createElement('button');el.type='button';el.className='map-annotation';
+      const pip=document.createElement('i'),text=document.createElement('span');
+      pip.setAttribute('aria-hidden','true');text.className='map-annotation-label';
+      el.append(pip,text);
+      el.onclick=e=>{e.stopPropagation();if(el.dataset.id)select(el.dataset.id);};
+      marker=new maplibregl.Marker({element:el,anchor:'center',subpixelPositioning:true}).setLngLat(pos).addTo(map);
+    }
+    const currentPos=marker.getLngLat();
+    if(currentPos.lng!==pos[0]||currentPos.lat!==pos[1])marker.setLngLat(pos);
+    const el=marker.getElement();
+    if(el.dataset.id!==a.id)el.dataset.id=a.id;
+    const color=annotationColor(a);
+    if(el.dataset.color!==color){el.dataset.color=color;el.style.color=color;}
+    const hasArea=a.kind==='mission_area'&&(a.radiusNmi??0)>0||a.kind==='circle'&&(a.radiusNmi??0)>0||a.kind==='oval'||a.kind==='rectangle'||a.kind==='polygon'||a.kind==='patrol_zone';
+    el.classList.toggle('annotation-completed',a.completed===true);
+    el.classList.toggle('annotation-moving',a.moving===true);
+    el.classList.toggle('annotation-patrol',a.kind==='patrol_zone');
+    el.classList.toggle('annotation-area',hasArea);
+    el.classList.toggle('annotation-point',!hasArea);
+    const pressed=String(isSelected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
+    const description=annotationDescription(a);
+    if(el.title!==description)el.title=description;
+    if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
+    const labelText=a.completed?`${a.label} ✓`:a.label;
+    const span=el.lastElementChild as HTMLElement;
+    if(span.textContent!==labelText)span.textContent=labelText;
+    return marker;
+  });
   function draw(rows:Plot[],focus=false){last=rows;const source=map.getSource<GeoJSONSource>('lines');if(!source)return;
     const bounds=new maplibregl.LngLatBounds();captions.length=0;
-    const collection=overlays(rows,focus||needsFit?pos=>bounds.extend(pos):undefined,selected);
+    const fitExtend=focus||needsFit?(pos:[number,number])=>bounds.extend(pos):undefined;
+    const collection=overlays(rows,fitExtend,selected);
     const hasLines=collection.features.length>0;
     if(hasLines||hadLines){source.setData(collection);hadLines=hasLines;}
+    const annSource=map.getSource<GeoJSONSource>('annotations');
+    if(annSource){
+      const annSelected=selected.startsWith('area:')||selected.startsWith('ann:')?selected:'';
+      const sig=lastAnnotations.length?`${annSelected}|${JSON.stringify(lastAnnotations)}`:'';
+      if(sig!==lastAnnotationSig||fitExtend){
+        lastAnnotationSig=sig;
+        const annCollection=annotations(lastAnnotations,fitExtend,annSelected);
+        const hasAnn=annCollection.features.length>0;
+        if(hasAnn||hadAnnotations){annSource.setData(annCollection);hadAnnotations=hasAnn;}
+      }
+    }
     queueLabels();
     if(!bounds.isEmpty()&&container.clientWidth&&container.clientHeight){map.resize();map.fitBounds(bounds,{padding:62,maxZoom:8,duration:0});needsFit=false;}
   }
   function resetPlacement(){placement=undefined;}
   const onFontsLoaded=()=>{clearFontMetrics();queueLabels();};
-  map.on('load',()=>draw(last));map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
+  map.on('load',()=>{lastAnnotationSig='';draw(last);});map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
   const canvasContainer=map.getCanvasContainer();
   const mapWheel=createMapWheelClassifier();
@@ -181,5 +229,5 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   canvasContainer.addEventListener('wheel',onWheel,{passive:false,capture:true});
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
   document.fonts.addEventListener('loadingdone',onFontsLoaded);
-  return {draw:(rows:Plot[],id:string,tacview:boolean)=>{selected=id;recordedColors=tacview;draw(rows);},reset:()=>{needsFit=true;mapWheel.reset();resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();canvasContainer.removeEventListener('wheel',onWheel,true);pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
+  return {draw:(rows:Plot[],id:string,tacview:boolean,anns:MapAnnotation[]=[])=>{selected=id;recordedColors=tacview;lastAnnotations=anns;draw(rows);},reset:()=>{needsFit=true;lastAnnotationSig='';mapWheel.reset();resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();canvasContainer.removeEventListener('wheel',onWheel,true);pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
 }

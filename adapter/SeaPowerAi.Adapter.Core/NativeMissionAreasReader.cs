@@ -13,15 +13,18 @@ public sealed class NativeMissionAreasReader
 {
     // The scenario loader multiplies both Condition and Action AreaRadiusNM by this factor.
     private const float WorldUnitsPerNauticalMile=27.559496f;
+    private readonly bool opposing;
     private readonly MethodInfo exists;
+    private readonly MethodInfo? sceneExists;
     private readonly Member instance,areas,sideKnown,enabled,label,position,latitude,longitude,anchor,completed;
-    private readonly Member? radius;
+    private readonly Member? radius,areaKey,parentTrigger,triggerConditions,conditionKey,conditionDisplaySide,sceneInstance,enemySideName;
     private Dictionary<object,string> ids=new Dictionary<object,string>();
     private MissionAreas? previous;
     private long nextId;
     public long Revision {get;private set;}
-    public NativeMissionAreasReader(Assembly game,bool includeRadius=true)
+    public NativeMissionAreasReader(Assembly game,bool includeRadius=true,bool opposing=false)
     {
+        this.opposing=opposing;
         Type manager=game.GetType("SeaPower.MissionManager",true)!,area=game.GetType("SeapowerUI.OnMapAreaViewModel",true)!;
         Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(manager);
         exists=singleton.GetMethod("InstanceExists",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic,null,new[] {typeof(bool)},null)
@@ -31,9 +34,49 @@ public sealed class NativeMissionAreasReader
         position=Bind(area,"Position");anchor=Bind(area,"PositionAnchor");completed=Bind(area,"Completed");
         if (includeRadius) radius=Bind(area,"Radius");
         latitude=Bind(position.ValueType,"Latitude");longitude=Bind(position.ValueType,"Longitude");
+        if (opposing)
+        {
+            areaKey=OptionalBind(area,"_key");
+            parentTrigger=OptionalBind(area,"ParentTrigger");
+            if (game.GetType("SeaPower.Trigger",false) is Type trigger)
+                triggerConditions=OptionalBind(trigger,"Conditions");
+            if (game.GetType("SeaPower.Condition",false) is Type condition)
+            {
+                conditionKey=OptionalBind(condition,"_key");
+                conditionDisplaySide=OptionalBind(condition,"_conditionAreaDisplaySide");
+            }
+            if (game.GetType("SeaPower.SceneCreator",false) is Type creator)
+            {
+                Type creatorSingleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(creator);
+                sceneExists=creatorSingleton.GetMethod("InstanceExists",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(bool)},null);
+                sceneInstance=OptionalBind(creatorSingleton,"Instance");
+                enemySideName=OptionalBind(creator,"EnemySideName");
+            }
+        }
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
+    private static Member? OptionalBind(Type type,string name)
+    {
+        try{return NativePlayerObservationSource.Bind(type,name);}
+        catch(MissingMemberException){return null;}
+    }
     public void Reset() {ids.Clear();previous=null;Revision=0;}
+    private bool VisibleForOpposing(object row,string? controlledSide)
+    {
+        if (string.IsNullOrWhiteSpace(controlledSide) || parentTrigger==null || triggerConditions==null || conditionDisplaySide==null) return false;
+        object? trigger=parentTrigger.Read(row);
+        if (trigger==null || triggerConditions.Read(trigger) is not IList conditions) return false;
+        string? key=areaKey?.Read(row) as string;
+        foreach (object? cond in conditions)
+        {
+            if (cond==null) continue;
+            if (!string.IsNullOrEmpty(key) && conditionKey!=null && !string.Equals(conditionKey.Read(cond) as string,key,StringComparison.Ordinal)) continue;
+            string? displaySide=conditionDisplaySide.Read(cond) as string;
+            if (string.IsNullOrWhiteSpace(displaySide)) continue;
+            return NativeMapAnnotationsReader.SideMatches(displaySide,controlledSide!);
+        }
+        return false;
+    }
     private static bool Same(MissionAreas a,MissionAreas b)
     {
         if (a.Known!=b.Known || a.ReasonCode!=b.ReasonCode || a.Entries.Length!=b.Entries.Length) return false;
@@ -52,12 +95,15 @@ public sealed class NativeMissionAreasReader
         if (!(bool)exists.Invoke(null,new object[] {false})!) return Commit(new MissionAreas {ReasonCode="mission_areas_unavailable"});
         var rows=(IList)areas.Read(instance.Read())!;
         if (rows.Count>64) return Commit(new MissionAreas {ReasonCode="mission_area_limit"});
+        string? opposingSide=opposing && sceneExists!=null && sceneInstance!=null && enemySideName!=null && (bool)sceneExists.Invoke(null,new object[]{false})!
+            ? enemySideName.Read(sceneInstance.Read()) as string : null;
         var entries=new List<MissionArea>();var retained=new Dictionary<object,string>();
         foreach (object row in rows)
         {
             // These are mission-side publication/activation states, not whether the human
-            // has a map window open. Never follow ParentTrigger or an anchor's true object.
-            if (!(bool)sideKnown.Read(row)! || !(bool)enabled.Read(row)!) continue;
+            // has a map window open. For player, never follow ParentTrigger or an anchor's true object.
+            if (!(bool)enabled.Read(row)!) continue;
+            if (opposing ? !VisibleForOpposing(row,opposingSide) : !(bool)sideKnown.Read(row)!) continue;
             if (entries.Count==16) return Commit(new MissionAreas {ReasonCode="mission_area_limit"});
             object center=position.Read(row)!;
             if (!ids.TryGetValue(row,out string id)) id="area-"+(++nextId).ToString(CultureInfo.InvariantCulture);

@@ -1,13 +1,13 @@
 // Recorded data is never a source of live agent knowledge. Keep archive formats at this boundary.
 import {ownedDomain,reportedDomain,sideAffiliation,sideColors,snapshotAffiliation,weaponDomain,type Domain,type Affiliation} from './ntds.ts';
 import type {CommanderSide,TaskRole} from './settings.ts';
-import {addressTitle,chatMessage,feedTaskRole,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type PromptPlacement} from './chat.ts';
+import {addressTitle,chatMessage,feedTaskRole,isMissionBulletin,missionBulletin,missionFeedThread,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type MissionBulletin,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
 import {ContactMotionHistory,breaksContactContinuity,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
 import {HeadingCalibrator,correctLegacyHeading,hasTrueHeadingFrame,type HeadingCorrection} from './heading-correction.ts';
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
-import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
+import {briefingTextBody,objectiveState,reportKind,snapshotBriefing,snapshotObjectives,snapshotReports,type MissionBriefing,type MissionObjectiveItem} from './mission-briefing.ts';
 import {SnapshotLossHistory,type SnapshotLoss} from './snapshot-losses.ts';
 import {electronicWarfare,type ElectronicWarfare} from './electronic-warfare.ts';
 import {destinationCoord} from './ground-motion.ts';
@@ -31,18 +31,42 @@ export type PlotEngagement={
   trackId?:string;targetLabel?:string;phases?:string[];
   weaponLabel?:string;rounds?:number;salvo?:string;waypointId?:string;
 };
+export type MapAnnotation={
+  id:string;
+  kind:'mission_area'|'label'|'circle'|'oval'|'rectangle'|'polygon'|'line'|'point'|'patrol_zone';
+  source:'mission_area'|'authored_symbol'|'authored_zone'|'map_point'|'patrol_zone';
+  rawId:string;
+  label:string;
+  hasLabel?:boolean;
+  color?:string;
+  zoneType?:string;
+  center?:Coord;
+  radiusNmi?:number;
+  radiusXNmi?:number;
+  radiusZNmi?:number;
+  widthNmi?:number;
+  heightNmi?:number;
+  bearingDeg?:number;
+  points?:Coord[];
+  altitudeFt?:number;
+  moving?:boolean;
+  completed?:boolean;
+};
+export type CourseTerrainOverlay={status:string;distanceNmi?:number;intersection?:Coord};
 type TrackDetails=DisplayMotion & {classLabel?:string;heightFt?:number;activity?:string;damage?:string;effects?:string[];ageS?:number};
 export type Plot = { id: string; label: string; position?: Coord; color: string; kind: string; domain:Domain; affiliation:Affiliation; heading?: number; marker?:'dot'; commandShip?:boolean;
   actorId?:string;identity?:string;formationId?:string;formationLeaderId?:string;homeBaseId?:string;dimmed?:boolean;routeDimmed?:boolean;destroyedAt?:number;details?:TrackDetails;electronicWarfare?:ElectronicWarfare;
+  courseTerrain?:CourseTerrainOverlay;
   route?: Coord[]; routeLoop?: boolean; waypoints?: PlotWaypoint[]; engagements?: PlotEngagement[];
   bearing?: { origin: Coord; degrees: number; halfWidthDeg?:number; displayRangeNmi?:number }; ellipse?: { major: number; minor: number; angle: number } };
 type PlacementChange={time:number;placement:PromptPlacement;superseded_by?:number};
 export type OrderUpdate={time:number;label:string;offset:number;length:number};
 export type Mark = { time: number; scene: number; label: string; kind: string; offset: number; length: number; thread: string; preview?:string; peerText?:string; address?:ChatAddress;
-  placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string;taskRole?:FeedTaskRole };
+  placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;bulletin?:MissionBulletin;activity?:ActivityCount[];peerKey?:string;taskRole?:FeedTaskRole };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>;launchDecks?:ReadonlyMap<string,string>};
 type RecordedMission=MissionBriefing & {title?:string};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; headingCorrections?:Record<number,HeadingCorrection>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
+export type ObjectiveSnapshot={time:number;entries:MissionObjectiveItem[]};
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; objectives?:Record<number,ObjectiveSnapshot[]>; losses:Record<number,SnapshotLoss[]>; headingCorrections?:Record<number,HeadingCorrection>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
 export type SavedRecording={id:string;created:number;ended?:number;title:string;player?:string;opponent?:string};
 
 export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number,tacviewEnd?:number){
@@ -90,6 +114,16 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   const ownership:Trace['ownership']=[];let owners:Ownership={},authoritative=false;
   const clocks:Trace['clocks']={};
   const missions:Trace['missions']={},briefed=new Set<number>();let nextMission:RecordedMission|undefined;
+  const objectivesHistory:Record<number,ObjectiveSnapshot[]>={};
+  const lastObjectivesSig=new Map<number,string>();
+  const sceneSeenReports=new Map<number,Set<string>>();
+  const sceneSeenObjectives=new Map<number,Map<string,string>>();
+  const sceneObjectivesKnown=new Set<number>();
+  const sceneBriefingBody=new Map<number,string>();
+  const sceneSeenBriefings=new Map<number,Set<string>>();
+  const getSet=(map:Map<number,Set<string>>,sc:number)=>{let s=map.get(sc);if(!s){s=new Set();map.set(sc,s);}return s;};
+  const getObjMap=(sc:number)=>{let m=sceneSeenObjectives.get(sc);if(!m){m=new Map();sceneSeenObjectives.set(sc,m);}return m;};
+  const reportSig=(kind:string,reportTime:string|undefined,text:string)=>JSON.stringify([kind,reportTime??null,text.trim()]);
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,Mark>(),peerReceipts=new Map<Mark,string>();
@@ -125,7 +159,56 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       }
       if(!briefed.has(scene)){
         const opening=snapshotBriefing(row);
-        if(Object.keys(opening).length){missions[scene]={...opening,...missions[scene]};briefed.add(scene);}
+        if(Object.keys(opening).length){
+          missions[scene]={...opening,...missions[scene]};
+          briefed.add(scene);
+          const body=briefingTextBody(opening);
+          if(body){sceneBriefingBody.set(scene,body);getSet(sceneSeenBriefings,scene).add(body);}
+        }
+      }else if(snapshot){
+        const updated=snapshotBriefing(row);
+        const body=briefingTextBody(updated);
+        const prev=sceneBriefingBody.get(scene);
+        if(body&&prev&&body!==prev){
+          sceneBriefingBody.set(scene,body);
+          const seen=getSet(sceneSeenBriefings,scene);
+          if(!seen.has(body)){
+            seen.add(body);
+            const bulletin=missionBulletin({event:'mission_briefing_update',text:body});
+            if(bulletin)marks.push({time,scene,offset,length,kind:'mission_briefing_update',label:bulletin.title,thread:missionFeedThread,preview:body.split('\n',1)[0].slice(0,200),bulletin});
+          }
+        }
+      }
+      const objItems=snapshotObjectives(row);
+      if(row.player_objectives?.known===true||(objItems.length&&row.player_objectives?.known!==false)){
+        const sig=JSON.stringify(objItems);
+        if(lastObjectivesSig.get(scene)!==sig){
+          lastObjectivesSig.set(scene,sig);
+          (objectivesHistory[scene]??=[]).push({time,entries:objItems});
+        }
+        if(snapshot){
+          const seenObj=getObjMap(scene),known=sceneObjectivesKnown.has(scene);
+          for(const o of objItems){
+            if(o.state==='unknown')continue;
+            const prev=seenObj.get(o.id);
+            if(prev!==o.state&&(known||o.state!=='active')){
+              const bulletin=missionBulletin({event:'objective_changed',text:o.name,data:{objective_id:o.id,previous_state:prev??null,state:o.state}});
+              if(bulletin)marks.push({time,scene,offset,length,kind:'objective_changed',label:`Objective · ${bulletin.badge}`,thread:missionFeedThread,preview:o.name.slice(0,200),bulletin});
+            }
+            seenObj.set(o.id,o.state);
+          }
+          sceneObjectivesKnown.add(scene);
+        }
+      }
+      if(snapshot&&Array.isArray(row.mission_reports)&&row.mission_reports.length){
+        const seen=getSet(sceneSeenReports,scene);
+        for(const r of snapshotReports(row)){
+          const sig=reportSig(r.kind,r.time,r.text);
+          if(seen.has(sig))continue;
+          seen.add(sig);
+          const bulletin=missionBulletin({event:'mission_report',text:r.text,data:{report_kind:r.kind,time:r.time??null,truncated:r.truncated}});
+          if(bulletin)marks.push({time,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:r.text.split('\n',1)[0].slice(0,200),bulletin});
+        }
       }
       const sample=readMissionClock(row.mission_clock);
       if(sample){const changes=clocks[scene]??=[];if(!sameMissionClock(changes.at(-1)?.clock,sample))changes.push({time,clock:sample});}
@@ -201,6 +284,60 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         continue;
       }
       if(row.event==='commander_ownership'||row.event==='cinematic_director')continue; // Spectator diagnostics do not belong in the commander feed.
+      if(isMissionBulletin(kind)){
+        const bulletin=missionBulletin(row);
+        if(!bulletin)continue;
+        const targetScene=Number.isFinite(row.scene_generation)?row.scene_generation:Number.isFinite(row.data?.scene_generation)?row.data.scene_generation:scene;
+        if(kind==='mission_report'){
+          const sig=reportSig(bulletin.kind==='intel'?'intel':bulletin.kind==='briefing'?'briefing':'message',bulletin.reportTime,bulletin.text);
+          const seen=getSet(sceneSeenReports,targetScene);
+          if(seen.has(sig))continue;
+          seen.add(sig);
+        }else if(kind==='mission_briefing_update'){
+          const seen=getSet(sceneSeenBriefings,targetScene);
+          if(seen.has(bulletin.text))continue;
+          seen.add(bulletin.text);
+          sceneBriefingBody.set(targetScene,bulletin.text);
+        }else if(kind==='objective_changed'){
+          const objId=typeof row.data?.objective_id==='string'&&row.data.objective_id?row.data.objective_id:bulletin.text;
+          const seenObj=getObjMap(targetScene);
+          const st=bulletin.objectiveState??'unknown';
+          if(seenObj.get(objId)===st)continue;
+          seenObj.set(objId,st);
+          sceneObjectivesKnown.add(targetScene);
+        }
+        marks.push({time,scene:targetScene,offset,length,kind,label:bulletin.badge?`${bulletin.title} · ${bulletin.badge}`:bulletin.title,
+          thread:missionFeedThread,preview:bulletin.text.split('\n',1)[0].slice(0,200),bulletin});
+        continue;
+      }
+      if(kind==='agent_prompt'&&Array.isArray(row.data?.triggering_events)){
+        // Legacy compacted recordings without snapshots or explicit mission_* rows may still hold reports/objectives in triggering_events.
+        for(const ev of row.data.triggering_events as Row[]){
+          if(!ev||typeof ev!=='object')continue;
+          const evTime=Number.isFinite(ev.simulation_s)?ev.simulation_s as number:time;
+          if(ev.kind==='mission_report'){
+            const text=typeof ev.text==='string'&&ev.text.trim()?ev.text.trim():typeof ev.headline==='string'?ev.headline.trim():'';
+            if(!text)continue;
+            const rk=reportKind(ev.report_kind),rt=typeof ev.time==='string'&&ev.time.trim()?ev.time.trim():undefined;
+            const sig=reportSig(rk,rt,text);
+            const seen=getSet(sceneSeenReports,scene);
+            if(seen.has(sig))continue;
+            seen.add(sig);
+            const bulletin=missionBulletin({event:'mission_report',text,data:{report_kind:rk,time:rt??null,truncated:ev.truncated===true}});
+            if(bulletin)marks.push({time:evTime,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:text.split('\n',1)[0].slice(0,200),bulletin});
+          }else if(ev.kind==='objective_changed'){
+            const name=typeof ev.name==='string'?ev.name.trim():'';
+            const st=objectiveState(ev.state);
+            if(!name||st==='unknown')continue;
+            const objId=typeof ev.objective_id==='string'&&ev.objective_id?ev.objective_id:name;
+            const seenObj=getObjMap(scene);
+            if(seenObj.get(objId)===st)continue;
+            seenObj.set(objId,st);sceneObjectivesKnown.add(scene);
+            const bulletin=missionBulletin({event:'objective_changed',text:name,data:{objective_id:objId,previous_state:ev.previous_state??null,state:st}});
+            if(bulletin)marks.push({time:evTime,scene,offset,length,kind:'objective_changed',label:`Objective · ${bulletin.badge}`,thread:missionFeedThread,preview:name.slice(0,200),bulletin});
+          }
+        }
+      }
       const text=typeof row.text==='string'&&['agent_prompt','agent_reply','agent_failure','agent_status'].includes(kind)?row.text:undefined;
       const packet=structuredPrompt(row);
       const preview=packet?.kind==='assignment'?'Assignment update':packet?.kind==='analysis'?'Analysis result':kind==='agent_tool_refused'?(typeof row.data?.error==='string'?row.data.error:typeof row.text==='string'?row.text:'').slice(0,200):text?.split('\n',1)[0].slice(0,200);
@@ -246,7 +383,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       marks.push(mark);
     }
   }
-  if (!archived&&!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command/.test(m.kind))) throw Error('No supported trace records.');
+  if (!archived&&!snapshots.length && !marks.some(m => /terra_request|review_input|agent_|command|mission_report|mission_briefing_update|objective_changed/.test(m.kind))) throw Error('No supported trace records.');
   for(const [mark,key] of peerReceipts){
     const prompt=peerPrompts.get(key);mark.peerText??=prompt?.message?.text;
     if(mark.delivery&&prompt?.placements?.length){
@@ -279,7 +416,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
     const fit=cal.fit();
     if(fit)headingCorrections[sc]=fit;
   }
-  return {snapshots, marks:timeline, ownership, clocks, missions, losses, ...(Object.keys(headingCorrections).length?{headingCorrections}:{}), scenes:[...scenes], skipped, end, side};
+  return {snapshots, marks:timeline, ownership, clocks, missions, ...(Object.keys(objectivesHistory).length?{objectives:objectivesHistory}:{}), losses, ...(Object.keys(headingCorrections).length?{headingCorrections}:{}), scenes:[...scenes], skipped, end, side};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -501,6 +638,11 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
       }
     }
 
+    const rawTerrain=u.tactical_state?.course_terrain;
+    const terrainPoint=coord(rawTerrain?.intersection);
+    const courseTerrain:CourseTerrainOverlay|undefined=rawTerrain?.status==='land_ahead'&&terrainPoint
+      ?{status:rawTerrain.status,distanceNmi:Number.isFinite(rawTerrain.distance_to_land_on_course_nmi)?rawTerrain.distance_to_land_on_course_nmi:undefined,intersection:terrainPoint}:undefined;
+
     return {id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
       color:colors[own], kind:'Owned', affiliation:own,domain:ownedDomain(u.kind),position:pos, heading:ownedHeading.get(u.actor_id),
       commandShip:u.kind===1&&u.formation_control===2,
@@ -508,6 +650,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
       ...(typeof u.tactical_state?.formation_leader_id==='string'?{formationLeaderId:u.tactical_state.formation_leader_id}:{}),
       ...(homeBaseId?{homeBaseId}:{}),
       electronicWarfare:electronicWarfare(u,true),
+      ...(courseTerrain?{courseTerrain}:{}),
       details:{classLabel:u.identity?.class_label,speedKnots:u.speed_knots,heightFt:feet(u.tactical_state?.height_m),
         activity,damage:u.tactical_state?.damage_state,effects:u.tactical_state?.critical_effects},
       route:waypoints.map(w=>w.position),
@@ -545,6 +688,66 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
       ...(targetPos?{engagements:[{kind:'current',from:position,to:targetPos,trackId:shot.target_track_id,targetLabel:contactLabel.get(shot.target_track_id)??shot.target_track_id,phases:['in_flight']}]}:{})});
   }
   return units;
+}
+
+const annotationKinds=new Set(['label','circle','oval','rectangle','polygon','line','point','patrol_zone']);
+const annotationSources=new Set(['authored_symbol','authored_zone','map_point','patrol_zone']);
+
+export function snapshotAnnotations(row?:Row):MapAnnotation[]{
+  if(!row)return [];
+  const items:MapAnnotation[]=[];
+  if(row.mission_areas?.known===true&&Array.isArray(row.mission_areas.entries)){
+    for(const a of row.mission_areas.entries as Row[]){
+      const center=coord(a?.center);
+      if(!center||typeof a.area_id!=='string'||!a.area_id)continue;
+      const radius=Number.isFinite(a.radius_nmi)&&a.radius_nmi>=0?a.radius_nmi as number:undefined;
+      items.push({
+        id:`area:${a.area_id}`,
+        kind:'mission_area',
+        source:'mission_area',
+        rawId:a.area_id,
+        label:typeof a.label==='string'&&a.label.trim()?a.label.trim():a.area_id,
+        hasLabel:true,
+        center,
+        ...(radius!==undefined?{radiusNmi:radius}:{}),
+        moving:a.moving===true,
+        completed:a.completed===true,
+      });
+    }
+  }
+  if(row.map_annotations?.known===true&&Array.isArray(row.map_annotations.entries)){
+    for(const a of row.map_annotations.entries as Row[]){
+      if(!a||typeof a.annotation_id!=='string'||!a.annotation_id)continue;
+      if(!annotationKinds.has(a.kind)||!annotationSources.has(a.source))continue;
+      const center=coord(a.center);
+      const points=Array.isArray(a.points)?a.points.map(coord).filter((p):p is Coord=>!!p):undefined;
+      if(!center&&(!points||!points.length))continue;
+      const defaultLabel=a.kind==='patrol_zone'?(typeof a.zone_type==='string'&&a.zone_type?`${a.zone_type} patrol`:'Patrol zone'):
+        a.source==='map_point'?'Reference point':a.source==='authored_zone'?'Zone':'Map annotation';
+      const explicitLabel=typeof a.label==='string'&&a.label.trim()?a.label.trim():undefined;
+      items.push({
+        id:`ann:${a.annotation_id}`,
+        kind:a.kind,
+        source:a.source,
+        rawId:a.annotation_id,
+        label:explicitLabel??defaultLabel,
+        hasLabel:explicitLabel!==undefined||a.kind==='patrol_zone'||a.source==='map_point',
+        ...(typeof a.color==='string'&&a.color.trim()?{color:a.color.trim()}:{}),
+        ...(typeof a.zone_type==='string'&&a.zone_type.trim()?{zoneType:a.zone_type.trim()}:{}),
+        ...(center?{center}:{}),
+        ...(Number.isFinite(a.radius_nmi)&&a.radius_nmi>=0?{radiusNmi:a.radius_nmi}:{}),
+        ...(Number.isFinite(a.radius_x_nmi)&&a.radius_x_nmi>=0?{radiusXNmi:a.radius_x_nmi}:{}),
+        ...(Number.isFinite(a.radius_z_nmi)&&a.radius_z_nmi>=0?{radiusZNmi:a.radius_z_nmi}:{}),
+        ...(Number.isFinite(a.width_nmi)&&a.width_nmi>=0?{widthNmi:a.width_nmi}:{}),
+        ...(Number.isFinite(a.height_nmi)&&a.height_nmi>=0?{heightNmi:a.height_nmi}:{}),
+        ...(Number.isFinite(a.bearing_deg)?{bearingDeg:a.bearing_deg}:{}),
+        ...(points?.length?{points}:{}),
+        ...(Number.isFinite(a.altitude_ft)&&a.altitude_ft>=0?{altitudeFt:a.altitude_ft}:{}),
+        ...(a.moving===true?{moving:true}:{}),
+      });
+    }
+  }
+  return items;
 }
 
 // HTML is parsed as text, not inserted into the page.

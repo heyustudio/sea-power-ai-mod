@@ -12,6 +12,7 @@ type CaptureOpening={id:string;created:number;ended:number;title?:string;opponen
 export function replayContextFromSnapshot(row:Row){
   return {
     scene_generation:row.scene_generation,mission_clock:row.mission_clock,mission_briefing:row.mission_briefing,
+    ...(row.player_objectives!==undefined?{player_objectives:row.player_objectives}:{}),
     own_units:(row.own_units??[]).filter((u:Row)=>u.identity?.display_name).map((u:Row)=>({actor_id:u.actor_id,identity:{display_name:u.identity.display_name}})),
     contacts:(row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label).map((c:Row)=>({track_id:c.track_id,classification:{label:c.classification?.label??c.details.class_label}})),
   };
@@ -203,6 +204,6 @@ export async function* recordedChat(file:FileHandle,size:number,signal:AbortSign
   const input=file.createReadStream({start,end:size-1,signal,autoClose:false});
   const lines=createInterface({input,crlfDelay:Infinity});
   try{
-    for await(const line of lines)if(line.startsWith('{"event":"agent_'))yield line+'\n';
+    for await(const line of lines)if(line.startsWith('{"event":"agent_')||line.startsWith('{"event":"mission_')||line.startsWith('{"event":"objective_'))yield line+'\n';
   }finally{lines.close();input.destroy();}
 }

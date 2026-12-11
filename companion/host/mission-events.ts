@@ -7,6 +7,7 @@ import {reportedReceipt} from '../shared/feed-display.ts';
 import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {filmStore} from '../shared/cinematic.ts';
 import {distanceNmi,validPoint,type Point} from './point-ref.ts';
+import {briefingTextBody,snapshotBriefing} from '../shared/mission-briefing.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
@@ -146,6 +147,7 @@ export class MissionEvents {
   private objectivesKnown=false;
   private reports=new Set<string>();
   private lastReports:Row[]=[];
+  private lastBriefingBody?:string;
   private landWarnings=new Map<string,LandWarningState>();
   private destroyedActors=new Set<string>();
   private lastAffiliation=new Map<string,ReturnType<typeof reportedAffiliation>>();
@@ -304,7 +306,7 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastBriefingBody=undefined;this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
     const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
     const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
@@ -326,6 +328,17 @@ export class MissionEvents {
         this.objectives.set(o.objective_id,o.state);
       }
       this.objectivesKnown=true;
+    }
+    const briefBody=briefingTextBody(snapshotBriefing(s));
+    if(briefBody){
+      if(this.lastBriefingBody!==undefined&&briefBody!==this.lastBriefingBody){
+        const key=JSON.stringify(['briefing_update',briefBody]);
+        if(!this.reports.has(key)){
+          this.reports.add(key);
+          add({kind:'mission_report',simulation_s:at,report_kind:'briefing',time:null,text:briefBody,truncated:false});
+        }
+      }
+      this.lastBriefingBody=briefBody;
     }
     const reportList:Row[]=s.mission_reports??[];
     const sameReports=reportList.length===this.lastReports.length&&reportList.every((r,i)=>{

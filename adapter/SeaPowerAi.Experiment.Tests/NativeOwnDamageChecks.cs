@@ -55,7 +55,7 @@ namespace SeaPower
         public DamageValues.FireType[] _currentFires=Array.Empty<DamageValues.FireType>();
     }
     public static class DamageValues {public enum FireType {No,SelfExtinguishing,Moderate,Severe}}
-    public static class Condition
+    public sealed partial class Condition
     {
         private static bool TryGetUnitIntegrityPercent(ObjectBase unit,out float percent)
         {

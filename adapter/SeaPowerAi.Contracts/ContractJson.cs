@@ -31,7 +31,7 @@ public static class ContractJson
             type != typeof(ActionCapability) && type != typeof(OwnedTaskObservation) && type != typeof(ContactClassification) && type != typeof(ObservationInvalidation) &&
             type != typeof(ContactDetails) && type != typeof(ContactDetection) && type != typeof(ContactSignature) && type != typeof(ContactUncertaintyEllipse) && type != typeof(ContactBearingSector) &&
             type != typeof(PlayerObjectives) && type != typeof(PlayerObjective) && type != typeof(MissionBriefing) && type != typeof(RadioIdentificationResult) && type != typeof(ContactReportedMotion) && type != typeof(SharedPositionReport) &&
-            type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon) &&
+            type != typeof(MissionAreas) && type != typeof(MissionArea) && type != typeof(MapAnnotations) && type != typeof(MapAnnotation) && type != typeof(OwnUnitIdentity) && type != typeof(SurfaceWeapons) && type != typeof(SurfaceWeapon) &&
             type != typeof(PlatformControls) && type != typeof(PlatformSetting) && type != typeof(MissionReport) &&
             type != typeof(UnitTacticalState) && type != typeof(CourseTerrain) && type != typeof(CoastalShipSelection) && type != typeof(AircraftFuelRange) && type != typeof(OwnWeaponInFlight) && type != typeof(BattlefieldEvent) &&
             type != typeof(NativeEngagementObservation) && type != typeof(NativeAutoEngagementDoctrine) &&
@@ -59,6 +59,7 @@ public static class ContractJson
         type == typeof(PlatformSetting) ? 66 :
         type == typeof(PlayerObjective) ? ContractValidation.MaximumPlayerObjectives :
         type == typeof(MissionArea) ? 16 :
+        type == typeof(MapAnnotation) ? MapAnnotation.MaximumEntries :
         type == typeof(ContactDetection) ? 8 :
         type == typeof(ContactSignature) ? ContractValidation.MaximumContactSignatures :
         type == typeof(OwnedTaskObservation) ? ContractValidation.MaximumOwnedTasksPerUnit :

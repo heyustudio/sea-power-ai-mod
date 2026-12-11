@@ -1,6 +1,6 @@
 import {createEffect,createMemo,createSignal,For,Show,onCleanup,onMount} from 'solid-js';
 import type {ChatLine} from '../shared/chat.ts';
-import {chatMessage,feedTaskRole,messageStatus,peerMessageKey,promptAddress,promptKey,receivedPeerText,replyAddress,sentMessageAddress,withoutPeerEchoes} from '../shared/chat.ts';
+import {chatMessage,feedTaskRole,isMissionBulletin,messageStatus,missionBulletin,missionFeedThread,peerMessageKey,promptAddress,promptKey,receivedPeerText,replyAddress,sentMessageAddress,withoutPeerEchoes} from '../shared/chat.ts';
 import type {TaskRole} from '../shared/settings.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import {activityCounts} from '../shared/feed-display.ts';
@@ -10,15 +10,16 @@ import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {ArrowUp02Icon} from '@hugeicons/core-free-icons';
 import {FeedTabs} from './FeedTabs.tsx';
 import {MessageBody} from './MessageBody.tsx';
-import {ActivityRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
+import {ActivityRow,BulletinRow,ChatRow,ReviewDetails,SentMessage} from './ChatFeed.tsx';
 
 type FeedRowKey=string|ChatLine;
 type FeedRows={thread:string;items:Map<FeedRowKey,ChatItem<ChatLine>>;latestActivity?:FeedRowKey;incoming:Set<FeedRowKey>};
 
 function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;received?:ChatLine;promptSender?:string;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel;showTechnical?:boolean}){
+  const bulletin=createMemo(()=>isMissionBulletin(props.line.event)?missionBulletin(props.line):undefined);
   const actorName=()=>props.line.data?.actor_name??props.actorNames.get(props.line.data?.requested?.actor_id??props.line.data?.actor_id);
   const sent=()=>props.line.event==='agent_tool'&&props.line.text==='send_message';
-  const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()?undefined:activity(props.line,actorName()));
+  const [open,setOpen]=createSignal(false),entry=createMemo(()=>sent()||bulletin()?undefined:activity(props.line,actorName()));
   const address=createMemo(()=>{
     const line=props.line;
     if(sent())return sentMessageAddress(line);
@@ -28,7 +29,7 @@ function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;receive
   const status=()=>{const data=sent()?(props.received?.data??props.line.data):props.line.data;
     return props.line.event==='agent_prompt'||sent()?messageStatus(data,data?.placement,data?.superseded_by):props.line.event==='agent_failure'?'Issue':undefined;};
   const toggle=()=>setOpen(value=>!value);
-  return <ChatRow sender={address()?.sender??props.line.thread} recipient={address()?.recipient} opposing={props.opposing}
+  return <Show when={bulletin()} fallback={<ChatRow sender={address()?.sender??props.line.thread} recipient={address()?.recipient} opposing={props.opposing}
     time={props.timeLabel(props.line.simulation_s)} status={status()}
     issue={props.line.event==='agent_failure'} input={props.line.event==='agent_prompt'&&!entry()}
     disclosure={entry()&&{title:entry()?.title,context:entry()?.context,open:open(),onToggle:toggle}}>
@@ -39,7 +40,7 @@ function LiveRow(props:{line:ChatLine;opposing?:boolean;peerText?:string;receive
         <Show when={props.line.data} fallback={<p class="empty">No details recorded.</p>}><pre>{JSON.stringify(props.line.data,null,2)}</pre></Show>
       </Show>
     </Show>}</Show>
-  </ChatRow>;
+  </ChatRow>}>{b=><BulletinRow bulletin={b()} time={props.timeLabel(props.line.simulation_s)}/>}</Show>;
 }
 
 export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean;lines:ChatLine[];owners?:Ownership;thread:string;onThread:(name:string)=>void;actorNames:ReadonlyMap<string,string>;timeLabel:TimeLabel;showTechnical?:boolean}){
@@ -72,14 +73,21 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     const groups=new Map<string,ChatLine[]>([['Theater',[]]]);
     const roles=new Map<string,TaskRole>();
     for(const line of props.lines){if(line.session!==props.session)continue;
-      const group=groups.get(line.thread);if(group)group.push(line);else groups.set(line.thread,[line]);
+      if(line.thread!==missionFeedThread){
+        const group=groups.get(line.thread);if(group)group.push(line);else groups.set(line.thread,[line]);
+      }
       const task=feedTaskRole(line);if(task)roles.set(task.name,task.role);
     }
     return {groups,roles};
   });
   const names=createMemo(()=>[...threads().groups.keys()]);
-  const lines=createMemo(()=>thread()?threads().groups.get(thread())??[]:
-    withoutPeerEchoes(props.lines.filter(line=>line.session===props.session),line=>line.event,peerMessageKey));
+  const lines=createMemo(()=>{
+    const selected=thread();
+    const sessionLines=props.lines.filter(line=>line.session===props.session);
+    if(!selected)return withoutPeerEchoes(sessionLines,line=>line.event,peerMessageKey);
+    // Side-wide mission bulletins (intel reports, briefing updates, objective changes) appear in all tabs.
+    return sessionLines.filter(line=>line.thread===selected||line.thread===missionFeedThread);
+  });
   const replying=()=>lines().some(line=>line.event==='agent_partial');
   const rows=createMemo<FeedRows>(previous=>{
     const tab=thread(),entries=collapseActivity(lines(),activityCounts).map(item=>{

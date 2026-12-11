@@ -3,8 +3,46 @@ import type {TaskRole} from './settings.ts';
 
 export type MessageMode='queue'|'steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
-export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_tool_refused'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status';thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
+export type MissionBulletinEvent='mission_report'|'mission_briefing_update'|'objective_changed';
+export type ChatLine={event:'agent_prompt'|'agent_prompt_status'|'agent_tool'|'agent_tool_refused'|'agent_partial'|'agent_reply'|'agent_failure'|'agent_status'|MissionBulletinEvent;thread:string;session:string;simulation_s:number;text:string;data?:Row;feed_id?:string};
 export type FeedTaskRole={name:string;role:TaskRole};
+export const missionFeedThread='Mission';
+export const isMissionBulletin=(event:string):event is MissionBulletinEvent=>
+  event==='mission_report'||event==='mission_briefing_update'||event==='objective_changed';
+
+export type MissionBulletin={
+  kind:'intel'|'briefing'|'message'|'objective';
+  title:string;
+  badge?:string;
+  reportTime?:string;
+  text:string;
+  truncated?:boolean;
+  objectiveState?:string;
+};
+
+const objectiveLabels:Record<string,string>={active:'New objective',completed:'Completed',failed:'Failed',cancelled:'Cancelled'};
+export function missionBulletin(row:Row):MissionBulletin|undefined{
+  if(row.event==='mission_report'||row.kind==='mission_report'){
+    const rawKind=row.data?.report_kind??row.report_kind;
+    const kind=rawKind==='intel'?'intel':rawKind==='briefing'?'briefing':'message';
+    const title=kind==='intel'?'Intel report':kind==='briefing'?'Briefing update':'Mission message';
+    const reportTime=typeof (row.data?.time??row.time)==='string'&&String(row.data?.time??row.time).trim()?String(row.data?.time??row.time).trim():undefined;
+    const text=typeof row.text==='string'?row.text.trim():'';
+    if(!text)return;
+    return {kind,title,reportTime,text,truncated:(row.data?.truncated??row.truncated)===true||undefined};
+  }
+  if(row.event==='mission_briefing_update'||row.kind==='mission_briefing_update'){
+    const text=typeof row.text==='string'?row.text.trim():'';
+    if(!text)return;
+    return {kind:'briefing',title:'Briefing update',text};
+  }
+  if(row.event==='objective_changed'||row.kind==='objective_changed'){
+    const state=String(row.data?.state??row.state??'unknown').toLowerCase();
+    const text=typeof row.text==='string'&&row.text.trim()?row.text.trim():typeof row.name==='string'?row.name.trim():'';
+    if(!text)return;
+    return {kind:'objective',title:'Objective',badge:objectiveLabels[state]??state,text,objectiveState:state};
+  }
+}
 
 /** Use the recorded assignment or prompt metadata; names are only labels. */
 export function feedTaskRole(row:Row):FeedTaskRole|undefined{
@@ -121,12 +159,17 @@ export function updateChat(lines:ChatLine[],line:ChatLine,limit=100):ChatLine[]{
 /** The file may overlap SSE catch-up. Keep recorded rows once, and the current draft
  * and placement from live delivery. Historical tool rows need not claim a submission. */
 export function mergeChatHistory(history:ChatLine[],live:ChatLine[]){
-  const key=(line:ChatLine)=>line.feed_id??JSON.stringify([line.session,line.thread,line.event,line.simulation_s,line.data?.submission,line.text]);
-  const recordedKeys=new Set(history.map(key)),liveIndices=new Map(live.map((line,i)=>[key(line),i]));
+  const key=(line:ChatLine)=>line.feed_id??JSON.stringify([line.session,line.thread,line.event,line.simulation_s,line.data?.submission,line.data?.report_kind,line.data?.objective_id,line.data?.state,line.text]);
+  const bulletinSig=(line:ChatLine)=>line.event==='mission_report'?JSON.stringify([line.session,line.data?.scene_generation??null,line.data?.report_kind??null,line.data?.time??null,line.text]):undefined;
+  const recordedKeys=new Set(history.map(key)),recordedBulletins=new Set(history.map(bulletinSig).filter((s):s is string=>s!==undefined)),liveIndices=new Map(live.map((line,i)=>[key(line),i]));
   const result:ChatLine[]=[];let cursor=0;
   // Keep rows the recorder missed before their next shared feed entry.
   function addLiveOnly(until:number){
-    while(cursor<until){const line=live[cursor++];if(!recordedKeys.has(key(line)))result.push(line);}
+    while(cursor<until){
+      const line=live[cursor++];
+      const bsig=bulletinSig(line);
+      if(!recordedKeys.has(key(line))&&(bsig===undefined||!recordedBulletins.has(bsig)))result.push(line);
+    }
   }
   for(const recorded of history){
     const index=liveIndices.get(key(recorded));

@@ -261,6 +261,37 @@ public static class ContractValidation
         return null;
     }
 
+    public static string? Annotations(MapAnnotations? annotations)
+    {
+        if (annotations==null || annotations.ExtensionData!=null || !Token(annotations.ReasonCode) || annotations.Entries==null ||
+            annotations.Entries.Length>MapAnnotation.MaximumEntries || (!annotations.Known && annotations.Entries.Length!=0)) return "invalid_map_annotations";
+        var ids=new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in annotations.Entries)
+        {
+            if (item==null || item.ExtensionData!=null || !Token(item.AnnotationId) || !ids.Add(item.AnnotationId) ||
+                item.Kind is not ("label" or "circle" or "oval" or "rectangle" or "polygon" or "line" or "point" or "patrol_zone") ||
+                item.Source is not ("authored_symbol" or "authored_zone" or "map_point" or "patrol_zone")) return "invalid_map_annotation";
+            if (item.Label!=null && !DisplayText(item.Label)) return "invalid_map_annotation";
+            if (item.Color!=null && !Token(item.Color)) return "invalid_map_annotation";
+            if (item.ZoneType!=null && !DisplayText(item.ZoneType)) return "invalid_map_annotation";
+            if (item.Center!=null && !Point(item.Center)) return "invalid_map_annotation";
+            if (item.RadiusNauticalMiles is double r && (!Finite(r) || r<0)) return "invalid_map_annotation";
+            if (item.RadiusXNauticalMiles is double rx && (!Finite(rx) || rx<0)) return "invalid_map_annotation";
+            if (item.RadiusZNauticalMiles is double rz && (!Finite(rz) || rz<0)) return "invalid_map_annotation";
+            if (item.WidthNauticalMiles is double w && (!Finite(w) || w<0)) return "invalid_map_annotation";
+            if (item.HeightNauticalMiles is double h && (!Finite(h) || h<0)) return "invalid_map_annotation";
+            if (item.BearingDegrees is double b && !Finite(b)) return "invalid_map_annotation";
+            if (item.AltitudeFeet is double alt && (!Finite(alt) || alt<0)) return "invalid_map_annotation";
+            if (item.Points!=null)
+            {
+                if (item.Points.Length>MapAnnotation.MaximumPoints) return "invalid_map_annotation";
+                foreach (var pt in item.Points) if (!Point(pt)) return "invalid_map_annotation";
+            }
+            if (item.Center==null && (item.Points==null || item.Points.Length==0)) return "invalid_map_annotation";
+        }
+        return null;
+    }
+
     /// <returns>Null for a mechanically valid request; this does not mean applied or that a native actuator is owned.</returns>
     public static string? Command(CommandEnvelope? command, AdmissionContext context)
     {
@@ -563,6 +594,7 @@ public static class ContractValidation
         if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
         if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
         if (observation.MissionAreas!=null && (observation.ObjectiveGeneration<1 || Areas(observation.MissionAreas)!=null)) return "invalid_mission_areas";
+        if (observation.MapAnnotations!=null && Annotations(observation.MapAnnotations)!=null) return "invalid_map_annotations";
         if (observation.MissionClock is MissionClock clock && (clock.ExtensionData!=null || clock.LocalOffsetHours is < -12 or > 12)) return "invalid_mission_clock";
         var actors = new HashSet<string>(StringComparer.Ordinal);
         var ownedTasks = new HashSet<string>(StringComparer.Ordinal);

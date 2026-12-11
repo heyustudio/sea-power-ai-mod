@@ -1,7 +1,7 @@
 import {createMemo,createSignal,For,Index,Show,untrack,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {Tick01Icon, ArrowRight01Icon, Clock01Icon} from '@hugeicons/core-free-icons';
-import type {ChatLine} from '../shared/chat.ts';
+import type {ChatLine,MissionBulletin} from '../shared/chat.ts';
 import {commanderNameColor} from '../shared/commander-colors.ts';
 import type {TimeLabel} from '../shared/mission-clock.ts';
 import type {Row} from '../shared/replay.ts';
@@ -85,6 +85,26 @@ export function ReviewDetails(props:{line:ChatLine;events?:Row[];timeLabel:TimeL
       <details><summary>Original record</summary><pre>{JSON.stringify(props.line,null,2)}</pre></details>
     </Show>
   </>;
+}
+
+export function BulletinRow(props:{bulletin:MissionBulletin;time:string;current?:boolean;recordOpen?:boolean;rowRef?:(el:HTMLElement)=>void;onTime?:(button:HTMLButtonElement)=>void;children?:JSX.Element}){
+  const b=()=>props.bulletin;
+  return <article ref={el=>props.rowRef?.(el)} class={`chat-line chat-bulletin bulletin-${b().kind}`}
+    classList={{'at-playhead':props.current,'bulletin-completed':b().objectiveState==='completed','bulletin-failed':b().objectiveState==='failed','bulletin-cancelled':b().objectiveState==='cancelled'}}
+    aria-current={props.current?'time':undefined}>
+    <span class="chat-meta">
+      <Show when={props.onTime} fallback={<time>{props.time}</time>}>
+        <button type="button" class="chat-timestamp" title="Seek and inspect record" aria-label={`Seek to ${props.time} and inspect record`}
+          aria-expanded={props.recordOpen} onClick={e=>props.onTime?.(e.currentTarget)}><time>{props.time}</time></button>
+      </Show>
+      <strong class="bulletin-heading">{b().title}</strong>
+      <Show when={b().badge}>{badge=><span class="bulletin-badge">{badge()}</span>}</Show>
+      <Show when={b().reportTime}>{rt=><small class="bulletin-time">{rt()}</small>}</Show>
+      <Show when={b().truncated}><small class="bulletin-truncated">Truncated</small></Show>
+    </span>
+    <MessageText text={b().text}/>
+    {props.children}
+  </article>;
 }
 
 export function SentMessage(props:{text?:string}){
