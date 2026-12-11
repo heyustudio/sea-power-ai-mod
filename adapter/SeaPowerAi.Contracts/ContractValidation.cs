@@ -359,6 +359,8 @@ public static class ContractValidation
         if (!launchAircraft && (command.AircraftId!=null || command.LoadoutId!=null || command.AircraftCount!=null)) return "unexpected_body";
         bool wireTorpedo=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="control-wire-torpedo";
         if (!wireTorpedo && (command.ShotId!=null || command.WireDepthFeet!=null || command.WireSpeedIndex!=null || command.CutWire!=null)) return "unexpected_body";
+        bool setDoctrine=command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="set-doctrine";
+        if (!setDoctrine && (command.SprintAndDrift!=null || command.AllowAlignment!=null || command.AaSalvoSize!=null || command.FightersEngageAshm!=null)) return "unexpected_body";
         switch (command.Kind)
         {
             case CommandKind.Navigate:
@@ -448,7 +450,9 @@ public static class ContractValidation
                     command.SettingValue is not ("local" or "follow_leader" or "synchronized") : command.SettingValue!="start"))) return "invalid_formation_order";
                  if (command.SettingId is "return-to-station" or "cancel-rtb" or "cease-fire" or "force-recover-launch" && command.SettingValue!="start") return "invalid_platform_setting";
                  if (command.SettingId=="return-to-base" && command.SettingValue is not ("start" or "cruise")) return "invalid_platform_setting";
-                 if (command.SettingId=="set-doctrine" && command.SettingValue is not ("hold" or "tight" or "free_air" or "free_air_surface")) return "invalid_platform_setting";
+                 if (command.SettingId=="set-doctrine" && (command.SettingValue is not ("hold" or "tight" or "free_air" or "free_air_surface" or "update") ||
+                     (command.SettingValue=="update" && command.SprintAndDrift==null && command.AllowAlignment==null && command.AaSalvoSize==null && command.FightersEngageAshm==null) ||
+                     (command.AaSalvoSize!=null && command.AaSalvoSize is not ("one" or "two" or "saturation")))) return "invalid_platform_setting";
                 if (command.SettingId=="sonobuoy-mode" && command.SettingValue is not ("above_layer" or "below_layer" or "intermittent")) return "invalid_platform_setting";
                 if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
                 if (wireTorpedo && (command.SettingValue!="start" || !Token(command.ShotId) ||
@@ -614,7 +618,11 @@ public static class ContractValidation
             if (unit.EngageEstimate!=null && !Capability(unit.EngageEstimate)) return "invalid_engagement_capability";
             if (unit.EngageContact!=null && !Capability(unit.EngageContact)) return "invalid_engagement_capability";
             if (unit.RadioIdentify!=null && !Capability(unit.RadioIdentify)) return "invalid_radio_capability";
-            if (unit.ResolvedAutoEngagement?.ExtensionData!=null || (unit.NativeEngagementsTruncated && unit.NativeEngagements==null) ||
+            if (unit.ResolvedAutoEngagement?.ExtensionData!=null ||
+                (unit.ResolvedAutoEngagement?.AaSalvoSize is string salvoSize && (unit.Kind!=UnitKind.Surface || salvoSize is not ("one" or "two" or "saturation"))) ||
+                ((unit.ResolvedAutoEngagement?.AllowAlignment!=null || unit.ResolvedAutoEngagement?.SprintAndDrift!=null) && unit.Kind!=UnitKind.Surface) ||
+                (unit.ResolvedAutoEngagement?.FightersEngageAshm!=null && unit.Kind!=UnitKind.Aircraft) ||
+                (unit.NativeEngagementsTruncated && unit.NativeEngagements==null) ||
                 (unit.NativeEngagements!=null && (unit.NativeEngagements.Length>NativeEngagementObservation.MaximumPerUnit ||
                 Array.Exists(unit.NativeEngagements,e=>e==null || e.ExtensionData!=null || !Token(e.TrackId) ||
                     (e.Phase!="queued" && e.Phase!="mount" && e.Phase!="in_flight"))))) return "invalid_native_engagements";

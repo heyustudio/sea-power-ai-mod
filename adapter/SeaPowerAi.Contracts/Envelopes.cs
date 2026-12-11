@@ -158,6 +158,10 @@ public sealed class CommandEnvelope : StampedMessage
     [DataMember(Name="wire_depth_ft",EmitDefaultValue=false)] public double? WireDepthFeet {get;set;}
     [DataMember(Name="wire_speed_index",EmitDefaultValue=false)] public int? WireSpeedIndex {get;set;}
     [DataMember(Name="cut_wire",EmitDefaultValue=false)] public bool? CutWire {get;set;}
+    [DataMember(Name="sprint_and_drift",EmitDefaultValue=false)] public bool? SprintAndDrift {get;set;}
+    [DataMember(Name="allow_alignment",EmitDefaultValue=false)] public bool? AllowAlignment {get;set;}
+    [DataMember(Name="aa_salvo_size",EmitDefaultValue=false)] public string? AaSalvoSize {get;set;}
+    [DataMember(Name="fighters_engage_ashm",EmitDefaultValue=false)] public bool? FightersEngageAshm {get;set;}
 }
 
 [DataContract]

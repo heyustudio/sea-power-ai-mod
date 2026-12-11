@@ -694,6 +694,66 @@ public static class PlatformControlChecks
             Check(!pCtrl.TryApply(sn,out string fastReason) && fastReason=="submarine_speed_exceeds_snorkel_limit" && !sub.SP._snorkelMast.Raised,"snorkel refuses above max speed");
             sub._velocityInKnots=8f;
             Check(pCtrl.TryApply(sn,out _) && sub.SP._snorkelMast.Raised,"snorkel raises within depth and speed bounds");
+
+            // Native standing orders via set-doctrine (surface ship, player fighter, submarine refusal, opponent player-only refusal).
+            var companionOrders=new NativeCompanionOrders(typeof(SeaPower.ObjectBase).Assembly,pSource);
+            pCtrl.Companion=companionOrders;
+            var fighter=new SeaPower.Aircraft();fighter._obp._unitRoles.Add(SeaPower.DeckRole.Fighter);
+            fighter.FighterDoNotEngageAntiShipMissilesDoctrine.Value=true;
+            pSide._taskforceUnits.Add(fighter);
+            var dRow=pSource.Capture().Observation!;
+            CommandEnvelope DocCmd(ObservationEnvelope obs,string id,string actorId,string settingValue)
+            {
+                var c=SurfaceCommandBrokerChecks.Command(obs,id);
+                c.ActorId=actorId;c.Kind=CommandKind.SetPlatformSetting;c.Waypoints=null;c.NavigationPolicy=NavigationPolicy.Unspecified;
+                c.SettingId="set-doctrine";c.SettingValue=settingValue;return c;
+            }
+            var shipDoc=DocCmd(dRow,"doc-ship",dRow.OwnUnits[0].ActorId,"tight");
+            shipDoc.SprintAndDrift=true;shipDoc.AllowAlignment=false;shipDoc.AaSalvoSize="two";
+            Check(pCtrl.TryApply(shipDoc,out _) && ship._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Tight &&
+                ship.SprintAndDriftDoctrine.Value && ship.TacticalDoctrine.AllowAlignment.IsSet && !ship.TacticalDoctrine.AllowAlignment.Value &&
+                ship.TacticalDoctrine.AASalvoSize.IsSet && ship.TacticalDoctrine.AASalvoSize.Value==SeaPower.TacticalDoctrine.PlayerAASalvoSize.Two,
+                "combined set-doctrine applies posture, sprint_and_drift, allow_alignment, and aa_salvo_size atomically on player ship");
+            var shipPartialFail=DocCmd(dRow,"doc-ship-fail",dRow.OwnUnits[0].ActorId,"hold");
+            shipPartialFail.SprintAndDrift=false;shipPartialFail.FightersEngageAshm=true;
+            Check(!pCtrl.TryApply(shipPartialFail,out _) && ship._weaponStatus==SeaPower.ObjectBase.WeaponStatus.Tight && ship.SprintAndDriftDoctrine.Value,
+                "rejected combined set-doctrine mutates no native setting");
+            var subDoc=DocCmd(dRow,"doc-sub",dRow.OwnUnits[2].ActorId,"update");subDoc.SprintAndDrift=true;
+            Check(!pCtrl.TryApply(subDoc,out _) && !sub.SprintAndDriftDoctrine.Value,"submarines reject sprint_and_drift");
+            var ftrDoc=DocCmd(dRow,"doc-ftr",dRow.OwnUnits[3].ActorId,"update");ftrDoc.FightersEngageAshm=true;
+            Check(pCtrl.TryApply(ftrDoc,out _) && fighter.TacticalDoctrine.FightersDoNotEngageAntiShipMissiles.IsSet &&
+                !fighter.TacticalDoctrine.FightersDoNotEngageAntiShipMissiles.Value && !fighter.FighterDoNotEngageAntiShipMissilesDoctrine.Value,
+                "fighters_engage_ashm=true clears both TacticalDoctrine and legacy FighterDoNotEngageAntiShipMissilesDoctrine");
+
+            var oppSide=new SeaPower.Taskforce {Side=3};oppSide.PlottingTable.ReportingSide=oppSide;
+            var oppShip=new SeaPower.Vessel {Owned=false,AllowNonPlayerRead=true,_taskforce=oppSide};
+            var oppFighter=new SeaPower.Aircraft {Owned=false,AllowNonPlayerRead=true,_taskforce=oppSide};oppFighter._obp._unitRoles.Add(SeaPower.DeckRole.Fighter);
+            oppSide._taskforceUnits.Add(oppShip);oppSide._taskforceUnits.Add(oppFighter);
+            SeaPower.Globals._enemyTaskforce=oppSide;
+            var oppSrc=new NativePlayerObservationSource(game,"opp-doctrine-ctrl",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,opposing:true);
+            var oppCtrl=new NativePlatformControls(game,oppSrc) {Companion=new NativeCompanionOrders(game,oppSrc)};
+            var oppRow=oppSrc.Capture().Observation!;
+            var oppShipOk=DocCmd(oppRow,"doc-opp-ok",oppRow.OwnUnits[0].ActorId,"update");oppShipOk.SprintAndDrift=true;oppShipOk.AllowAlignment=false;
+            Check(oppCtrl.TryApply(oppShipOk,out _) && oppShip.SprintAndDriftDoctrine.Value && !oppShip.TacticalDoctrine.AllowAlignment.Value,
+                "opponent ships accept shared sprint_and_drift and allow_alignment");
+            var oppShipSalvo=DocCmd(oppRow,"doc-opp-salvo",oppRow.OwnUnits[0].ActorId,"update");oppShipSalvo.AaSalvoSize="one";
+            Check(!oppCtrl.TryApply(oppShipSalvo,out _),"opponent ships reject player-only aa_salvo_size");
+            var oppFtrDoc=DocCmd(oppRow,"doc-opp-ftr",oppRow.OwnUnits[1].ActorId,"update");oppFtrDoc.FightersEngageAshm=true;
+            Check(!oppCtrl.TryApply(oppFtrDoc,out _),"opponent fighters reject player-only fighters_engage_ashm");
+
+            // ContractValidation rejects empty update, invalid aa_salvo_size, and stray doctrine fields.
+            var ctx=new AdmissionContext {
+                SessionId=dRow.SessionId,SceneGeneration=dRow.SceneGeneration,ObjectiveGeneration=dRow.ObjectiveGeneration,
+                ExecutionProfileId=dRow.ExecutionProfileId,ActorId=dRow.OwnUnits[0].ActorId,SourceSnapshotSequence=dRow.SnapshotSequence,SourceSnapshotKnown=true,
+                ControlledActorIds=new System.Collections.Generic.HashSet<string>{dRow.OwnUnits[0].ActorId},PlatformCommand=true,
+                CurrentSimulationSeconds=dRow.SimulationSeconds,SourceSnapshotWallAgeMs=0,FormationControl=FormationControl.Independent};
+            var emptyUpdate=DocCmd(dRow,"doc-empty",dRow.OwnUnits[0].ActorId,"update");
+            Check(ContractValidation.Command(emptyUpdate,ctx)=="invalid_platform_setting","update without fields fails validation");
+            var badSalvo=DocCmd(dRow,"doc-bad-salvo",dRow.OwnUnits[0].ActorId,"update");badSalvo.AaSalvoSize="four";
+            Check(ContractValidation.Command(badSalvo,ctx)=="invalid_platform_setting","invalid aa_salvo_size fails validation");
+            var stray=SurfaceCommandBrokerChecks.Command(dRow,"doc-stray");stray.ActorId=dRow.OwnUnits[0].ActorId;stray.Kind=CommandKind.SetPlatformSetting;
+            stray.Waypoints=null;stray.NavigationPolicy=NavigationPolicy.Unspecified;stray.SettingId="emcon";stray.SettingValue="on";stray.SprintAndDrift=true;
+            Check(ContractValidation.Command(stray,ctx)=="unexpected_body","doctrine fields on non-set-doctrine command fail validation");
         }
     }
 }

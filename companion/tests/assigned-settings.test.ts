@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';import test from 'node:test';
 import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
+import {LiveSession} from '../host/live.ts';import {openTheater,validateActInput,type ChatLine} from '../host/theater.ts';
+import {validateDoctrineUpdate} from '../host/doctrine.ts';
 import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
 for(const spec of [
@@ -68,3 +69,60 @@ test(`assigned ${spec.tool}: capability rechecked, receipt and observed setting 
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
 }
+
+test('set_doctrine standing orders: partial update, combined call, and capability gating',{timeout:10000},async()=>{
+  assert.throws(()=>validateActInput({actor_id:'ship-1',action:{op:'set_doctrine'}}),/at least one standing order/);
+  const playerShip:Row={actor_id:'ship-1',kind:1,tactical_state:{native_actions:['set_doctrine'],doctrine:'tight'},
+    resolved_auto_engagement:{auto_attack_surface:false,allow_alignment:true,sprint_and_drift:false,aa_salvo_size:'saturation'}};
+  const opponentShip:Row={actor_id:'opp-1',kind:1,tactical_state:{native_actions:['set_doctrine'],doctrine:'tight'},
+    resolved_auto_engagement:{auto_attack_surface:false,allow_alignment:true,sprint_and_drift:false}};
+  const playerFighter:Row={actor_id:'ftr-1',kind:3,tactical_state:{native_actions:['set_doctrine'],doctrine:'tight'},
+    resolved_auto_engagement:{auto_attack_surface:false,fighters_engage_ashm:false}};
+  const sub:Row={actor_id:'sub-1',kind:2,tactical_state:{native_actions:['set_doctrine'],doctrine:'tight'},
+    resolved_auto_engagement:{auto_attack_surface:false}};
+
+  validateDoctrineUpdate(playerShip,{sprint_and_drift:true,allow_alignment:false,aa_salvo_size:'two'});
+  validateDoctrineUpdate(playerShip,{value:'free_air',aa_salvo_size:'one'});
+  validateDoctrineUpdate(opponentShip,{sprint_and_drift:true,allow_alignment:false});
+  validateDoctrineUpdate(playerFighter,{fighters_engage_ashm:true});
+  assert.throws(()=>validateDoctrineUpdate(opponentShip,{aa_salvo_size:'one'}),/aa_salvo_size unavailable/);
+  assert.throws(()=>validateDoctrineUpdate(playerShip,{fighters_engage_ashm:true}),/fighters_engage_ashm unavailable/);
+  assert.throws(()=>validateDoctrineUpdate(sub,{sprint_and_drift:true}),/sprint_and_drift unavailable/);
+  assert.throws(()=>validateDoctrineUpdate(sub,{allow_alignment:false}),/allow_alignment unavailable/);
+
+  const dir=await mkdtemp(join(tmpdir(),'sp-doctrine-orders-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const link='doctrine-orders-link';
+    await bridge.observation({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:10,snapshot_sequence:1,simulation_rate:1,contacts:[],own_units:[playerShip,playerFighter]});
+    live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    let parent=0,child=0;
+    fake.setResponses(Array.from({length:8},()=>async(_ctx,_a,_b,model)=>{
+      if(model.id===defaults.theater.model)return parent++===0?call('assign_task_group',{name:'Screen',actors:['ship-1','ftr-1'],order:'Configure standing orders.'}):fauxAssistantMessage('Done');
+      switch(child++){
+        case 0:return call('act',{actor_id:'ship-1',action:{op:'set_doctrine',sprint_and_drift:true,allow_alignment:false,aa_salvo_size:'two'}});
+        case 1:return call('act',{actor_id:'ftr-1',action:{op:'set_doctrine',value:'free_air',fighters_engage_ashm:true}});
+        default:return fauxAssistantMessage('Standing orders applied.');
+      }
+    }));
+    const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Screen'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate screen.','doctrine-fixture');
+
+    const cmd1=await bridge.command();
+    assert.deepEqual([cmd1.kind,cmd1.actor_id,cmd1.setting_id,cmd1.setting_value,cmd1.sprint_and_drift,cmd1.allow_alignment,cmd1.aa_salvo_size],
+      [7,'ship-1','set-doctrine','update',true,false,'two']);
+    await bridge.receipt({session_id:link,scene_generation:1,actor_id:'ship-1',command_id:cmd1.command_id,simulation_s:10,stage:8,reason_code:'native_setting_order_returned_check_observation'});
+
+    const cmd2=await bridge.command();
+    assert.deepEqual([cmd2.kind,cmd2.actor_id,cmd2.setting_id,cmd2.setting_value,cmd2.fighters_engage_ashm],
+      [7,'ftr-1','set-doctrine','free_air',true]);
+    await bridge.receipt({session_id:link,scene_generation:1,actor_id:'ftr-1',command_id:cmd2.command_id,simulation_s:10,stage:8,reason_code:'native_setting_order_returned_check_observation'});
+
+    await done;
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

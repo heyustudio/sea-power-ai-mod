@@ -227,11 +227,48 @@ namespace SeaPowerAi.Experiment.Tests
             Check(native.TryStart(scene,actor,"track-7001",weapon,2,out var air,out _) && native.TryRelease(air,out _),"another platform's interceptor does not block this platform");
             var ownAircraft=new SeaPower.Aircraft();
             ownAircraft.TacticalDoctrine.AutoAttackSurface.ResolvedValue=true;
-            side._taskforceUnits.Add(ownAircraft);
+            var ownFighter=new SeaPower.Aircraft();
+            ownFighter._obp._unitRoles.Add(SeaPower.DeckRole.Fighter);
+            ownFighter.TacticalDoctrine.FightersDoNotEngageAntiShipMissiles.ResolvedValue=false;
+            ownFighter.FighterDoNotEngageAntiShipMissilesDoctrine.Value=true;
+            side._taskforceUnits.Add(ownAircraft);side._taskforceUnits.Add(ownFighter);
             var withAircraft=source.Capture().Observation!;native.ProjectCapabilities(withAircraft);
-            var airDoctrine=Array.Find(withAircraft.OwnUnits,u=>u.Kind==UnitKind.Aircraft)?.ResolvedAutoEngagement;
-            Check(airDoctrine?.AutoAttackSurface==true && airDoctrine.AutoUseSamsAgainstSurface==null,
-                "an owned aircraft reports its resolved surface override without ship-only settings");
+            var playerShipDoctrine=withAircraft.OwnUnits[0].ResolvedAutoEngagement;
+            Check(playerShipDoctrine?.AllowAlignment==true && playerShipDoctrine.SprintAndDrift==false && playerShipDoctrine.AaSalvoSize=="saturation",
+                "player surface ship reports alignment, sprint-and-drift, and AA salvo size");
+            var airDoctrine=withAircraft.OwnUnits[1].ResolvedAutoEngagement;
+            Check(airDoctrine?.AutoAttackSurface==true && airDoctrine.AutoUseSamsAgainstSurface==null && airDoctrine.FightersEngageAshm==null,
+                "an owned non-fighter aircraft reports its resolved surface override without ship-only or fighter-only settings");
+            var fighterDoctrine=withAircraft.OwnUnits[2].ResolvedAutoEngagement;
+            Check(fighterDoctrine?.FightersEngageAshm==false,"legacy FighterDoNotEngageAntiShipMissilesDoctrine ORs with TacticalDoctrine");
+            ownFighter.FighterDoNotEngageAntiShipMissilesDoctrine.Value=false;
+            var fighterUnblocked=source.Capture().Observation!;native.ProjectCapabilities(fighterUnblocked);
+            Check(fighterUnblocked.OwnUnits[2].ResolvedAutoEngagement?.FightersEngageAshm==true,"clearing both flags enables fighters_engage_ashm");
+
+            // Opponent-side cleanup: Sea Power gates ship Tight-air/SAM-surface/ASM-surface/AASalvoSize and fighter AShM block on IsPlayerObject.
+            var enemySide=new SeaPower.Taskforce {Side=3};enemySide.PlottingTable.ReportingSide=enemySide;
+            var opposingShip=new SeaPower.Vessel {Owned=false,AllowNonPlayerRead=true,_taskforce=enemySide};
+            opposingShip.SprintAndDriftDoctrine.Value=true;
+            opposingShip.TacticalDoctrine.AllowAlignment.ResolvedValue=false;
+            opposingShip.TacticalDoctrine.ShipsOnWeaponsTightEngageHostileAircraft.ResolvedValue=true;
+            var opposingFighter=new SeaPower.Aircraft {Owned=false,AllowNonPlayerRead=true,_taskforce=enemySide};
+            opposingFighter._obp._unitRoles.Add(SeaPower.DeckRole.Fighter);
+            enemySide._taskforceUnits.Add(opposingShip);enemySide._taskforceUnits.Add(opposingFighter);
+            SeaPower.Globals._enemyTaskforce=enemySide;
+            var oppSource=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"opp-doctrine-telemetry",allowSurfaceCommands:true,
+                surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,opposing:true);
+            var oppNav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),oppSource,true);
+            var oppNative=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),oppSource,observeNativeEngagements:true);
+            var oppRow=oppSource.Capture().Observation!;
+            Check(oppNav.TrySelectOwnedPlatform(oppRow,(_,_)=>true),"select opponent platform profile");
+            oppNative.ProjectCapabilities(oppRow);
+            var oppShipDoctrine=oppRow.OwnUnits[0].ResolvedAutoEngagement;
+            Check(oppShipDoctrine?.AllowAlignment==false && oppShipDoctrine.SprintAndDrift==true &&
+                oppShipDoctrine.WeaponsTightHostileAircraft==null && oppShipDoctrine.AutoUseSamsAgainstSurface==null &&
+                oppShipDoctrine.AutoUseAntiShipMissilesAgainstSurface==null && oppShipDoctrine.AaSalvoSize==null,
+                "opponent surface ships report effective alignment/sprint-and-drift and omit player-only surface doctrines");
+            var oppFighterDoctrine=oppRow.OwnUnits[1].ResolvedAutoEngagement;
+            Check(oppFighterDoctrine?.FightersEngageAshm==null,"opponent fighters omit player-only fighters_engage_ashm");
         }
         private static void MainGunAndNavigation()
         {

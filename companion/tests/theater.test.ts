@@ -696,10 +696,10 @@ test('task commander specialties route prompts, auto-select submarine for all-su
 
     // Theater prompt stays strategic and omits domain-specific tactical rules.
     assert.match(tPrompt.system,/Choose the group's role at creation/);
-    assert.doesNotMatch(tPrompt.system,/sonobuoy line|observed_depth_ft|Weapons Hold|prefer Weapons Free vs Air/);
+    assert.doesNotMatch(tPrompt.system,/sonobuoy_line|observed_depth_ft|Weapons Hold|prefer Weapons Free vs Air/);
     // Fleet prompt has AAW/ASW and omits submarine depth and bomber Weapons Hold.
     assert.match(fPrompt.system,/Fleet commander/);
-    assert.match(fPrompt.system,/sonobuoy line/);
+    assert.match(fPrompt.system,/sonobuoy_line/);
     assert.match(fPrompt.system,/prefer Weapons Free vs Air/);
     assert.doesNotMatch(fPrompt.system,/observed_depth_ft|thermal layer|Weapons Hold/);
     // Strike prompt has saturation strike / Weapons Hold / escort handling and omits ASW / submarine depth.
@@ -707,13 +707,13 @@ test('task commander specialties route prompts, auto-select submarine for all-su
     assert.match(sPrompt.system,/coordinated saturation strikes/);
     assert.match(sPrompt.system,/Weapons Hold/);
     assert.match(sPrompt.system,/dedicated fighter escorts/);
-    assert.doesNotMatch(sPrompt.system,/sonobuoy line|observed_depth_ft|thermal layer/);
+    assert.doesNotMatch(sPrompt.system,/sonobuoy_line|observed_depth_ft|thermal layer/);
     // Submarine prompt has depth/layer/triangulation/counter-launch and omits air defense, sonobuoys, RTB, and saturation strikes.
     assert.match(uPrompt.system,/Submarine commander/);
     assert.match(uPrompt.system,/observed_depth_ft/);
     assert.match(uPrompt.system,/thermal layer/);
     assert.match(uPrompt.system,/counter-launches/);
-    assert.doesNotMatch(uPrompt.system,/sonobuoy line|Weapons Free vs Air|return_to_base|coordinated saturation strikes/);
+    assert.doesNotMatch(uPrompt.system,/sonobuoy_line|Weapons Free vs Air|return_to_base|coordinated saturation strikes/);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
