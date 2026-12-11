@@ -366,6 +366,7 @@ export class ContactBubbles {
     // Retain Theater-held unit entries when units are assigned away from Theater.
     const theaterTracks=this.groups.get(theaterBubbleKey);
     if(theaterTracks){
+      this.missileSalvos.delete(theaterBubbleKey);
       this.raidCooldowns.delete(theaterBubbleKey);
       for(const [id,entry] of [...theaterTracks]){
         retainMembers(entry,actor=>owners[actor]===undefined);

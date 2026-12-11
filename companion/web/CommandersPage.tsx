@@ -308,7 +308,7 @@ export function CommandersPage(props:{sessions:string;singleCommander?:boolean;b
       <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],nextSettings=()=>development&&props.singleCommander?{...p().settings,singleCommander:true}:p().settings,ready=()=>readiness(nextSettings(),catalog());return <article class={`team-card bolted-panel side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} Commander</h2>
         <Show when={ready()!=='ready'}><button type="button" class="team-repair" onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={nextSettings()} providers={catalog()}/>
-        <Show when={frozen()}>{team=><details classList={{'team-reserved':(development?Boolean(team().singleCommander)===Boolean(props.singleCommander):true)&&sameSettings(team(),p().settings)}}>
+        <Show when={frozen()}>{team=><details classList={{'team-reserved':sameSettings(team(),nextSettings())}}>
           <summary>Current mission settings{development&&team().singleCommander?' · Single Commander':''}</summary><RoleSummary settings={team()} providers={catalog()}/>
           <For each={development?activeRoles(team()):roles}>{role=>{
             const raw=()=>team()[role],profile=()=>resolveProfile(team(),role),inherited=()=>isSpecialtyRole(role)&&isInheritedProfile(raw());

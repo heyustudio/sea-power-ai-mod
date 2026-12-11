@@ -632,6 +632,19 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         if(Array.isArray(r?.observer_actor_ids))for(const aid of r.observer_actor_ids)addActor(aid);
       }
     }
+    if(!group&&trackIds.size){
+      for(const u of s.own_units??[]){
+        if(u.player_controlled===true||u.tactical_state?.damage_state==='destroyed'||delegated.has(u.actor_id))continue;
+        if(typeof u.tactical_state?.activity_target_track_id==='string'&&trackIds.has(u.tactical_state.activity_target_track_id)
+          ||(u.native_route??[]).some((l:Row)=>typeof l.attack?.track_id==='string'&&trackIds.has(l.attack.track_id)||typeof l.visual_track_id==='string'&&trackIds.has(l.visual_track_id))
+          ||(u.native_engagements??[]).some((eng:Row)=>typeof eng.track_id==='string'&&trackIds.has(eng.track_id)))
+          addActor(u.actor_id);
+      }
+      for(const w of s.own_weapons_in_flight??[]){
+        if(typeof w.target_track_id==='string'&&trackIds.has(w.target_track_id)&&typeof w.launcher_id==='string'&&rawUnits.get(w.launcher_id)?.player_controlled!==true)
+          addActor(w.launcher_id);
+      }
+    }
     const activeUnitList=[...unitIds].map(id=>rawUnits.get(id)).filter((u):u is Row=>!!u);
     const unitPoints=activeUnitList.map(u=>u.position).filter(validPoint);
     for(const u of activeUnitList){

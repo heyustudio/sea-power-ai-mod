@@ -91,8 +91,8 @@ function sameProfile(a:SpecialtyProfile,b:SpecialtyProfile){
   if(isInheritedProfile(a)||isInheritedProfile(b))return isInheritedProfile(a)&&isInheritedProfile(b)&&a.instructions===b.instructions;
   return profileFields.every(key=>a[key]===b[key]);
 }
-export function sameSettings(a:Settings,b:Settings){
-  return roles.every(role=>sameProfile(a[role],b[role]));
+export function sameSettings(a:MatchSettings,b:MatchSettings){
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
 }
 
 type LegacyRole=Pick<Profile,'model'|'effort'>&Partial<Profile>;

@@ -12,7 +12,7 @@ import {briefingTextBody,snapshotBriefing,stripRichText} from '../shared/mission
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
 export const reportedObjectiveState=(code:number):typeof objectiveStates[number]|'unknown'=>objectiveStates[code-1]??'unknown';
-type Routing={actors?:string[];theater?:boolean;theaterOnly?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;landedOwner?:string;fallbackOwners?:string[];skipOwner?:string;plannedActors?:string[];loopStep?:boolean;wakeRequested?:boolean;salvoRepeat?:boolean};
+type Routing={actors?:string[];theater?:boolean;theaterOnly?:boolean;taskOnly?:boolean;plotWake?:'watched'|'task-watch';owner?:string;landedOwner?:string;fallbackOwners?:string[];skipOwner?:string;skipTheater?:boolean;plannedActors?:string[];loopStep?:boolean;wakeRequested?:boolean;salvoRepeat?:boolean};
 type Alert=Routing & {event:MissionEvent};
 type Warning={key:string;deferredFor?:string|null};
 type LandWarningState={active:boolean;lastAt:number;lastDist:number};
@@ -292,8 +292,8 @@ export class MissionEvents {
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
       if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
-      const singleWatch=this.singleCommander&&a.plotWake==='task-watch'&&a.plannedActors?.some(id=>!this.owners[id])===true&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,undefined));
-      if(!a.taskOnly&&(a.plotWake!=='task-watch'||singleWatch)&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
+      const singleWatch=this.singleCommander&&!a.skipTheater&&a.plotWake==='task-watch'&&a.plannedActors?.some(id=>!this.owners[id])===true&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,undefined));
+      if(!a.taskOnly&&!a.skipTheater&&(a.plotWake!=='task-watch'||singleWatch)&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.theaterOnly)continue;
       if(a.owner)this.taskEvictions.set(a.owner,a.id);
       else if(a.plotWake){for(const actor of a.plannedActors??[]){const owner=this.owners[actor];if(owner&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,owner)))this.taskEvictions.set(owner,a.id);}}
@@ -395,7 +395,7 @@ export class MissionEvents {
             identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type,
             ...(newlyFastUnknown&&!(typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots))?{estimated_speed_knots:speed}:{})};
           const wake=isNew||changed||newlyFastUnknown;
-          add(event,{plotWake:wake?'watched':'task-watch',...(markedSelf?.owner&&!changed?{skipOwner:markedSelf.owner}:{}),plannedActors:planned.get(id)});
+          add(event,{plotWake:wake?'watched':'task-watch',...(markedSelf&&!changed?(markedSelf.owner?{skipOwner:markedSelf.owner}:{skipTheater:true}):{}),plannedActors:planned.get(id)});
           if(wake)digestCandidates.push({event,contact:c});
         }
         // A first fix on a brand-new hostile track is already covered by its contact notice.
@@ -772,7 +772,7 @@ export class MissionEvents {
       // formation/unit within the cooldown window stay deferred background facts.
       const warning=isThreatWarning(a.event);
       if(warning?this.heardWarnings.has(a.event):a.id<=cursor)continue;
-      if(theater&&a.taskOnly||!theater&&a.theaterOnly||a.owner&&a.owner!==owner||a.skipOwner&&a.skipOwner===owner)continue;
+      if(theater&&a.taskOnly||!theater&&a.theaterOnly||a.owner&&a.owner!==owner||a.skipOwner&&a.skipOwner===owner||theater&&a.skipTheater)continue;
       const e=a.event,owned=(!a.actors&&!a.fallbackOwners)||(theater&&a.theater)||(a.actors?.some(owns)===true)||(owner!==undefined&&(a.landedOwner===owner||a.fallbackOwners?.includes(owner)===true));
       if(e.kind==='contact_destroyed'){
         (owned||watch?.has(e.track_id)?immediate:deferred).push(e);

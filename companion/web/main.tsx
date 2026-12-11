@@ -649,7 +649,7 @@ function Workspace(props:{onStop:()=>void}){
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
          onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        </div></div></Show></Show>
-      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`} singleCommander={development&&!workshop()?singleCommander():undefined}/></Show>
+      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`} singleCommander={development&&workshop()===false?singleCommander():undefined}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
      <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel" ref={el=>{el.addEventListener('wheel',onFooterWheel,{passive:false});onCleanup(()=>el.removeEventListener('wheel',onFooterWheel));}}><div class="transport">

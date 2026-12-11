@@ -3,9 +3,12 @@ import type {Row} from '../shared/replay.ts';
 import type {TaskRole} from '../shared/settings.ts';
 
 // Each entry in a role's array renders as one paragraph. Shared guidance appears only in the roles that use it.
-function missionOrders(opposing:boolean,opening:'Play'|'You command every unit and flight deck on'='Play'){
+function missionOrders(opposing:boolean,single=false){
   const side=opposing?'opposing':'player';
-  const orders=opposing?'Follow your opening orders and later instructions. Without opening orders, use your side’s picture, existing assignments and messages addressed to you. Leave unknown mission objectives unknown.':'Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.';
+  const opening=single?'You command every unit and flight deck on':'Play';
+  const orders=opposing
+    ?(single?'Follow your opening orders and later instructions. Without opening orders, use your side’s picture and messages addressed to you. Leave unknown mission objectives unknown.':'Follow your opening orders and later instructions. Without opening orders, use your side’s picture, existing assignments and messages addressed to you. Leave unknown mission objectives unknown.')
+    :'Follow the mission orders and later published updates. Use the reported objective states and mission result to judge success.';
   return `${opening} the ${side} side in Sea Power. ${orders}`;
 }
 
@@ -44,7 +47,7 @@ const fleetTactics=`Hunt enemy scouts (AEW, MPA, recon helicopters, spy vessels)
 const coastalTerrain=`For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.`;
 const coastalTerrainSingle=`For a land-ahead warning, check the ship’s current course_terrain and address immediate risk promptly. Use sample_terrain for coastal detours; leave room for turns and followers.`;
 const bearingRangeNote=`For a bearing_only contact, the bearing sector's display_range_nmi is not a measured range.`;
-const submarineTactics=`Check observed_depth_ft for actual depth. High speed degrades passive sonar and risks cavitation—use slow listening legs (within towed-array deploy speed bounds) with course changes to clear baffles and triangulate, or alternate deeper/silent_running sprint legs with slow listening legs (sprint and drift) via plan when closing distance. Stay passive unless already counter-detected. Use the thermal layer for detection and stealth, and set_towed_array search_depth where advertised. Keep periscope, ESM, radar, and snorkel masts down except when briefly needed—raised masts expose you to radar and visual detection. ${bearingRangeNote} Approach and fire from an enemy’s stern (baffles) or across the thermal layer where practical to mask launch transients. Close into weapon range under your own plan before ordering engage_track: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release; against incoming torpedoes, cut_wire if needed (active wires cap speed), go flank with a sharp beam turn and large depth change across the thermal layer, and deploy noisemakers or a fitted MOSS decoy. Use control_wire_torpedo to adjust an active on-wire torpedo’s depth or speed, or cut_wire before flank evasion. For a fitted MOSS decoy (weapon_type: "MOSS"), launch it via engage_point toward a decoy course away from your evasion track—or between you and the enemy to acoustically mask your boat—to lure enemy sonar and acoustic torpedoes, and adjust or cut its wire with control_wire_torpedo when on-wire.`;
+const submarineTactics=(includeBearingNote=true)=>`Check observed_depth_ft for actual depth. High speed degrades passive sonar and risks cavitation—use slow listening legs (within towed-array deploy speed bounds) with course changes to clear baffles and triangulate, or alternate deeper/silent_running sprint legs with slow listening legs (sprint and drift) via plan when closing distance. Stay passive unless already counter-detected. Use the thermal layer for detection and stealth, and set_towed_array search_depth where advertised. Keep periscope, ESM, radar, and snorkel masts down except when briefly needed—raised masts expose you to radar and visual detection.${includeBearingNote?` ${bearingRangeNote}`:''} Approach and fire from an enemy’s stern (baffles) or across the thermal layer where practical to mask launch transients. Close into weapon range under your own plan before ordering engage_track: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release; against incoming torpedoes, cut_wire if needed (active wires cap speed), go flank with a sharp beam turn and large depth change across the thermal layer, and deploy noisemakers or a fitted MOSS decoy. Use control_wire_torpedo to adjust an active on-wire torpedo’s depth or speed, or cut_wire before flank evasion. For a fitted MOSS decoy (weapon_type: "MOSS"), launch it via engage_point toward a decoy course away from your evasion track—or between you and the enemy to acoustically mask your boat—to lure enemy sonar and acoustic torpedoes, and adjust or cut its wire with control_wire_torpedo when on-wire.`;
 const analysisDelegation=`Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.`;
 
 const combatMindset=[
@@ -91,7 +94,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
   ],
   submarine:[
     disengagement,
-    submarineTactics,
+    submarineTactics(true),
     `Use sample_terrain for coastal detours.`,
   ],
 };
@@ -135,13 +138,13 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
 ].join('\n\n');
 
 export const singleCommanderPolicy=(opposing=false)=>[
-  missionOrders(opposing,'You command every unit and flight deck on'),
+  missionOrders(opposing,true),
   ...combatMindset,
   `At the opening and on scheduled reviews, assess mission progress. ${reviewCadence} On an event-only turn, intervene only if a trigger changes a decision about priorities, resources, or a unit you control.`,
   reportUpdates,
   referenceLookup,
   unitOrders,
-  `${contactIdentification} ${markingRules} ${bdaDiscipline}`,
+  `${contactIdentification} ${markingRules} ${bdaDiscipline} ${bearingRangeNote}`,
 
   `${deckOrders} ${deckScoutCycling}`,
   `${coreManeuvers} ${waypointNotice}`,
@@ -155,7 +158,7 @@ export const singleCommanderPolicy=(opposing=false)=>[
   sonobuoySearch,
   torpedoEvasion,
   fleetTactics,
-  `For submarines: ${submarineTactics}`,
+  `For submarines: ${submarineTactics(false)}`,
   coastalTerrainSingle,
   ...(opposing?[`Your reply stays in your thread.`]:[playerControlledSingle,radioStyle]),
   replyStyle,
