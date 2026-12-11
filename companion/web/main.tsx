@@ -301,6 +301,7 @@ function Workspace(props:{onStop:()=>void}){
     }
     return out;
   },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||a.at(-1)?.text===b.at(-1)?.text&&a.at(-1)?.simulation_s===b.at(-1)?.simulation_s)});
+  const truth=()=>!!match()&&source()==='tacview';
   const mapAnnotations=createMemo<MapAnnotation[]>(()=>{
     if(!showMap()||!showAnnotations()||truth())return [];
     return match()?replayFrame().annotations??[]:liveAnnotations();
@@ -330,7 +331,6 @@ function Workspace(props:{onStop:()=>void}){
     }
   });
   const targetPositions=createMemo(()=>new Map<string,Coord>(mapRows().filter((p):p is Plot&{position:Coord}=>!!p.position).map(p=>[p.id,p.position])));
-  const truth=()=>!!match()&&source()==='tacview';
   function trackTime(){const t=selectedTrack()?.destroyedAt??(match()?(truth()?time():replayFrame().snapshotTime):viewSnapshot()?.simulation_s);
     return t==null?undefined:match()?replayTime(t):liveTime(t);}
   const inventory=createMemo(()=>{
