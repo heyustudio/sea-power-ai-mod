@@ -30,7 +30,6 @@ export function storeReport(unit:Row){
 const round1=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*10)/10:v;
 const round4=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v*1e4)/1e4:v;
 const roundInt=(v?:number)=>typeof v==='number'&&Number.isFinite(v)?Math.round(v):v;
-const maxRecentStoreEvents=20;
 function projectWeaponInFlight(w:Row,i:number){
   const {shot_id,...rest}=w;
   return [typeof shot_id==='string'&&shot_id?shot_id:String(i),{...rest,
@@ -38,11 +37,12 @@ function projectWeaponInFlight(w:Row,i:number){
     ...(rest.heading_deg!==undefined?{heading_deg:roundInt(rest.heading_deg)}:{}),
     ...(rest.height_m!==undefined?{height_m:round1(rest.height_m)}:{})}];
 }
-export function storeObservations(s:Row,actors?:readonly string[]){
+export function storeObservations(s:Row,actors?:readonly string[],maxEvents?:number){
   const list=s.own_weapons_in_flight?.filter((e:Row)=>!actors||actors.includes(e.launcher_id));
   const inFlight=list?Object.fromEntries(list.map(projectWeaponInFlight)):null;
   const rawEvents=s.battlefield_events?.filter((e:Row)=>(e.shot_id||e.kind==='sonobuoy_deployed')&&(!actors||actors.includes(e.launcher_id)||actors.includes(e.actor_id)));
-  const recentStoreEvents=rawEvents?rawEvents.slice(-maxRecentStoreEvents).map((e:Row)=>e.simulation_s!==undefined?{...e,simulation_s:round1(e.simulation_s)}:e):null;
+  const sliced=rawEvents&&maxEvents!==undefined?rawEvents.slice(-maxEvents):rawEvents;
+  const recentStoreEvents=sliced?sliced.map((e:Row)=>e.simulation_s!==undefined?{...e,simulation_s:round1(e.simulation_s)}:e):null;
   return {own_weapons_in_flight:inFlight,recent_store_events:recentStoreEvents};
 }
 

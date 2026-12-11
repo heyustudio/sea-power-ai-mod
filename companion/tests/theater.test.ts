@@ -1607,13 +1607,16 @@ test('baselines compact flight decks, prune same-class formation followers, boun
   const presets=[{preset_id:'height-0',feet:50.000003814697266},{preset_id:'height-1',feet:10000.0009765625}];
   const weapons=(id:string,rounds:number)=>({known:true,remaining_request_budget:8,entries:[
     {weapon_id:id,label:'AGM-88A',weapon_type:'Missile',target_roles:'ASuW,Land',accepts_point:false,reference_range_nmi:60.0000123,reference_aa_range_nmi:6.76099443,available_rounds:rounds}]});
-  const jet=(actor_id:string,name:string,weaponId:string,following:boolean,leader=false)=>({
+  const jet=(actor_id:string,name:string,weaponId:string,following:boolean,leader=false,restrictedSensors=true,keepSensors=true)=>({
     actor_id,kind:3,identity:{display_name:name,class_label:'A-7E'},position:{latitude_deg:31.5,longitude_deg:16.7},speed_knots:420,
     formation_control:leader?2:following?3:1,
     engage_contact:{availability:2},surface_weapons:weapons(weaponId,2),
-    tactical_state:{damage_state:'undamaged',critical_effects:[],height_m:3048,native_actions:['set_height'],vertical_presets:presets,
+    tactical_state:{damage_state:keepSensors?'undamaged':'light',critical_effects:[],height_m:3048,native_actions:['set_height'],vertical_presets:presets,
       formation_id:leader||following?'f-1':undefined,formation_leader_id:leader||following?'lead':undefined,following_formation:following},
-    platform_controls:{settings:[{setting_id:'radar-air-search',label:'Air-search',value:'on',choices:['on','off']}]},
+    platform_controls:{settings:keepSensors?[
+      {setting_id:'radar-air-search',label:'Air-search',value:'on',choices:['on','off']},
+      ...(restrictedSensors?[{setting_id:'sensor-group-other-radar',label:'Other radars',value:'off',choices:[]}]:[]),
+    ]:[]},
   });
   const cv={actor_id:'cv-1',kind:1,identity:{display_name:'Saratoga',class_label:'Forrestal'},position:{latitude_deg:34.4,longitude_deg:18.9},
     tactical_state:{native_actions:['launch_aircraft','launch_prepared_aircraft'],
@@ -1622,9 +1625,9 @@ test('baselines compact flight decks, prune same-class formation followers, boun
       flight_deck:{deck_kind:'carrier',pending_groups:[{launch_id:'l-1',name:'F-14A',count:2,loadout_name:'CAP',phase:'ready',launch_allowed:false}],owned_pending:[]}}};
   const storeEvents=Array.from({length:30},(_,i)=>({kind:'weapon_launched',sequence:i+1,shot_id:`shot-${i+1}`,launcher_id:'lead',simulation_s:10+i+0.123456}));
   let seq=0;
-  const advance=(t:number,following:boolean,events:Row[]=[])=>{
+  const advance=(t:number,following:boolean,events:Row[]=[],keepWingSensors=true)=>{
     live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],
-      own_units:[cv,jet('lead','Red Falcon 1-1','w-100',false,true),jet('wing','Red Falcon 1-2','w-106',following,false)],
+      own_units:[cv,jet('lead','Red Falcon 1-1','w-100',false,true),jet('wing','Red Falcon 1-2','w-106',following,false,true,keepWingSensors)],
       battlefield_events:events};
     live.emit('snapshot',live.snapshot);
   };
@@ -1632,10 +1635,13 @@ test('baselines compact flight decks, prune same-class formation followers, boun
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   const packets:Row[]=[];
   let step=0;
-  fake.setResponses(Array.from({length:8},()=>({messages})=>{
+  fake.setResponses(Array.from({length:12},()=>({messages})=>{
     const last=messages.at(-1);
     if(last?.role==='user'&&typeof last.content==='string'&&last.content.includes('{'))packets.push(JSON.parse(last.content.slice(last.content.indexOf('{'))));
-    if(step++===0)return fauxAssistantMessage(fauxToolCall('read_report',{actor_ids:['cv-1'],section:'deck'}),{stopReason:'toolUse'});
+    if(step===0){step++;return fauxAssistantMessage(fauxToolCall('read_report',{actor_ids:['cv-1'],section:'deck'}),{stopReason:'toolUse'});}
+    if(step===1){step++;return fauxAssistantMessage(fauxToolCall('read_report',{}),{stopReason:'toolUse'});}
+    if(step===2){step++;return fauxAssistantMessage(fauxToolCall('read_changes',{since:2}),{stopReason:'toolUse'});}
+    step++;
     return fauxAssistantMessage('Checked.');
   }));
   const nextReply=()=>new Promise<void>((ok,fail)=>{
@@ -1656,11 +1662,15 @@ test('baselines compact flight decks, prune same-class formation followers, boun
     const deckRead=live.chat.find(l=>l.text==='read_report')?.data?.result;
     assert.equal(deckRead.own_units[0].flight_deck.standby_aircraft[0].loadouts[0].loadout_id,'loadout-0');
     assert.equal(deckRead.own_units[0].flight_deck.standby_aircraft[0].loadouts[0].stores[0].reference_id,'ammunition:aim-54');
-    // 2. Rounded vertical_presets map, rounded weapon ranges, compact radar_roles string, bounded recent_store_events (<=20).
+    // Unscoped read_report({}) matches prepareReport canonical format so an immediate read_changes({since}) produces zero synthetic schema churn.
+    const noChurnDelta=live.chat.find(l=>l.text==='read_changes')?.data?.result;
+    assert.deepEqual(noChurnDelta.battlefield_delta.state_changes,{});
+    // 2. Rounded vertical_presets map, rounded weapon ranges, compact radar_roles string, bounded recent_store_events (<=20) on baseline.
     assert.deepEqual(baseState.units.lead.vertical_presets,{set_height:{'height-0':50,'height-1':10000}});
     assert.equal(baseState.units.lead.weapons['w-100'].reference_range_nmi,60);
     assert.equal(baseState.units.lead.weapons['w-100'].reference_aa_range_nmi,6.8);
     assert.equal(baseState.units.lead.radar_roles['radar-air-search'],'on');
+    assert.deepEqual(baseState.units.lead.sensor_power['sensor-group-other-radar'],{observed_power:'off',choices:[]});
     assert.equal(baseState.recent_store_events.length,20);
     assert.equal(baseState.recent_store_events[0].shot_id,'shot-11');
     assert.equal(baseState.recent_store_events[0].simulation_s,20.1);
@@ -1668,19 +1678,28 @@ test('baselines compact flight decks, prune same-class formation followers, boun
     assert.equal(baseState.units.wing.same_class_as,'lead');
     assert.equal(baseState.units.wing.vertical_presets,undefined);
     assert.deepEqual(baseState.units.wing.weapons['w-106'],{label:'AGM-88A',available_rounds:2});
-    // 4. Event notice for pruned follower does not re-dump unchanged leader static specs.
+    // 4. Event notice for pruned follower reuses leader static specs, preserves restricted choices:[], and reports vanished sensor maps as {}.
     const hit=nextReply();
-    advance(40,true,[...storeEvents,{kind:'own_unit_hit',sequence:100,actor_id:'wing',simulation_s:40.123}]);
+    advance(40,true,[...storeEvents,{kind:'own_unit_hit',sequence:100,actor_id:'wing',simulation_s:40.123}],true);
     await hit;
     const hitUnit=packets.at(-1)!.event_context.units.wing;
     assert.equal(hitUnit.vertical_presets,undefined,'event_context reuses leader vertical_presets for pruned follower');
     assert.deepEqual(hitUnit.weapons['w-106'],{label:'AGM-88A',available_rounds:2},'event_context reuses leader weapon metadata for pruned follower');
-    // 5. Detaching follower restores full vertical_presets and weapon metadata via battlefield_delta and removes same_class_as.
+    assert.deepEqual(hitUnit.sensor_power['sensor-group-other-radar'],{observed_power:'off',choices:[]},'restricted sensor keeps explicit choices:[] in event_context');
+    const hitLostSensors=nextReply();
+    advance(50,true,[...storeEvents,{kind:'own_unit_hit',sequence:101,actor_id:'wing',simulation_s:50}],false);
+    await hitLostSensors;
+    assert.deepEqual(packets.at(-1)!.event_context.units.wing.sensor_power,{},'vanished sensor_power map reported explicitly as {}');
+    assert.deepEqual(packets.at(-1)!.event_context.units.wing.radar_roles,{},'vanished radar_roles map reported explicitly as {}');
+    // 5. Detaching follower restores full vertical_presets and weapon metadata via battlefield_delta and removes same_class_as; >20 new store events arrive uncapped in delta.
+    const bigSalvo=Array.from({length:25},(_,i)=>({kind:'weapon_launched',sequence:200+i,shot_id:`salvo-${i+1}`,launcher_id:'lead',simulation_s:90+i}));
     const review=nextReply();
     now+=300;
-    advance(100,false,storeEvents);
+    advance(100,false,[...storeEvents,...bigSalvo],true);
     await review;
-    const wingDelta=packets.at(-1)!.battlefield_delta.state_changes.patch.units.patch.wing;
+    const deltaChanges=packets.at(-1)!.battlefield_delta.state_changes;
+    assert.equal(deltaChanges.set.recent_store_events.length,25,'deltas deliver >20 newly observed store events without dropping any');
+    const wingDelta=deltaChanges.patch.units.patch.wing;
     assert.ok(wingDelta.remove.includes('same_class_as'));
     assert.deepEqual(wingDelta.set.vertical_presets,{set_height:{'height-0':50,'height-1':10000}});
     assert.equal(wingDelta.patch.weapons.patch['w-106'].set.accepts_point,false);

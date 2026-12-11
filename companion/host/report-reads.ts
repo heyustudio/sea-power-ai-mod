@@ -65,7 +65,7 @@ export class ReportReads<K>{
     const text=JSON.stringify(value);this.forget(id);
     if(Buffer.byteLength(text)<=byteLimit){placed?.();return value;}
     const entries=reportEntries(JSON.parse(text));
-    const page={entries,pending:entries.next(),token:this.mintToken(),sequence:s.snapshot_sequence,time:s.simulation_s,
+    const page={entries,pending:entries.next(),token:this.mintToken(),sequence:s.snapshot_sequence,time:typeof s.simulation_s==='number'&&Number.isFinite(s.simulation_s)?Math.round(s.simulation_s*10)/10:s.simulation_s,
       base:value.battlefield_delta?.base_snapshot_sequence,scope,placed};
     this.pages.set(id,page);return this.next(id,scope,page.token);
   }

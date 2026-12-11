@@ -70,7 +70,7 @@ test('Theater cancels an exact pending launch or Force Recovers one eligible air
     assert.deepEqual(views.map(r=>r.own_units[0].flight_deck.owned_pending.find((p:Row)=>p.launch_id===owned)?.cancel_requested),[false,false,true,undefined,undefined]);
     assert.deepEqual(views.at(-2)?.own_units[0].flight_deck.force_recoverable_aircraft,[grounded]);
     const final=views.at(-1).own_units[0].flight_deck;assert.deepEqual(final.owned_pending.map((p:Row)=>p.launch_id),[unrelated]);assert.deepEqual(final.pending_groups.map((g:Row)=>g.launch_id),[prepared,unrelated]);
-    assert.equal(final.launch_task_count,2);assert.equal(final.landing_in_progress,false);assert.deepEqual(final.force_recoverable_aircraft,[]);
+    assert.equal(final.launch_task_count,2);assert.equal(final.landing_in_progress,undefined);assert.equal(final.force_recoverable_aircraft,undefined);
     live.close();await bridge.assertNoMoreCommandsAfterClose();
     t.diagnostic('One exact pending cancellation and one Force Recover sent. Wrong deck, duplicate and withdrawn eligibility each sent zero commands.');
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
