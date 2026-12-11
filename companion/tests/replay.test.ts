@@ -13,6 +13,7 @@ import {nativeTacviewFixture} from './fixture-tacview.ts';
 import {mergeChatHistory,peerMessageKey,withoutPeerEchoes,type ChatLine} from '../shared/chat.ts';
 import {unitInventory} from '../shared/unit-inventory.ts';
 import {jammingBadge,trackMarker,trackOverlays} from '../web/track-overlays.ts';
+import {destinationCoord} from '../shared/ground-motion.ts';
 import type {Coord,Row} from '../shared/replay.ts';
 
 test('lazy byte ranges preserve UTF-8, report gaps and do not invent bearing-only contact positions',async()=>{
@@ -678,4 +679,95 @@ test('cleanupFinishedMatch removes transient SQLite files and empty pending dirs
   await cleanupFinishedMatch(dir,clean);
   await cleanupFinishedMatch(dir,busy);
   assert.deepEqual((await readdir(dir)).sort(),[clean+'.jsonl',clean+'.mission',busy+'.pending']);
+});
+
+test('legacy snapshot replays calibrate LCC Unity yaw to true heading for units, missiles and relative waypoints while preserving true-frame recordings',async()=>{
+  const shipOrigin:Coord=[35.4,35.08],missileOrigin:Coord=[35.41,35.15];
+  const makeRows=(nativeSettings?:Row[])=>[
+    {event:'companion_session',title:"Don't Mess With Texas",control_role:'player',simulation_s:0,...(nativeSettings?{native_settings:nativeSettings}:{})},
+    ...Array.from({length:8},(_,i)=>{
+      const [sLon,sLat]=destinationCoord(shipOrigin,0,i*0.03);
+      const [mLon,mLat]=destinationCoord(missileOrigin,23,i*0.15);
+      return {
+        scene_generation:1,snapshot_sequence:i+1,simulation_s:i*2,
+        own_units:[{
+          actor_id:'ship-1',kind:1,speed_knots:20,position:{latitude_deg:sLat,longitude_deg:sLon},
+          tactical_state:{heading_deg:323.3},
+          native_route:[{relative:{reference_actor_id:'ship-1',bearing_deg:90,distance_nmi:1,rotate_with_reference:true,hold_station:false}}],
+        }],
+        own_weapons_in_flight:[{
+          shot_id:'shot-1',launcher_id:'ship-1',name:'RGM-84C',weapon_domain:'missile',speed_knots:540,
+          position:{latitude_deg:mLat,longitude_deg:mLon},heading_deg:346.3,
+        }],
+        contacts:[],
+      };
+    }),
+  ];
+
+  // Legacy recording without heading_frame: true-v1 calibrates the +36.7° LCC offset.
+  const legacyBlob=new Blob(makeRows().map(r=>JSON.stringify(r)+'\n'));
+  const legacyTrace=await indexTrace(legacyBlob);
+  const correction=legacyTrace.headingCorrections?.[1];
+  assert.ok(correction,'legacy trace should calibrate LCC grid convergence');
+  assert.ok(Math.abs(correction.offsetDeg-36.7)<1,`expected ~+36.7° offset, got ${correction.offsetDeg}`);
+  const firstRow=await original(legacyBlob,legacyTrace.snapshots[0]);
+  const legacyPlots=snapshotPlot(firstRow,legacyTrace.snapshots[0].motions,'player',undefined,correction);
+  const ship=legacyPlots.find(p=>p.id==='ship-1')!,missile=legacyPlots.find(p=>p.id==='shot-1')!;
+  const shipErr=Math.abs(((ship.heading!-0+540)%360)-180);
+  const missileErr=Math.abs(((missile.heading!-23+540)%360)-180);
+  assert.ok(shipErr<1,`expected corrected ship heading ~0°, got ${ship.heading}`);
+  assert.ok(missileErr<1,`expected corrected missile heading ~23°, got ${missile.heading}`);
+  // Relative waypoint 90° off ship heading (0° true -> due east 090°) should project east, not northeast.
+  const expectedWp=destinationCoord(shipOrigin,90,1);
+  assert.ok(Math.abs(ship.waypoints![0].position[0]-expectedWp[0])<0.002);
+  assert.ok(Math.abs(ship.waypoints![0].position[1]-expectedWp[1])<0.002);
+
+  // New recording advertising heading_frame: true-v1 must never apply legacy correction.
+  const modernBlob=new Blob(makeRows([{code:'heading_frame',known:true,value:'true-v1'}]).map(r=>JSON.stringify(r)+'\n'));
+  const modernTrace=await indexTrace(modernBlob);
+  assert.equal(modernTrace.headingCorrections,undefined);
+});
+
+test('legacy snapshot replay fits linear LCC convergence across wide longitude spans',async()=>{
+  const trueCourse=45,slope=0.65,centerLon=168;
+  const rows:Row[]=[{event:'companion_session',title:'Wide LCC',control_role:'player',simulation_s:0}];
+  let seq=0;
+  for(const lon of [162,165,168,171,174]){
+    const convergence=(lon-centerLon)*slope;
+    const rawYaw=((trueCourse-convergence)%360+360)%360;
+    for(let step=0;step<3;step++){
+      const [pLon,pLat]=destinationCoord([lon,42],trueCourse,step*0.05);
+      rows.push({
+        scene_generation:1,snapshot_sequence:++seq,simulation_s:seq*2,
+        own_units:[{actor_id:`ship-${lon}`,kind:1,speed_knots:25,position:{latitude_deg:pLat,longitude_deg:pLon},tactical_state:{heading_deg:rawYaw}}],
+        contacts:[],
+      });
+    }
+  }
+  const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n'));
+  const trace=await indexTrace(blob);
+  const correction=trace.headingCorrections?.[1];
+  assert.ok(correction);
+  assert.ok(Math.abs(correction.slopePerLonDeg-slope)<0.08,`expected slope ~${slope}, got ${correction.slopePerLonDeg}`);
+  const westPlot=snapshotPlot(await original(blob,trace.snapshots[0]),undefined,'player',undefined,correction)[0];
+  const eastPlot=snapshotPlot(await original(blob,trace.snapshots.at(-1)!),undefined,'player',undefined,correction)[0];
+  assert.ok(Math.abs(((westPlot.heading!-trueCourse+540)%360)-180)<1);
+  assert.ok(Math.abs(((eastPlot.heading!-trueCourse+540)%360)-180)<1);
+});
+
+test('Sea Power Tacview replays calibrate LCC yaw while preserving standard Tacview headings',async()=>{
+  const origin:Coord=[35.4,35.08];
+  const frames=Array.from({length:8},(_,i)=>{
+    const [lon,lat]=destinationCoord(origin,0,i*0.03);
+    const props=i===0?',Color=Blue,Type=Sea+Watercraft+Warship,CallSign=Texas CGN-39':'';
+    return `#${i*2}\n3,T=${lon.toFixed(6)}|${lat.toFixed(6)}|0|0|0|323.3${props}\n`;
+  }).join('');
+  const sp=await readAcmi(new Blob([`FileType=text/acmi/tacview\n0,DataSource=Sea Power v0.9.3\n${frames}`]));
+  assert.ok(sp.headingCorrection,'Sea Power Tacview should calibrate LCC yaw');
+  const t0=acmiPlot(sp,0)[0];
+  assert.ok(Math.abs(((t0.heading!-0+540)%360)-180)<1,`expected calibrated t=0 heading ~0°, got ${t0.heading}`);
+  // Standard (non-Sea-Power) Tacview must leave recorded heading verbatim.
+  const generic=await readAcmi(new Blob([`FileType=text/acmi/tacview\n${frames}`]));
+  assert.equal(generic.headingCorrection,undefined);
+  assert.ok(Math.abs(acmiPlot(generic,0)[0].heading!-323.3)<1e-9);
 });

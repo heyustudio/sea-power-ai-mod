@@ -192,6 +192,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
                     if(onCoastalShips!=null)settings.Add(new NativeSetting{Code="course_forecast",Known=true,Value="coastal-watch-v1"});
                     if(onCommanderReport!=null)settings.Add(new NativeSetting{Code="commander_reports",Known=true,Value="plain-text-v2"});
                     if(onCommanderPromptStatus!=null)settings.Add(new NativeSetting{Code="commander_prompt",Known=true,Value="theater-v1"});
+                    settings.Add(new NativeSetting{Code="heading_frame",Known=true,Value="true-v1"});
                     declaration=new ExecutionProfileDeclaration {SchemaVersion=declaration.SchemaVersion,ProfileId=declaration.ProfileId,
                         ControlledSideId=declaration.ControlledSideId,GameAssemblySha256=declaration.GameAssemblySha256,Role=declaration.Role,Scope=declaration.Scope,
                         NativeSettings=settings.ToArray(),AutomaticBehaviors=declaration.AutomaticBehaviors};

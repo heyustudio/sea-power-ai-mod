@@ -96,7 +96,7 @@ self.onmessage=async({data:d})=>{try{
     const sceneLosses=trace?.losses[d.scene]??[];
     if(frame!==cachedFrame){
       cachedFrame=frame;
-      cachedRead=frame&&readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks)})).catch(error=>{
+      cachedRead=frame&&readRecord(frame).then(row=>({row,plots:snapshotPlot(row,frame.motions,side,frame.launchDecks,trace?.headingCorrections?.[frame.scene])})).catch(error=>{
         if(cachedFrame===frame){cachedFrame=undefined;cachedRead=undefined;}
         throw error;
       });

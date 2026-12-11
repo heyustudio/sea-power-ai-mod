@@ -4,7 +4,8 @@ import type {CommanderSide,TaskRole} from './settings.ts';
 import {addressTitle,chatMessage,feedTaskRole,peerMessageKey,promptAddress,promptKey,replyAddress,sentMessageAddress,structuredPrompt,type ChatAddress,type ChatMessage,type FeedTaskRole,type PromptPlacement} from './chat.ts';
 import {activityCounts,orderAction,orderSummary,orderTitle,receiptLabel,toolTitle,type ActivityCount} from './feed-display.ts';
 import {ownershipUpdate,type Ownership} from './ownership.ts';
-import {ContactMotionHistory,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
+import {ContactMotionHistory,breaksContactContinuity,displayContactMotion,estimatedContactMotions,type DisplayMotion} from './contact-motion.ts';
+import {HeadingCalibrator,correctLegacyHeading,hasTrueHeadingFrame,type HeadingCorrection} from './heading-correction.ts';
 import {readMissionClock,sameMissionClock,type ClockChange} from './mission-clock.ts';
 import {snapshotBriefing,type MissionBriefing} from './mission-briefing.ts';
 import {SnapshotLossHistory,type SnapshotLoss} from './snapshot-losses.ts';
@@ -41,7 +42,7 @@ export type Mark = { time: number; scene: number; label: string; kind: string; o
   placements?:PlacementChange[];delivery?:{mode:string;submission:number;replaces_submission?:number};updates?:OrderUpdate[];message?:ChatMessage;activity?:ActivityCount[];peerKey?:string;taskRole?:FeedTaskRole };
 export type Snapshot = Pick<Mark, 'time'|'scene'|'offset'|'length'> & {motions?:Record<string,DisplayMotion>;launchDecks?:ReadonlyMap<string,string>};
 type RecordedMission=MissionBriefing & {title?:string};
-export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
+export type Trace = { snapshots: Snapshot[]; marks: Mark[]; ownership:{time:number;scene:number;owners:Ownership}[]; clocks:Record<number,ClockChange[]>; missions:Record<number,RecordedMission>; losses:Record<number,SnapshotLoss[]>; headingCorrections?:Record<number,HeadingCorrection>; skipped: number; end: number; scenes: number[]; side?:CommanderSide };
 export type SavedRecording={id:string;created:number;ended?:number;title:string;player?:string;opponent?:string};
 
 export function replayOpening(trace?:Trace,tacviewStart?:number,resumeAt?:number,tacviewEnd?:number){
@@ -96,6 +97,8 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
+  const headingCalibrators=new Map<number,HeadingCalibrator>();
+  let legacyHeadings=false,lastHeadingSnapshot:Row|undefined;
   let launchDecks:ReadonlyMap<string,string>|undefined,takeoffSequence=0,recoveryDestinationsRecorded=false;
   let scene = 0, clock = 0, end = 0, skipped = 0;
   let side:CommanderSide|undefined,archived=false;
@@ -109,7 +112,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
     // Snapshot and explicit roster rows establish the scene; invalidation/feedback may
     // cite a different generation and must not move later transcript entries into it.
     if (Number.isFinite(row.scene_generation) && (Array.isArray(row.own_units)||row.event==='commander_ownership')&&scene!==row.scene_generation){
-      scene=row.scene_generation;owners={};authoritative=false;actors.clear();contacts.clear();launchDecks=undefined;takeoffSequence=0;
+      scene=row.scene_generation;owners={};authoritative=false;actors.clear();contacts.clear();launchDecks=undefined;takeoffSequence=0;lastHeadingSnapshot=undefined;
     }
     const time = [row.simulation_s, row.feedback?.simulation_s, row.context?.battlefield?.simulation_s, clock].find(Number.isFinite);
     end = Math.max(end, time);
@@ -145,6 +148,20 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       }
       launchDecks=updatedDecks??launchDecks;
       motion.observe(row);
+      if(legacyHeadings){
+        let cal=headingCalibrators.get(scene);
+        if(!cal){cal=new HeadingCalibrator();headingCalibrators.set(scene,cal);}
+        if(breaksContactContinuity(lastHeadingSnapshot,row))cal.resetContinuity();
+        lastHeadingSnapshot=row;
+        for(const u of row.own_units){
+          const p=coord(u.position),h=u.tactical_state?.heading_deg;
+          if(p&&Number.isFinite(h))cal.observe(`u:${u.actor_id}`,time,p[0],p[1],h,u.speed_knots);
+        }
+        for(const w of row.own_weapons_in_flight??[]){
+          const p=coord(w.position),h=w.heading_deg;
+          if(p&&Number.isFinite(h)&&w.shot_id)cal.observe(`w:${w.shot_id}`,time,p[0],p[1],h,w.speed_knots);
+        }
+      }
       const confirmed=lossHistory.observe(row);
       if(confirmed.length)(losses[scene]??=[]).push(...confirmed);
       const motions=estimatedContactMotions(motion,row);
@@ -153,12 +170,15 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       if(row.event==='companion_session'||row.event==='companion_reattach'){
         launchDecks=undefined;takeoffSequence=0;
         recoveryDestinationsRecorded=row.recovery_destinations_recorded===true;
+        legacyHeadings=!hasTrueHeadingFrame(row.native_settings);
         if(row.control_role==='player'||row.control_role==='opponent')side??=row.control_role;
         else if(row.title==='Opposing side')side??='opponent';
         nextMission={};for(const key of ['title','description','briefing'] as const)
           if(typeof row[key]==='string'&&row[key].trim())nextMission[key]=row[key].trim();
       }
-      if(['companion_session','companion_reattach','recording_gap'].includes(row.event))motion.clear();
+      if(['companion_session','companion_reattach','recording_gap'].includes(row.event)){
+        motion.clear();lastHeadingSnapshot=undefined;for(const cal of headingCalibrators.values())cal.resetContinuity();
+      }
       const feedback = row.feedback ?? row;
       const kind = row.command ? 'command' : feedback.stage != null ? 'receipt' : row.event ?? 'metadata';
       const thread=typeof row.thread==='string'&&row.thread.trim()?row.thread:kind==='agent_prompt'?'Unknown recipient':'Theater';
@@ -254,7 +274,12 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   timeline.sort((a,b)=>a.time-b.time||a.offset-b.offset);
   // Assignment receipts may share the exact same timestamp; keep append order for ties.
   ownership.sort((a,b)=>a.time-b.time);
-  return {snapshots, marks:timeline, ownership, clocks, missions, losses, scenes:[...scenes], skipped, end, side};
+  const headingCorrections:Record<number,HeadingCorrection>={};
+  for(const [sc,cal] of headingCalibrators){
+    const fit=cal.fit();
+    if(fit)headingCorrections[sc]=fit;
+  }
+  return {snapshots, marks:timeline, ownership, clocks, missions, losses, ...(Object.keys(headingCorrections).length?{headingCorrections}:{}), scenes:[...scenes], skipped, end, side};
 }
 function commandKey(c:Row,scene:number){return JSON.stringify([c.session_id??'',c.scene_generation??scene,c.command_id]);}
 export async function original(blob: Blob, r: Pick<Snapshot, 'offset'|'length'>): Promise<Row> {
@@ -312,7 +337,7 @@ export function recoveryBase(unit:Row,launchDecks?:ReadonlyMap<string,string>):{
 const isEngagementActivity=(activity:unknown)=>typeof activity==='string'&&/^(?:aligning|attack(?:ing)?)$/i.test(activity.replace(/[\s_-]+/g,''));
 const samePoint=(a:Coord,b:Coord)=>Math.abs(a[0]-b[0])<1e-5&&Math.abs(a[1]-b[1])<1e-5;
 
-export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player',launchDecks?:ReadonlyMap<string,string>): Plot[] {
+export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side:CommanderSide='player',launchDecks?:ReadonlyMap<string,string>,headingCorrection?:HeadingCorrection): Plot[] {
   // Snapshots report affiliation relative to their observer. The chart keeps colors fixed by side.
   const own=sideAffiliation(side);
   const rawUnits:Row[]=row.own_units??[],rawContacts:Row[]=row.contacts??[],rawWeapons:Row[]=row.own_weapons_in_flight??[];
@@ -320,7 +345,8 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
   for(const u of rawUnits){
     const p=coord(u.position);if(p)ownedPos.set(u.actor_id,p);
     ownedLabel.set(u.actor_id,u.identity?.display_name||u.actor_id);
-    if(Number.isFinite(u.tactical_state?.heading_deg))ownedHeading.set(u.actor_id,u.tactical_state.heading_deg);
+    const h=correctLegacyHeading(u.tactical_state?.heading_deg,p,headingCorrection);
+    if(h!==undefined)ownedHeading.set(u.actor_id,h);
   }
   const contactPos=new Map<string,Coord>(),contactLabel=new Map<string,string>();
   for(const c of rawContacts){
@@ -476,7 +502,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
     }
 
     return {id:u.actor_id,identity:u.identity?.display_name, label:u.identity?.display_name || u.actor_id,
-      color:colors[own], kind:'Owned', affiliation:own,domain:ownedDomain(u.kind),position:pos, heading:u.tactical_state?.heading_deg,
+      color:colors[own], kind:'Owned', affiliation:own,domain:ownedDomain(u.kind),position:pos, heading:ownedHeading.get(u.actor_id),
       commandShip:u.kind===1&&u.formation_control===2,
       ...(typeof u.tactical_state?.formation_id==='string'?{formationId:u.tactical_state.formation_id}:{}),
       ...(typeof u.tactical_state?.formation_leader_id==='string'?{formationLeaderId:u.tactical_state.formation_leader_id}:{}),
@@ -514,7 +540,7 @@ export function snapshotPlot(row: Row,motions?:Record<string,DisplayMotion>,side
     const position=coord(shot.position);if(!position||!shot.shot_id)continue;
     const domain=weaponDomain(shot.weapon_domain,shot.weapon_type);
     const targetPos=typeof shot.target_track_id==='string'?contactPos.get(shot.target_track_id):undefined;
-    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:own,color:colors[own],position,heading:shot.heading_deg,
+    units.push({id:shot.shot_id,actorId:shot.launcher_id,label:shot.name||shot.shot_id,kind:'Owned weapon',domain,affiliation:own,color:colors[own],position,heading:correctLegacyHeading(shot.heading_deg,position,headingCorrection),
       details:{speedKnots:shot.speed_knots,heightFt:feet(shot.height_m)},
       ...(targetPos?{engagements:[{kind:'current',from:position,to:targetPos,trackId:shot.target_track_id,targetLabel:contactLabel.get(shot.target_track_id)??shot.target_track_id,phases:['in_flight']}]}:{})});
   }
