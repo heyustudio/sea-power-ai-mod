@@ -97,7 +97,116 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!readTime.Elapsed(b,30)&&!readTime.Elapsed(b,59),"a replaced dialog never inherits its predecessor's timeout");
             readTime.Reset();Check(!readTime.Elapsed(b,65)&&readTime.Elapsed(b,95)&&!readTime.Elapsed(b,130),"re-enable starts a new interval and the native action runs only once");
             CheckInlineImageStaging();
+            CheckMapAnnotationsAndOpposingAreas();
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
+        }
+
+        private static void CheckMapAnnotationsAndOpposingAreas()
+        {
+            var ini=SeaPower.SceneCreator.Fixture.MissionIni;ini.Values.Clear();
+            SeaPower.SceneCreator.Fixture.PlayerSideName="Taskforce1";
+            SeaPower.SceneCreator.Fixture.EnemySideName="Taskforce2";
+            SeaPower.LanguageResourceHandler.Fixture.Language="en";
+            ini.Values[("MapSymbols","NumberOfSymbols")]="4";
+            ini.Values[("MapSymbols","Symbol1")]="MapSymbol_Airfield";
+            ini.Values[("MapSymbols","Symbol2")]="MapSymbol_BriefingOnly";
+            ini.Values[("MapSymbols","Symbol3")]="MapSymbol_Route";
+            ini.Values[("MapSymbols","Symbol4")]="MapSymbol_ObjCircle";
+            ini.Values[("MapSymbol_Airfield","Kind")]="Label";
+            ini.Values[("MapSymbol_Airfield","LabelKey")]="AirfieldLabel";
+            ini.Values[("MapSymbol_Airfield","GeoPoint")]="-51.6859,-57.77827";
+            ini.Values[("MapSymbol_Airfield","VisibleIn")]="CampaignMap,BriefingMap,Mission";
+            ini.Values[("Language_en","AirfieldLabel")]="Stanley Airfield";
+            ini.Values[("MapSymbol_BriefingOnly","Kind")]="UnitIcon";
+            ini.Values[("MapSymbol_BriefingOnly","GeoPoint")]="-51.7,-57.8";
+            ini.Values[("MapSymbol_BriefingOnly","VisibleIn")]="CampaignMap,BriefingMap";
+            ini.Values[("MapSymbol_Route","Kind")]="Line";
+            ini.Values[("MapSymbol_Route","Color")]="Blue";
+            ini.Values[("MapSymbol_Route","NumberOfGeoPoints")]="2";
+            ini.Values[("MapSymbol_Route","GeoPoint1")]="-9,-15.5";
+            ini.Values[("MapSymbol_Route","GeoPoint2")]="-51.68,-57.77";
+            ini.Values[("MapSymbol_Route","VisibleIn")]="BriefingMap,Mission";
+            ini.Values[("MapSymbol_ObjCircle","Kind")]="Circle";
+            ini.Values[("MapSymbol_ObjCircle","LabelKey")]="ObjCircleLabel";
+            ini.Values[("MapSymbol_ObjCircle","GeoPoint")]="-51.65,-57.73";
+            ini.Values[("MapSymbol_ObjCircle","RadiusNm")]="12.5";
+            ini.Values[("MapSymbol_ObjCircle","VisibleIn")]="Mission";
+            ini.Values[("Language_en","ObjCircleLabel_en")]="Landing Zone";
+            ini.Values[("Zones","NumberOfZones")]="2";
+            ini.Values[("Zones","Zone1")]="Zone_Player";
+            ini.Values[("Zones","Zone2")]="Zone_Opponent";
+            ini.Values[("Zone_Player","Type")]="Deployment";
+            ini.Values[("Zone_Player","Shape")]="Rectangle";
+            ini.Values[("Zone_Player","Side")]="Taskforce1";
+            ini.Values[("Zone_Player","GeoPoint")]="-51.5,-57.5";
+            ini.Values[("Zone_Player","WidthNm")]="10";
+            ini.Values[("Zone_Player","HeightNm")]="20";
+            ini.Values[("Zone_Player","VisibleIn")]="CampaignMap,BriefingMap,Mission";
+            ini.Values[("Zone_Opponent","Type")]="Patrol";
+            ini.Values[("Zone_Opponent","Shape")]="Circle";
+            ini.Values[("Zone_Opponent","Side")]="Taskforce2";
+            ini.Values[("Zone_Opponent","GeoPoint")]="-52.0,-58.0";
+            ini.Values[("Zone_Opponent","RadiusNm")]="15";
+            ini.Values[("Zone_Opponent","VisibleIn")]="Mission";
+
+            var manager=SeaPower.MissionManager.Fixture;
+            manager.OnMapPoints.Clear();
+            manager.OnMapPoints.Add(new SeapowerUI.OnMapPointViewModel {Label="Datum A",Position=new SeaPower.GeoPosition(32.5,42.5),Visible=true});
+            manager.OnMapPoints.Add(new SeapowerUI.OnMapPointViewModel {Label="Hidden",Position=new SeaPower.GeoPosition(33,43),Visible=false});
+
+            var playerTf=new SeaPower.Taskforce();
+            playerTf._patrolZones.Add(new SeaPower.PatrolZone {
+                _zoneID="CAP_1",_zoneName="North CAP",_zoneType=SeaPower.PatrolZone.ZoneType.CAP,
+                CenterPosition=new SeaPower.GeoPosition(-51.5,-57.6),_patrolAltitudeFeet=15000f,IsAttachedToUnit=true,
+                Points=new System.Collections.Generic.List<SeaPower.GeoPosition>{new(-51.4,-57.5),new(-51.6,-57.5),new(-51.5,-57.7)},
+            });
+            var oppTf=new SeaPower.Taskforce();
+            oppTf._patrolZones.Add(new SeaPower.PatrolZone {
+                _zoneID="CAP_Red",_zoneName="Red CAP",_zoneType=SeaPower.PatrolZone.ZoneType.CAP,
+                CenterPosition=new SeaPower.GeoPosition(-52.5,-58.5),
+                Points=new System.Collections.Generic.List<SeaPower.GeoPosition>{new(-52.4,-58.4),new(-52.6,-58.6)},
+            });
+
+            var playerAnnReader=new NativeMapAnnotationsReader(Assembly.GetExecutingAssembly(),opposing:false);
+            var playerAnns=playerAnnReader.Capture(playerTf);
+            Check(playerAnns.Known && ContractValidation.Annotations(playerAnns)==null,"player map annotations validate cleanly");
+            Check(ContractValidation.Annotations(ContractJson.Decode<MapAnnotations>(ContractJson.Encode(playerAnns)))==null,"map annotations round-trip through ContractJson");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Kind=="label" && e.Label=="Stanley Airfield"),"captures Mission-visible authored label");
+            Check(!Array.Exists(playerAnns.Entries,e=>e.AnnotationId.Contains("BriefingOnly")),"excludes briefing-only map symbols");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Kind=="line" && e.Points?.Length==2),"captures Mission-visible authored line");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Kind=="circle" && e.Label=="Landing Zone" && e.RadiusNauticalMiles==12.5),"captures localized suffixed label and circle radius");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Source=="authored_zone" && e.Kind=="rectangle" && e.WidthNauticalMiles==10),"captures controlled-side authored zone");
+            Check(!Array.Exists(playerAnns.Entries,e=>e.AnnotationId.Contains("Zone_Opponent")),"never leaks opposing side authored zone to player");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Source=="map_point" && e.Label=="Datum A"),"captures visible OnMapPoints");
+            Check(!Array.Exists(playerAnns.Entries,e=>e.Label=="Hidden"),"skips invisible OnMapPoints");
+            Check(Array.Exists(playerAnns.Entries,e=>e.Source=="patrol_zone" && e.Label=="North CAP" && e.ZoneType=="CAP" && e.AltitudeFeet==15000 && e.Moving),"captures own patrol zones");
+            Check(!Array.Exists(playerAnns.Entries,e=>e.Label=="Red CAP"),"never leaks opponent patrol zone to player");
+
+            var oppAnnReader=new NativeMapAnnotationsReader(Assembly.GetExecutingAssembly(),opposing:true);
+            var oppAnns=oppAnnReader.Capture(oppTf);
+            Check(oppAnns.Known && ContractValidation.Annotations(oppAnns)==null,"opposing map annotations validate cleanly");
+            Check(Array.Exists(oppAnns.Entries,e=>e.AnnotationId.Contains("Zone_Opponent")),"opposing side sees its own authored zone");
+            Check(!Array.Exists(oppAnns.Entries,e=>e.AnnotationId.Contains("Zone_Player")),"opposing side never sees player authored zone");
+            Check(Array.Exists(oppAnns.Entries,e=>e.Source=="patrol_zone" && e.Label=="Red CAP"),"opposing side sees its own patrol zone");
+            Check(!Array.Exists(oppAnns.Entries,e=>e.Source=="map_point"),"opposing side does not read player OnMapPoints");
+
+            // Opposing-side mission areas strictly honor AreaDisplaySide.
+            manager.OnMapAreas.Clear();
+            var trigBoth=new SeaPower.Trigger();trigBoth.Conditions.Add(new SeaPower.Condition {_key="C1",_conditionAreaDisplaySide="Both"});
+            var trigBlue=new SeaPower.Trigger();trigBlue.Conditions.Add(new SeaPower.Condition {_key="C2",_conditionAreaDisplaySide="Blue"});
+            var trigRed=new SeaPower.Trigger();trigRed.Conditions.Add(new SeaPower.Condition {_key="C3",_conditionAreaDisplaySide="Red"});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Shared Zone",Position=new SeaPower.GeoPosition(30,40),Radius=27.559496f,_key="C1",OpposingTrigger=trigBoth});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Player Only",Position=new SeaPower.GeoPosition(31,41),Radius=27.559496f,_key="C2",OpposingTrigger=trigBlue});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Red Objective",Position=new SeaPower.GeoPosition(32,42),Radius=55.118992f,_key="C3",OpposingTrigger=trigRed});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Unkeyed Area",Position=new SeaPower.GeoPosition(33,43),Radius=27.559496f,_key="",OpposingTrigger=trigBoth});
+            var oppAreas=new NativeMissionAreasReader(Assembly.GetExecutingAssembly(),includeRadius:true,opposing:true).Capture();
+            Check(oppAreas.Known && oppAreas.Entries.Length==2 &&
+                Array.Exists(oppAreas.Entries,e=>e.Label=="Shared Zone") &&
+                Array.Exists(oppAreas.Entries,e=>e.Label=="Red Objective") &&
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Player Only") &&
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Unkeyed Area"),"opposing mission areas include Both and Red while failing closed on Blue and unkeyed areas");
+
+            manager.OnMapPoints.Clear();manager.OnMapAreas.Clear();ini.Values.Clear();
         }
 
         private static void CheckInlineImageStaging()
@@ -161,11 +270,40 @@ namespace SeapowerUI
         public float Radius {get;set;}
         public object? PositionAnchor {get;set;}
         public bool Completed {get;set;}
-        public object ParentTrigger=>throw new Exception("trigger rules are not area references");
+        public string _key="";
+        public object? OpposingTrigger;
+        public object ParentTrigger=>OpposingTrigger ?? throw new Exception("trigger rules are not area references");
+    }
+    public sealed class OnMapPointViewModel
+    {
+        public SeaPower.GeoPosition Position {get;set;}
+        public string Label {get;set;}="";
+        public bool Visible {get;set;}=true;
     }
 }
 namespace SeaPower
 {
+    public sealed partial class Condition
+    {
+        public string _key="";
+        public string _conditionAreaDisplaySide="";
+    }
+    public sealed class Trigger
+    {
+        public System.Collections.ArrayList Conditions {get;}=new System.Collections.ArrayList();
+    }
+    public sealed class PatrolZone
+    {
+        public enum ZoneType { Default=0, CAP=1, CAS=2, ASW_Air=3, ASW_Surface=4, MPA=5, ASuW=6, SAR=7 }
+        public string _zoneID="";
+        public string _zoneName="";
+        public ZoneType _zoneType=ZoneType.Default;
+        public GeoPosition CenterPosition {get;set;}
+        public float? _patrolAltitudeFeet;
+        public bool IsAttachedToUnit {get;set;}
+        public System.Collections.Generic.List<GeoPosition> Points=new System.Collections.Generic.List<GeoPosition>();
+        public System.Collections.Generic.List<GeoPosition> GetAbsoluteAreaPoints()=>Points;
+    }
     public sealed class MissionPopupData
     {
         public string MessageRole {get;set;}="Regular";
@@ -182,6 +320,7 @@ namespace SeaPower
         public static SceneCreator Fixture=new SceneCreator();
         public IniHandler MissionIni {get;}=new IniHandler();
         public string PlayerSideName {get;set;}="Taskforce1";
+        public string EnemySideName {get;set;}="Taskforce2";
     }
     public sealed class LanguageResourceHandler
     {

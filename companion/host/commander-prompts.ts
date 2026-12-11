@@ -142,10 +142,10 @@ function subject(e:MissionEvent){
     damage_state,previous_damage_state,critical_effects,new_critical_effects,cleared_critical_effects,waypoint,waypoint_actions,wake_on_arrival,course_terrain,
     includes_flight_deck,previous_group,group_ended,remaining_actors,members,commander};
 }
-export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],mode:'player'|'opponent'='player'){
+export function reviewPrompt(theater:boolean,scheduled:boolean,triggers:MissionEvent[],update?:Row,deferred:MissionEvent[]=[],_mode:'player'|'opponent'='player'){
   const heading=scheduled?'Scheduled review':'Event notice';
-  // A mission popup's title may just say “Update”; its body is the information the player received.
-  const events=theater&&!scheduled?triggers.map(e=>e.kind==='contact_became_relevant'||e.kind==='mission_report'&&mode==='player'&&(e.report_kind==='message'||e.report_kind==='briefing')?e:subject(e)):triggers;
+  // A mission report's first line may just say “Update” or a header; its full body is the information the side received.
+  const events=theater&&!scheduled?triggers.map(e=>e.kind==='contact_became_relevant'||e.kind==='mission_report'?e:subject(e)):triggers;
   return `${heading}\n${JSON.stringify({scheduled_review_due:scheduled,...(events.length?{triggering_events:events}:{}),
     ...(deferred.length?{deferred_events:deferred}:{}),...update})}`;
 }

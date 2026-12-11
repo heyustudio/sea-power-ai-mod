@@ -253,6 +253,24 @@ function missionAreas(areas?:Row){
   return {known:areas.known,reason_code:areas.reason_code,by_id:areas.known?Object.fromEntries(areas.entries.map((a:Row)=>[a.area_id,{
     label:a.label??null,center:{latitude_deg:a.center.latitude_deg,longitude_deg:a.center.longitude_deg},radius_nmi:a.radius_nmi??null,moving:a.moving,completed:a.completed}])):null};
 }
+function mapAnnotations(annotations?:Row){
+  if(!annotations?.known||!Array.isArray(annotations.entries)||!annotations.entries.length)return undefined;
+  return Object.fromEntries(annotations.entries.map((a:Row)=>[a.annotation_id,{
+    kind:a.kind,source:a.source,
+    ...(a.label?{label:a.label}:{}),
+    ...(a.zone_type?{zone_type:a.zone_type}:{}),
+    ...(a.center?{center:roundedPoint(a.center)}:{}),
+    ...(Number.isFinite(a.radius_nmi)?{radius_nmi:a.radius_nmi}:{}),
+    ...(Number.isFinite(a.radius_x_nmi)?{radius_x_nmi:a.radius_x_nmi}:{}),
+    ...(Number.isFinite(a.radius_z_nmi)?{radius_z_nmi:a.radius_z_nmi}:{}),
+    ...(Number.isFinite(a.width_nmi)?{width_nmi:a.width_nmi}:{}),
+    ...(Number.isFinite(a.height_nmi)?{height_nmi:a.height_nmi}:{}),
+    ...(Number.isFinite(a.bearing_deg)?{bearing_deg:a.bearing_deg}:{}),
+    ...(Array.isArray(a.points)&&a.points.length?{points:a.points.map(roundedPoint)}:{}),
+    ...(Number.isFinite(a.altitude_ft)?{altitude_ft:a.altitude_ft}:{}),
+    ...(a.moving===true?{moving:true}:{}),
+  }]));
+}
 function fallbackWaypoints(unit:Row){
   if(unit.platform_controls?.route_from_queue===true)return undefined;
   const points=unit.platform_controls?.waypoints??unit.tactical_state?.waypoints;
@@ -286,10 +304,13 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckSummaryOnly:boole
      speed_scope:u.speed?.availability===2?movementScope(u):null};
   return {...r,available_actions:availableActions(u,r)};
 }
-export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckSummaryOnly=false){return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
+export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,includeDeckStores=false,deckSummaryOnly=false){
+  const annotations=mapAnnotations(snapshot.map_annotations);
+  return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
   mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
+  ...(annotations?{map_annotations:annotations}:{}),
   own_units:snapshot.own_units.map((u:Row)=>projectPlayerUnit(u,includeDeckStores,deckSummaryOnly)),
     reported_contacts:snapshot.contacts.length,contacts:contactsByTrack(snapshot.contacts,snapshot.simulation_s,motion),
    recent_contact_events:snapshot.battlefield_events?.filter((e:Row)=>e.kind==='contact_destroyed'&&e.track_id)??null};}

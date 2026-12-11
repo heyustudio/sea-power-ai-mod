@@ -39,3 +39,5 @@
 .swatch-engage-current{border-top:2px solid #f0b857}
 .swatch-engage-planned{border-top:2px dotted #f0b857}
 .swatch-route{border-top:1.5px dashed currentColor}
+.swatch-area{height:10px;border:1.5px dashed #9ad6e8;border-radius:50%;background:rgba(154,214,232,.14)}
+.swatch-patrol{height:10px;border:1.5px solid #7fd1b9;border-radius:2px;background:rgba(127,209,185,.14)}

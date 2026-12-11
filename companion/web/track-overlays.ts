@@ -1,10 +1,164 @@
 import type * as GeoJSON from 'geojson';
-import type {Plot,PlotWaypoint,Coord} from '../shared/replay.ts';
+import type {Plot,PlotWaypoint,Coord,MapAnnotation} from '../shared/replay.ts';
 import {ntdsGlyph} from '../shared/ntds.ts';
+import {destinationCoord} from '../shared/ground-motion.ts';
 
 const rad=Math.PI/180;
 export const engagementColor='#f0b857';
-export type OverlayLineKind='route'|'rtb'|'bearing'|'uncertainty'|'engage-current'|'engage-planned';
+export const terrainHazardColor='#f08050';
+export const missionAreaColor='#9ad6e8';
+export const missionAreaCompletedColor='#7a8ea3';
+export const patrolZoneColor='#7fd1b9';
+export type OverlayLineKind='route'|'rtb'|'bearing'|'uncertainty'|'engage-current'|'engage-planned'|'attack-area'|'terrain-hazard';
+
+const namedAnnotationColors:Record<string,string>={
+  blue:'#7cb8f7',
+  red:'#eb8883',
+  green:'#7fd1b9',
+  yellow:'#e9cd71',
+  orange:'#f0a060',
+  cyan:'#9ad6e8',
+  white:'#d8e6f0',
+};
+
+export function annotationColor(a:MapAnnotation){
+  if(a.kind==='mission_area')return a.completed?missionAreaCompletedColor:missionAreaColor;
+  if(a.kind==='patrol_zone')return patrolZoneColor;
+  if(a.color&&namedAnnotationColors[a.color])return namedAnnotationColors[a.color];
+  return '#a8cde0';
+}
+
+export function circleRing(center:Coord,radiusNmi:number,steps=48):Coord[]{
+  return Array.from({length:steps+1},(_,i)=>destinationCoord(center,(360*i)/steps,radiusNmi));
+}
+
+function rotatedShapeRing(center:Coord,semiX:number,semiZ:number,bearingDeg:number,kind:'oval'|'rectangle'):Coord[]{
+  const angle=(bearingDeg||0)*rad;
+  const local=(east:number,north:number):Coord=>{
+    // Bearing rotates clockwise from north.
+    const re=east*Math.cos(angle)+north*Math.sin(angle);
+    const rn=-east*Math.sin(angle)+north*Math.cos(angle);
+    const dist=Math.hypot(re,rn);
+    if(dist<1e-6)return center;
+    const az=(Math.atan2(re,rn)/rad+360)%360;
+    return destinationCoord(center,az,dist);
+  };
+  if(kind==='rectangle'){
+    const c=[local(-semiX,semiZ),local(semiX,semiZ),local(semiX,-semiZ),local(-semiX,-semiZ)];
+    return [...c,c[0]];
+  }
+  const steps=48;
+  return Array.from({length:steps+1},(_,i)=>{
+    const t=(2*Math.PI*i)/steps;
+    return local(semiX*Math.cos(t),semiZ*Math.sin(t));
+  });
+}
+
+export function annotationGeometry(a:MapAnnotation):{polygons:Coord[][];lines:Coord[][]}{
+  if(a.kind==='mission_area'||a.kind==='circle'){
+    if(a.center&&a.radiusNmi&&a.radiusNmi>0)return {polygons:[circleRing(a.center,a.radiusNmi)],lines:[]};
+    return {polygons:[],lines:[]};
+  }
+  if(a.kind==='oval'&&a.center&&a.radiusXNmi&&a.radiusZNmi){
+    return {polygons:[rotatedShapeRing(a.center,a.radiusXNmi,a.radiusZNmi,a.bearingDeg??0,'oval')],lines:[]};
+  }
+  if(a.kind==='rectangle'&&a.center&&a.widthNmi&&a.heightNmi){
+    return {polygons:[rotatedShapeRing(a.center,a.widthNmi/2,a.heightNmi/2,a.bearingDeg??0,'rectangle')],lines:[]};
+  }
+  if((a.kind==='polygon'||a.kind==='patrol_zone')&&a.points&&a.points.length>=3){
+    const ring=a.points.slice();
+    const first=ring[0],last=ring[ring.length-1];
+    if(first[0]!==last[0]||first[1]!==last[1])ring.push(first);
+    return {polygons:[ring],lines:[]};
+  }
+  if((a.kind==='line'||a.kind==='polygon'||a.kind==='patrol_zone')&&a.points&&a.points.length>=2){
+    return {polygons:[],lines:[a.points]};
+  }
+  return {polygons:[],lines:[]};
+}
+
+export function annotationAnchor(a:MapAnnotation):Coord|undefined{
+  if((a.kind==='mission_area'||a.kind==='circle')&&a.center){
+    return a.radiusNmi&&a.radiusNmi>0?destinationCoord(a.center,0,a.radiusNmi):a.center;
+  }
+  if(a.kind==='oval'&&a.center&&a.radiusZNmi){
+    return destinationCoord(a.center,a.bearingDeg??0,a.radiusZNmi);
+  }
+  if(a.kind==='rectangle'&&a.center&&a.heightNmi){
+    return destinationCoord(a.center,a.bearingDeg??0,a.heightNmi/2);
+  }
+  if((a.kind==='polygon'||a.kind==='patrol_zone')&&a.points?.length){
+    let best=a.points[0];
+    for(const pt of a.points)if(pt[1]>best[1])best=pt;
+    return best;
+  }
+  if(a.kind==='line'&&a.points?.length){
+    return a.points[Math.floor(a.points.length/2)];
+  }
+  return a.center??a.points?.[0];
+}
+
+export function annotationDescription(a:MapAnnotation){
+  const parts=[a.label];
+  if(a.kind==='mission_area'){
+    parts.push(a.completed?'Completed mission area':'Mission area');
+    if(a.radiusNmi&&a.radiusNmi>0)parts.push(`${a.radiusNmi>=10?a.radiusNmi.toFixed(1):a.radiusNmi.toFixed(2)} nmi radius`);
+    if(a.moving)parts.push('Moving');
+  }else if(a.kind==='patrol_zone'){
+    parts.push(a.zoneType?`${a.zoneType} patrol zone`:'Patrol zone');
+    if(a.altitudeFt!=null)parts.push(`${Math.round(a.altitudeFt).toLocaleString()} ft`);
+    if(a.moving)parts.push('Moving');
+  }else if(a.source==='authored_zone'){
+    parts.push(a.zoneType?`${a.zoneType} zone`:'Map zone');
+  }else if(a.source==='map_point'){
+    parts.push('Reference point');
+  }else{
+    parts.push('Map annotation');
+  }
+  return parts.join(' · ');
+}
+
+export function annotationOverlays<M extends {remove():void}>(
+  place:(a:MapAnnotation,pos:Coord,selected:boolean,existing?:M)=>M,
+){
+  const markers=new Map<string,M>();
+  return (items:MapAnnotation[],includeInFit?:(p:Coord)=>void,selected=''):GeoJSON.FeatureCollection=>{
+    const seen=new Set<string>(),features:GeoJSON.Feature[]=[];
+    for(const a of items){
+      const isSelected=selected===a.id;
+      const color=annotationColor(a);
+      const completed=a.completed===true;
+      const {polygons,lines}=annotationGeometry(a);
+      for(const ring of polygons){
+        features.push({
+          type:'Feature',
+          properties:{color,kind:'annotation-fill',fillOpacity:isSelected?.14:completed?.03:.07,selected:isSelected?1:0},
+          geometry:{type:'Polygon',coordinates:[ring]},
+        });
+        features.push({
+          type:'Feature',
+          properties:{color,kind:'annotation-outline',opacity:isSelected?.95:completed?.38:.78,width:isSelected?2:1.2,dashed:a.kind==='patrol_zone'?0:1,selected:isSelected?1:0},
+          geometry:{type:'LineString',coordinates:ring},
+        });
+      }
+      for(const coords of lines){
+        features.push({
+          type:'Feature',
+          properties:{color,kind:'annotation-line',opacity:isSelected?.95:.75,width:isSelected?2:1.2,selected:isSelected?1:0},
+          geometry:{type:'LineString',coordinates:coords},
+        });
+      }
+      const pos=annotationAnchor(a);
+      if(pos&&a.hasLabel!==false){
+        seen.add(a.id);
+        markers.set(a.id,place(a,pos,isSelected,markers.get(a.id)));
+      }
+      if(a.kind==='mission_area'&&!completed&&a.center)includeInFit?.(a.center);
+    }
+    for(const [id,m] of markers)if(!seen.has(id)){m.remove();markers.delete(id);}
+    return {type:'FeatureCollection',features};
+  };
+}
 
 export function jammingBadge(p:Plot){
   const ew=p.electronicWarfare;
@@ -84,6 +238,9 @@ export function trackOverlays<M extends {remove():void},W extends {remove():void
       }
       const pos=p.position;if(!pos)continue;
       seen.add(p.id);includeInFit?.(pos);markers.set(p.id,place(p,pos,markers.get(p.id)));
+      if(activeUnit&&p.courseTerrain?.status==='land_ahead'&&p.courseTerrain.intersection){
+        line([pos,p.courseTerrain.intersection],terrainHazardColor,.9,'terrain-hazard',true);
+      }
       if(p.waypoints?.length){
         const mission=p.waypoints.filter(w=>w.kind!=='rtb');
         const rtb=p.waypoints.find(w=>w.kind==='rtb');
@@ -101,6 +258,13 @@ export function trackOverlays<M extends {remove():void},W extends {remove():void
             const wp=p.waypoints[i],prevPos=i===0||wp.kind==='rtb'&&wp.started?pos:p.waypoints[i-1].position;
             seenWaypoints.add(wp.id);
             waypointMarkers.set(wp.id,placeWaypoint(p,wp,prevPos,activeUnit,waypointMarkers.get(wp.id)));
+          }
+        }
+        if(activeUnit){
+          for(const wp of p.waypoints){
+            if(wp.attack?.point&&wp.attack.radiusNmi&&wp.attack.radiusNmi>0&&(selected===wp.id||selected===p.id)){
+              line(circleRing(wp.attack.point,wp.attack.radiusNmi),engagementColor,.75,'attack-area',true);
+            }
           }
         }
       }else if(p.route?.length){

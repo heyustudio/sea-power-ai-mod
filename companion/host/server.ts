@@ -461,6 +461,10 @@ const listener=createServer(async(req,res)=>{
       let p;try{p=JSON.parse(body);}catch{}if(!validCinema(p)){res.writeHead(400).end('Invalid cinematic preferences');return;}
       await cinema.set(p);json(cinema.display());return;
     }
+    if(req.method==='GET' && url.pathname==='/api/briefing-images'){
+      // Staged inline briefing images belong to the player's opening briefing; keep them out of the opposing view.
+      json({images:side===live?live.briefingImages:[]});return;
+    }
     if(req.method==='GET' && url.pathname==='/api/status'){
       const team=runtime.matchId?runtime.current:nextMatchSettings(library.value,side===live?'player':'opponent');
       const commanderModels=Object.fromEntries(await Promise.all((team?roles:[]).map(async role=>{

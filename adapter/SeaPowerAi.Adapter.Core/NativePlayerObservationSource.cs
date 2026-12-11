@@ -53,6 +53,7 @@ public sealed class NativePlayerObservationSource
     private readonly PlayerMissionObjectivesReader? objectiveReader;
     private readonly NativeMissionBriefingReader? briefingReader;
     private readonly NativeMissionAreasReader? areaReader;
+    private readonly NativeMapAnnotationsReader? annotationReader;
     private readonly NativeMissionClockReader? clockReader;
     private long objectiveGeneration;
     private long objectiveRevision,briefingRevision,areaRevision;
@@ -171,6 +172,10 @@ public sealed class NativePlayerObservationSource
             // Legacy runners validate the older area shape strictly.
             areaReader=new NativeMissionAreasReader(game,includeRadius:companionIdentity!=null);
         }
+        else if (captureMissionBriefing&&opposing&&companionIdentity!=null) {
+            areaReader=new NativeMissionAreasReader(game,includeRadius:true,opposing:true);
+        }
+        if (companionIdentity!=null) annotationReader=new NativeMapAnnotationsReader(game,opposing:opposing);
     }
 
     // Wire the optional battlefield hooks during binding, before handing the source to Unity.
@@ -233,7 +238,7 @@ public sealed class NativePlayerObservationSource
         if (activeSide!=null) generation=checked(generation+1);
         activeSide=null;activePlot=null;profile=null;ownedPlatform=false;surfaceCommandActorIds=Array.Empty<string>();settingsMask=-1;actorIds.Clear();actorRosterIndices.Clear();reportedContacts.Clear();lostContacts.Clear();
         classifications.Clear();
-        objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
+        objectiveReader?.Reset();briefingReader?.Reset();areaReader?.Reset();annotationReader?.Reset();missionAreas=null;objectiveGeneration=objectiveRevision=briefingRevision=areaRevision=0;
     }
     public PlayerCapture Invalidate(string reason="scene_invalidated")
     {AssertThread();Clear();return new PlayerCapture(CaptureState.Waiting,reason,generation);}
@@ -690,10 +695,14 @@ public sealed class NativePlayerObservationSource
         phase="mission_reports";subject=null;
         CaptureMissionIntent(out var playerObjectives,out var missionBriefing);
         unitLosses?.RememberPicture(ownRecords,contacts);
+        phase="map_annotations";subject=null;
+        var mapAnnotations=annotationReader?.Capture(current);
+        phase="mission_reports";subject=null;
         var observation=new ObservationEnvelope {SchemaVersion=ProtocolVersion.CandidateV1,SessionId=session,SceneGeneration=generation,
             ObjectiveGeneration=objectiveGeneration,ExecutionProfileId=profile.ProfileId,SnapshotSequence=(sequence=companionIdentity?.NextSequence()??checked(sequence+1)),PlayerObjectives=playerObjectives,
              MissionBriefing=missionBriefing,MissionReports=briefingReader?.ReleasedIntelligence(),
             MissionAreas=missionAreas,
+            MapAnnotations=mapAnnotations,
              SimulationSeconds=seconds,SimulationRate=rate,MissionClock=clockReader?.Capture(seconds),Lane=ObservationLane.ControlledSideKnowledge,
             OwnUnits=ownRecords.ToArray(),Contacts=contacts.ToArray()};
         return new PlayerCapture(CaptureState.Snapshot,IsOpposing?"opponent_plot":"player_plot",generation,observation,profile,diagnostics==null ? Array.Empty<ClassificationDiagnostic>() : diagnostics.ToArray());

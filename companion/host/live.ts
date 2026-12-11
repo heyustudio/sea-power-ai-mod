@@ -4,7 +4,7 @@ import {readdir,readFile,link,rm,writeFile,stat,lstat,mkdir} from 'node:fs/promi
 import {briefingPane,briefingPaneImages,readStagedBriefing,readStagedBriefingImages,readStagedBriefingImagesSync,readStagedBriefingSync,type BriefingImage} from './scenarios.ts';
 import {developmentRoot} from './desktop-launch.ts';
 import {receiveBridge,replayMetadataFrame,commanderPromptFrame} from './wire.ts';import type {Row} from '../shared/replay.ts';
-import {updateChat,type ChatLine} from '../shared/chat.ts';
+import {updateChat,missionFeedThread,type ChatLine} from '../shared/chat.ts';
 import {PendingOrders,matchIdForProfile,reconnectTrace,saveGeneratedOpening,savedGeneratedOpening} from './match-files.ts';
 import {presetsFor,verticalSetting,type VerticalAction} from './vertical.ts';
 import {canReturnToStation,movementScope,requireMovementScope,wireMovementScope,type FlightPattern,type FlightSpacing,type FormationStationOffset,type MovementScope} from './formation.ts';
@@ -30,13 +30,13 @@ import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptR
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
 import {replayMetadata,saveReplayMetadata,type ReplayMetadata} from './tacview-replay.ts';
 import {replayContextFromSnapshot} from './replay-files.ts';
-import {snapshotBriefing} from '../shared/mission-briefing.ts';
+import {briefingTextBody,snapshotBriefing,snapshotObjectives,snapshotReports} from '../shared/mission-briefing.ts';
 
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-43';
+export const bridgeRevision='companion-44';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^sensor-(?:tow-)?\d+$/.test(String(s.setting_id??''))&&
@@ -134,6 +134,7 @@ export function trimSnapshotForDisk(row:Row,newEvents:Row[],includeBriefing:bool
     ...(row.player_objectives!==undefined?{player_objectives:row.player_objectives}:{}),
     ...(includeBriefing&&row.mission_briefing!==undefined?{mission_briefing:row.mission_briefing}:{}),
     ...(row.mission_areas!==undefined?{mission_areas:row.mission_areas}:{}),
+    ...(row.map_annotations!==undefined?{map_annotations:row.map_annotations}:{}),
     ...(row.mission_reports!==undefined?{mission_reports:row.mission_reports}:{}),
   };
   return out;
@@ -160,6 +161,12 @@ export class LiveSession extends EventEmitter{
   private pendingDiskEvents:Row[]=[];private traceSeededDiskEvents=false;
   private readonly lastUnitAircraft=new Map<string,Row[]>();private readonly lastUnitVerticalPresets=new Map<string,Row[]>();
   private recordedBriefingScene?:number;
+  private recordedBriefingKey?:string;
+  private bulletinKey='';
+  private seenBulletinReports=new Set<string>();
+  private lastBulletinObjectives=new Map<string,string>();
+  private bulletinObjectivesKnown=false;
+  private lastBulletinBriefing?:string;
   private readonly traceWriters=new Map<WriteStream,string>();
   private readonly replayWrites=new Map<string,Promise<void>>();
   private pendingReplay?:ReplayMetadata;
@@ -649,7 +656,7 @@ export class LiveSession extends EventEmitter{
   private clearWireCaches(){
     this.wireSceneKey='';this.lastBattlefieldEventSeq=0;this.recentBattlefieldEvents=[];
     this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;
-    this.lastUnitAircraft.clear();this.lastUnitVerticalPresets.clear();this.recordedBriefingScene=undefined;
+    this.lastUnitAircraft.clear();this.lastUnitVerticalPresets.clear();this.recordedBriefingScene=undefined;this.recordedBriefingKey=undefined;
   }
   private rehydrateObservation(row:Row):Row[]{
     const sceneKey=`${row.session_id??''}:${row.scene_generation??0}`;
@@ -777,11 +784,12 @@ export class LiveSession extends EventEmitter{
         this.pendingDiskEvents.push(...newEvents);
         if(this.pendingDiskEvents.length>256)this.pendingDiskEvents.splice(0,this.pendingDiskEvents.length-256);
       }
-      const hasBriefing=Object.keys(snapshotBriefing(row)).length>0;
-      const includeBriefing=hasBriefing&&this.recordedBriefingScene!==row.scene_generation;
+      const brief=snapshotBriefing(row);
+      const briefKey=Object.keys(brief).length>0?JSON.stringify(brief):undefined;
+      const includeBriefing=briefKey!==undefined&&(this.recordedBriefingScene!==row.scene_generation||this.recordedBriefingKey!==briefKey);
       if(this.record(trimSnapshotForDisk(row,this.pendingDiskEvents,includeBriefing))){
         this.pendingDiskEvents=[];
-        if(includeBriefing)this.recordedBriefingScene=row.scene_generation;
+        if(includeBriefing){this.recordedBriefingScene=row.scene_generation;this.recordedBriefingKey=briefKey;}
         this.traceContextTime=this.traceLatestTime;
       }
       return;
@@ -790,6 +798,44 @@ export class LiveSession extends EventEmitter{
     const next=JSON.stringify(context);
     if(next!==this.traceContextSig&&this.record({event:'replay_context',simulation_s:this.traceLatestTime,...context})){
       this.traceContextSig=next;this.traceContextTime=this.traceLatestTime;
+    }
+  }
+  private observeMissionBulletins(row:Row){
+    const session=this.state.session;if(!session)return;
+    const key=`${session}:${row.scene_generation??0}`;
+    if(key!==this.bulletinKey){
+      this.bulletinKey=key;
+      this.seenBulletinReports.clear();
+      this.lastBulletinObjectives.clear();
+      this.bulletinObjectivesKnown=false;
+      this.lastBulletinBriefing=undefined;
+    }
+    const briefBody=briefingTextBody(snapshotBriefing(row));
+    if(briefBody){
+      if(this.lastBulletinBriefing!==undefined&&briefBody!==this.lastBulletinBriefing){
+        this.reportChat({event:'mission_briefing_update',thread:missionFeedThread,session,simulation_s:row.simulation_s,text:briefBody,
+          data:{scene_generation:row.scene_generation}});
+      }
+      this.lastBulletinBriefing=briefBody;
+    }
+    if(row.player_objectives?.known===true){
+      for(const o of snapshotObjectives(row)){
+        if(o.state==='unknown')continue;
+        const prev=this.lastBulletinObjectives.get(o.id);
+        if(prev!==o.state&&(this.bulletinObjectivesKnown||o.state!=='active')){
+          this.reportChat({event:'objective_changed',thread:missionFeedThread,session,simulation_s:row.simulation_s,text:o.name,
+            data:{objective_id:o.id,previous_state:prev??null,state:o.state,scene_generation:row.scene_generation}});
+        }
+        this.lastBulletinObjectives.set(o.id,o.state);
+      }
+      this.bulletinObjectivesKnown=true;
+    }
+    for(const r of snapshotReports(row)){
+      const sig=JSON.stringify([r.kind,r.time??null,r.text]);
+      if(this.seenBulletinReports.has(sig))continue;
+      this.seenBulletinReports.add(sig);
+      this.reportChat({event:'mission_report',thread:missionFeedThread,session,simulation_s:row.simulation_s,text:r.text,
+        data:{report_kind:r.kind,time:r.time??null,...(r.truncated?{truncated:true}:{}),scene_generation:row.scene_generation}});
     }
   }
   private persistReplay(id:string){
@@ -961,7 +1007,9 @@ export class LiveSession extends EventEmitter{
         // The server needs the match ID before snapshot dispatch. Publish a coherent first state.
         this.setState({session,error:undefined,reconnect:undefined,phase:row.simulation_rate===0?'paused':'live',side:this.profile.controlled_side_id});}
       else this.reconcileDeckOrders(row);
-        this.contactHistory.observe(row);this.snapshot=row;this.recordSnapshot(row,newEvents);this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        this.contactHistory.observe(row);this.snapshot=row;this.state={...this.state,phase:row.simulation_rate===0?'paused':'live',capturedAt:Date.now(),side:this.profile.controlled_side_id};
+        // Record explicit side-wide bulletin rows before the raw snapshot so uncompacted replays index each bulletin with its own byte offset.
+        this.observeMissionBulletins(row);this.recordSnapshot(row,newEvents);
        if(this.opposing&&!this.opponentBrief){
          const intro=row.mission_reports?.find((r:Row)=>r.kind==='briefing');
          const briefing=intro?.text_chunks?.join('').trim();

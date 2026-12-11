@@ -467,6 +467,7 @@ namespace SeaPower
         public Unity.Entities.Entity Entity {get;}=new Unity.Entities.Entity(10);
         public IList _taskforceUnits=new ArrayList();
         public IList _taskforceWeapons=new ArrayList();
+        public IList _patrolZones=new ArrayList();
         public PlottingTable PlottingTable=new PlottingTable();
     }
     public sealed class PlottingTable
