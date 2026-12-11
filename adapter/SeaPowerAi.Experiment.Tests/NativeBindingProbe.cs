@@ -156,10 +156,13 @@ public static class NativeBindingProbe
             if (objType.GetMethod("Rebase",any,null,new[]{objType},null)==null) throw new MissingMethodException("ObjectBase","Rebase");
             if (objType.GetMethod("EngageAtWaypointPosition",any,null,new[]{objType,ammoParamsType},null)==null) throw new MissingMethodException("ObjectBase","EngageAtWaypointPosition");
             if (objType.GetField("_velocityInKnots",any)==null) throw new MissingFieldException("ObjectBase","_velocityInKnots");
+            if (objType.GetProperty("MaxForwardSpeedSubmergedInKnots",any)==null) throw new MissingMemberException("ObjectBase","MaxForwardSpeedSubmergedInKnots");
             if (orderType.GetMethod("setOrder",any,null,new[]{orderEnum,objType,geoType,typeof(bool)},null)==null) throw new MissingMethodException("Order","setOrder");
             if (subType.GetMethod("isBelowPeriscopeDepth",any,null,Type.EmptyTypes,null)==null) throw new MissingMethodException("Submarine","isBelowPeriscopeDepth");
             if (subType.GetProperty("IsSubmerged",any)==null) throw new MissingMemberException("Submarine","IsSubmerged");
             if (subParamsType.GetField("_periscopeDepth",any)==null) throw new MissingFieldException("SubmarineParameters","_periscopeDepth");
+            if (subParamsType.GetField("_surfaceCoefficient",any)==null) throw new MissingFieldException("SubmarineParameters","_surfaceCoefficient");
+            if (game.GetType("SeaPower.Helicopter",true)!.GetField("_maxSpeedSeaLevel",any)==null) throw new MissingFieldException("Helicopter","_maxSpeedSeaLevel");
             if (snorkelType.GetProperty("MaxForwardVelocity",any)==null) throw new MissingMemberException("SnorkelMastSystem","MaxForwardVelocity");
             if (game.GetType("SeaPower.Globals",true)!.GetField("_weaponLaunchAltitudeOffset",any)==null) throw new MissingFieldException("Globals","_weaponLaunchAltitudeOffset");
             if (game.GetType("SeaPower.TerrainUtils",true)!.GetMethod("GetHeightAt",any,null,new[]{geoType,typeof(bool),typeof(bool),typeof(bool)},null)==null) throw new MissingMethodException("TerrainUtils","GetHeightAt");

@@ -14,6 +14,7 @@ public static class PlatformControlChecks
         MultiUnit();
         FormationMovement();
         FittedControlsAcrossDomains();
+        SubmarineAndHelicopterSpeedLimits();
         RadarRolesAndRelativeWaypoint();
         WaypointSonobuoy();
         NativeFlightDeckQueueChecks.Run();
@@ -435,6 +436,57 @@ public static class PlatformControlChecks
             leader._userRoot.outConnections.Count==1 && ReferenceEquals(leaderRoute,leader._userRoot.outConnections[0]) &&
             sibling._userRoot.outConnections.Count==1 && ReferenceEquals(siblingRoute,sibling._userRoot.outConnections[0]),
             "stock return replaces only the addressed follower's route; leader and sibling retain their exact prior tasks");
+    }
+
+    private static void SubmarineAndHelicopterSpeedLimits()
+    {
+        var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+        var sub=new SeaPower.Submarine {SurfacedMaxSpeedKnots=14f,SubmergedMaxSpeedKnots=41f};
+        sub.SP._telegraphVelocities=new[]{-8f,0f,8f,16f,24f,32f,41f};
+        sub.SP._surfaceCoefficient=14f/41f;
+        sub.IsSubmerged.Value=true;
+        var helo=new SeaPower.Helicopter {BaseMaxSpeedOverride=0f,_maxSpeedSeaLevel=130f};
+        side._taskforceUnits.Add(sub);side._taskforceUnits.Add(helo);
+        var game=Assembly.GetExecutingAssembly();
+        var source=new NativePlayerObservationSource(game,"speed-limit-test",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());
+        var nav=new NativeSurfaceNavigation(game,source,requireExplicitSelection:true);
+        var engage=new NativeSurfaceEngagement(game,source);
+        var controls=new NativePlatformControls(game,source);
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"speed limit profile armed");
+        var broker=new SurfaceCommandBroker(nav,engage,controls:controls);long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var row=source.Capture(wall).Observation!;controls.ProjectCapabilities(row);nav.ProjectCapabilities(row);engage.ProjectCapabilities(row);
+            broker.Retain(row,wall);wall+=10;return row;
+        }
+        var submergedObs=Capture();
+        Check(submergedObs.OwnUnits[0].MaximumSpeedKnots==41 && submergedObs.OwnUnits[1].MaximumSpeedKnots==130,
+            "submerged submarine reports submerged max speed and helicopter reports _maxSpeedSeaLevel instead of 0");
+
+        var flankCmd=SurfaceCommandBrokerChecks.Command(submergedObs,"sub-flank");
+        flankCmd.ActorId=submergedObs.OwnUnits[0].ActorId;flankCmd.Kind=CommandKind.SetSpeed;flankCmd.Waypoints=null;
+        flankCmd.NavigationPolicy=NavigationPolicy.Unspecified;flankCmd.SpeedKnots=40;
+        Check(broker.Submit(ContractJson.Encode(flankCmd),wall-9).Stage==FeedbackStage.Queued && broker.ApplyNext(wall-8) &&
+            sub._telegraph==5 && sub.Speed.CommandSpeedInKnots==40f,
+            "submerged submarine accepts 40 kt speed command and selects Flank telegraph");
+
+        sub.IsSubmerged.Value=false;
+        var surfacedObs=Capture();
+        Check(surfacedObs.OwnUnits[0].MaximumSpeedKnots==14,"surfaced submarine reports surfaced max speed");
+        var surfFlank=SurfaceCommandBrokerChecks.Command(surfacedObs,"sub-surface-flank");
+        surfFlank.ActorId=surfacedObs.OwnUnits[0].ActorId;surfFlank.Kind=CommandKind.SetSpeed;surfFlank.Waypoints=null;
+        surfFlank.NavigationPolicy=NavigationPolicy.Unspecified;surfFlank.SpeedKnots=14;
+        Check(broker.Submit(ContractJson.Encode(surfFlank),wall-9).Stage==FeedbackStage.Queued && broker.ApplyNext(wall-8) &&
+            sub._telegraph==5 && sub.Speed.CommandSpeedInKnots==14f,
+            "surfaced submarine scales telegraph table by _surfaceCoefficient so 14 kt selects Flank telegraph");
+
+        var heloCmd=SurfaceCommandBrokerChecks.Command(surfacedObs,"helo-cruise");
+        heloCmd.ActorId=surfacedObs.OwnUnits[1].ActorId;heloCmd.Kind=CommandKind.SetSpeed;heloCmd.Waypoints=null;
+        heloCmd.NavigationPolicy=NavigationPolicy.Unspecified;heloCmd.SpeedKnots=110;
+        Check(broker.Submit(ContractJson.Encode(heloCmd),wall-9).Stage==FeedbackStage.Queued && broker.ApplyNext(wall-8) &&
+            helo.Speed.CommandSpeedInKnots==110f,
+            "helicopter accepts speed command up to _maxSpeedSeaLevel");
     }
 
     private static void FittedControlsAcrossDomains()
