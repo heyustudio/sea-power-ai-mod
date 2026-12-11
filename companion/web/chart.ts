@@ -179,11 +179,13 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const color=annotationColor(a);
     if(el.dataset.color!==color){el.dataset.color=color;el.style.color=color;}
     const hasArea=a.kind==='mission_area'&&(a.radiusNmi??0)>0||a.kind==='circle'&&(a.radiusNmi??0)>0||a.kind==='oval'||a.kind==='rectangle'||a.kind==='polygon'||a.kind==='patrol_zone';
+    const labelOnly=a.kind==='label';
     el.classList.toggle('annotation-completed',a.completed===true);
     el.classList.toggle('annotation-moving',a.moving===true);
     el.classList.toggle('annotation-patrol',a.kind==='patrol_zone');
     el.classList.toggle('annotation-area',hasArea);
-    el.classList.toggle('annotation-point',!hasArea);
+    el.classList.toggle('annotation-label-only',labelOnly);
+    el.classList.toggle('annotation-point',!hasArea&&!labelOnly);
     const pressed=String(isSelected);if(el.getAttribute('aria-pressed')!==pressed)el.setAttribute('aria-pressed',pressed);
     const description=annotationDescription(a);
     if(el.title!==description)el.title=description;

@@ -7,7 +7,7 @@ import {reportedReceipt} from '../shared/feed-display.ts';
 import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {filmStore} from '../shared/cinematic.ts';
 import {distanceNmi,validPoint,type Point} from './point-ref.ts';
-import {briefingTextBody,snapshotBriefing} from '../shared/mission-briefing.ts';
+import {briefingTextBody,snapshotBriefing,stripRichText} from '../shared/mission-briefing.ts';
 
 export type MissionEvent=Row & {kind:string;simulation_s:number};
 const objectiveStates=['active','completed','failed','cancelled'] as const;
@@ -350,7 +350,7 @@ export class MissionEvents {
       this.lastReports=reportList;
       for(const r of reportList){
         const key=reportKey(r);if(this.reports.has(key))continue;this.reports.add(key);
-        add({kind:'mission_report',simulation_s:at,report_kind:r.kind,time:r.time??null,text:r.text_chunks.join(''),truncated:r.truncated??false});
+        add({kind:'mission_report',simulation_s:at,report_kind:r.kind,time:r.time??null,text:stripRichText(r.text_chunks.join('')),truncated:r.truncated??false});
       }
     }
     if(same&&enabled){

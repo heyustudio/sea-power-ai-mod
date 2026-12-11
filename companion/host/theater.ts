@@ -45,6 +45,7 @@ import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,ro
 import {resolveProfile,taskRoles,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {simulationPausedMessage,type LiveSession} from './live.ts';
+import {stripRichText} from '../shared/mission-briefing.ts';
 
 import type {ChatLine,PromptPlacement} from '../shared/chat.ts';
 export type {ChatLine} from '../shared/chat.ts';
@@ -308,7 +309,7 @@ export function playerReport(snapshot:Row,motion?:(contact:Row)=>Row|undefined,i
   const annotations=mapAnnotations(snapshot.map_annotations);
   return {simulation_s:snapshot.simulation_s,simulation_rate:snapshot.simulation_rate,snapshot_sequence:snapshot.snapshot_sequence,
   objectives:snapshot.player_objectives?.entries?.map((e:Row)=>({objective_id:e.objective_id,name:e.text_chunks?.join(''),state:e.state,reported_state:reportedObjectiveState(e.state)})),
-  mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:r.text_chunks.join(''),time:r.time??null,truncated:r.truncated??false}))??null,
+  mission_reports:snapshot.mission_reports?.map((r:Row)=>({kind:r.kind,text:stripRichText(r.text_chunks.join('')),time:r.time??null,truncated:r.truncated??false}))??null,
   mission_areas:missionAreas(snapshot.mission_areas),
   ...(annotations?{map_annotations:annotations}:{}),
   own_units:snapshot.own_units.map((u:Row)=>projectPlayerUnit(u,includeDeckStores,deckSummaryOnly)),

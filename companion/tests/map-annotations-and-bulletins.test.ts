@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {indexTrace,snapshotAnnotations,snapshotPlot,type Coord,type MapAnnotation} from '../shared/replay.ts';
 import {isMissionBulletin,missionBulletin,missionFeedThread} from '../shared/chat.ts';
+import {snapshotBriefing,snapshotReports,stripRichText} from '../shared/mission-briefing.ts';
 import {activityCounts} from '../shared/feed-display.ts';
 import {collapseActivity} from '../web/chat-display.ts';
 import {annotationAnchor,annotationOverlays,trackOverlays} from '../web/track-overlays.ts';
@@ -239,4 +240,20 @@ test('Theater event-only reviewPrompt preserves full intel & opponent mission_re
   assert.equal(missionBulletin({event:'mission_report',text:'Contact',data:{report_kind:'intel'}})?.title,'Intel report');
   assert.equal(missionBulletin({event:'mission_report',text:'Orders',data:{report_kind:'briefing'}})?.title,'Briefing update');
   assert.equal(missionBulletin({event:'mission_report',text:'Notice',data:{report_kind:'message'}})?.title,'Mission message');
+});
+
+test('stripRichText cleans Unity TMP and Noesis XAML inline markup without eating plain angle brackets',()=>{
+  const raw='<size=24>Eastern Mediterranean - Blue Side</size>\n<b>DON\'T MESS WITH TEXAS</b>\n<color=DarkOrange>16 October 1981 / 0900Z</color><LineBreak/><LineBreak/><#ffaa00>Maintain altitude <2000 ft</color> and report <unknown> contacts.<br/>Use <Span Foreground="SandyBrown">caution</Span>.';
+  assert.equal(
+    stripRichText(raw),
+    "Eastern Mediterranean - Blue Side\nDON'T MESS WITH TEXAS\n16 October 1981 / 0900Z\n\nMaintain altitude <2000 ft and report <unknown> contacts.\nUse caution.",
+  );
+
+  // Also cleans snapshotReports, snapshotBriefing, and already-recorded mission_report bulletins.
+  const bulletin=missionBulletin({event:'mission_report',text:'<size=24>Header</size>\n\n<color=Red>Alert!</color>',data:{report_kind:'briefing'}});
+  assert.equal(bulletin?.text,'Header\n\nAlert!');
+  const reports=snapshotReports({mission_reports:[{kind:'message',text_chunks:['<size=18>Notice</size>\nBody']}],simulation_s:10});
+  assert.equal(reports[0].text,'Notice\nBody');
+  const brief=snapshotBriefing({mission_briefing:{known:true,scenario_description_chunks:['Line 1<LineBreak/><Span Foreground="Red">Line 2</Span>']}});
+  assert.equal(brief.description,'Line 1\nLine 2');
 });

@@ -1,5 +1,6 @@
 import type {Row} from './replay.ts';
 import type {TaskRole} from './settings.ts';
+import {stripRichText} from './mission-briefing.ts';
 
 export type MessageMode='queue'|'steer';
 export type PromptPlacement='queued'|'placed'|'not placed'|'superseded';
@@ -27,18 +28,18 @@ export function missionBulletin(row:Row):MissionBulletin|undefined{
     const kind=rawKind==='intel'?'intel':rawKind==='briefing'?'briefing':'message';
     const title=kind==='intel'?'Intel report':kind==='briefing'?'Briefing update':'Mission message';
     const reportTime=typeof (row.data?.time??row.time)==='string'&&String(row.data?.time??row.time).trim()?String(row.data?.time??row.time).trim():undefined;
-    const text=typeof row.text==='string'?row.text.trim():'';
+    const text=typeof row.text==='string'?stripRichText(row.text):'';
     if(!text)return;
     return {kind,title,reportTime,text,truncated:(row.data?.truncated??row.truncated)===true||undefined};
   }
   if(row.event==='mission_briefing_update'||row.kind==='mission_briefing_update'){
-    const text=typeof row.text==='string'?row.text.trim():'';
+    const text=typeof row.text==='string'?stripRichText(row.text):'';
     if(!text)return;
     return {kind:'briefing',title:'Briefing update',text};
   }
   if(row.event==='objective_changed'||row.kind==='objective_changed'){
     const state=String(row.data?.state??row.state??'unknown').toLowerCase();
-    const text=typeof row.text==='string'&&row.text.trim()?row.text.trim():typeof row.name==='string'?row.name.trim():'';
+    const text=typeof row.text==='string'&&row.text.trim()?stripRichText(row.text):typeof row.name==='string'?stripRichText(row.name):'';
     if(!text)return;
     return {kind:'objective',title:'Objective',badge:objectiveLabels[state]??state,text,objectiveState:state};
   }
