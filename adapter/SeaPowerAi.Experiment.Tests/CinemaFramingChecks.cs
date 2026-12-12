@@ -291,6 +291,23 @@ internal static class CinemaFramingChecks
         Check(CinemaFraming.Tracking("torpedo-chase",0,1).Distance<=1.7f&&CinemaFraming.TorpedoDepthScale(-20f)==1f&&
             CinemaFraming.TorpedoDepthScale(-140f)<.8f&&CinemaFraming.TorpedoDepthScale(-250f)>=.68f,
             "Torpedo chase stays close and tightens smoothly at deep underwater depths");
+        // Submarine repertoire stays length-scaled, vertically centered underwater, continuously drifting, and depth-clamped.
+        Check(CinemaFraming.SubmergedDepthScale(-30f)==1f&&CinemaFraming.SubmergedDepthScale(-150f)<.95f&&CinemaFraming.SubmergedDepthScale(-260f)==.82f,
+            "Submarine underwater range eases gently in deep water without collapsing shallow framing");
+        foreach(var move in new[]{"sub-bow","sub-stern","sub-quarter","sub-silhouette","torpedo-profile"}){
+            Check(CinemaFraming.UsesSubjectLength(move)&&CinemaFraming.IsFollowComposition(move),$"{move} uses subject-length Follow framing");
+            for(int take=0;take<CinemaFraming.MotionVariants;take++){
+                var start=CinemaFraming.Tracking(move,0,1,take);var mid=CinemaFraming.Tracking(move,12,1,take);var late=CinemaFraming.Tracking(move,18,1,take);
+                var pan=CinemaFraming.ScreenPan(move,8,1,take);
+                Check(Math.Abs(pan.Y)<=.02f&&Math.Abs(pan.X)<=.09f,$"{move} stays vertically centered instead of dropping into bottom-edge sky headroom");
+                if(move!="torpedo-profile")Check(mid.Yaw!=late.Yaw,$"{move} continues gently past 10s instead of freezing mid-hold");
+            }
+        }
+        Check(CinemaFraming.Tracking("sub-bow",0,1,0).Yaw>130&&CinemaFraming.Tracking("sub-bow",0,1,0).Pitch<0&&
+            CinemaFraming.Tracking("sub-stern",0,1,0).Yaw<30&&
+            CinemaFraming.Tracking("sub-quarter",0,1,0).Pitch>15&&CinemaFraming.Tracking("sub-quarter",0,1,2).Pitch<0&&
+            CinemaFraming.Lens.For("sub-quarter").At(0)>=50&&CinemaFraming.Lens.For("torpedo-profile").Stabilized,
+            "Submarine angles span looming low bow, tight astern propeller, elevated/low full-hull quarters, and stabilized torpedo wake profile");
         Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

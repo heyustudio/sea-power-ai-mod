@@ -62,7 +62,7 @@ function draw(){const s=scene(),f=sample(s,time),c=f.cut;const list=f.actors.map
     const prior=auto&&c?.reason==='weapon-outcome'?s.cuts[s.cuts.indexOf(c)-1]:undefined;
     const flight=planted?c:prior&&prior.subject===id&&prior.move!=='weapon-lookback'&&(prior.reason==='weapon-follow'||prior.reason==='weapon-lock')?prior:undefined;
     const preview=stage.draw(s,f,target,initial.actor,move,auto?c?.direction??1:manualSide,age,eyeStart,initial.rate,initial.actor.knots??0,partnerId,trims(),keys,flight,auto?c?.formation:undefined);
-    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':preview.move==='fly-by'?'fixed eye · aircraft centered':preview.move==='air-maneuver'?'off-center rear chase':preview.move==='air-wide'?['wide rear quarter','wide beam','high aft quarter','wide front quarter'][keys.path]:preview.move==='air-portrait'?['low centered','shallow side','rear quarter','high front quarter'][keys.path]:['L→R','R→L','fore→aft','aft→fore'][keys.path];
+    const path=preview.move==='weapon-chase'?`action loop ${keys.path+1}`:preview.move==='weapon-chase-tele'?'rear-quarter drift':preview.move==='aftermath'?'hold':preview.move==='fly-by'?'fixed eye · aircraft centered':preview.move==='air-maneuver'?'off-center rear chase':preview.move==='air-wide'?['wide rear quarter','wide beam','high aft quarter','wide front quarter'][keys.path]:preview.move==='air-portrait'?['low centered','shallow side','rear quarter','high front quarter'][keys.path]:preview.move==='sub-quarter'?['high bow quarter','high aft quarter','low sweeping bow','high sail dive'][keys.path]:preview.move==='sub-bow'?'low front quarter':preview.move==='sub-stern'?'astern propeller':preview.move==='torpedo-profile'?'torpedo wake profile':['L→R','R→L','fore→aft','aft→fore'][keys.path];
     const hit=auto?c?.impact:undefined;
     const crossing=preview.mounted?'\nAirframe locked · bank and pitch estimated from the plot':hit&&time>=hit.fromTime?`\n${time<hit.at?'Reconstructed final approach':'Recorded hit · approximate marker'} · ${hit.target.label} (last reported pose)`:
       auto&&c?.dropStart&&time<c.dropStart.at?'\nRelease reconstructed from the recorded aircraft pose':'';
@@ -87,7 +87,7 @@ async function init(){try{const curves:Curves=await (await fetch('/curves.json')
       await review(Number(query.get('t'))||0);
       const move=query.get('move');if(reel&&move&&Object.hasOwn(curves.lenses,move)){
         const f=sample(scene(),time),id=query.get('actor');
-        const actor=f.actors.find(a=>a.id===id)??f.actors.find(a=>a.id===f.cut?.subject&&a.domain==='aircraft')??f.actors.find(a=>a.domain==='aircraft');
+        const actor=f.actors.find(a=>a.id===id)??f.actors.find(a=>a.id===f.cut?.subject)??f.actors[0];
         if(actor){draw();audition();manualStart=time;sel('actor').value=actor.id;sel('move').value=move;sel('partner').value=query.get('partner')??'';
           const take=query.get('take');if(take&&/^[1-4]$/.test(take))sel('take').value=take;}}
     }

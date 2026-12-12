@@ -31,7 +31,7 @@ public static class CinemaFraming
         return ((side<0?-1:1)*(32+16*drift),9+4*drift,1.52f+.42f*drift);
     }
     public static (float Yaw,float Pitch,float Distance) WideEye(int side)=>((side<0?-1:1)*105f,17f,2.8f);
-    public static (float Yaw,float Pitch,float Distance) SubWideEye(int side)=>((side<0?-1:1)*128f,6f,SubmergedRangeLengths);
+    public static (float Yaw,float Pitch,float Distance) SubWideEye(int side)=>((side<0?-1:1)*135f,4f,1.05f);
 
     // Ship-local offsets in hull lengths, camera planted once; only the point of interest moves.
     // Positive direction means looking to starboard (observer on the port side), like Follow yaw.
@@ -75,6 +75,8 @@ public static class CinemaFraming
     }
     // Pull deep underwater torpedo chases closer so murky deep-water fog doesn't swallow the silhouette.
     public static float TorpedoDepthScale(float heightM)=>heightM>=-40?1f:Clamp(1f-(Math.Min(160,-heightM)-40f)/120f*.32f,.68f,1f);
+    // Keep shallow submarines far enough to frame the full hull while gently tightening in deep murky water.
+    public static float SubmergedDepthScale(float heightM)=>heightM>=-40?1f:Clamp(1f-(Math.Min(220,-heightM)-40f)/180f*.18f,.82f,1f);
     public static float EvasionLead(float seconds)=>.28f*(1-Ease(seconds/2.5f));
     public const float ShipFormationFov=18,ShipLineFov=6,FlightQuarterFov=7;
     public static bool IsLaunchDetail(string move)=>move is "launch-quarter" or "launch-close";
@@ -85,8 +87,9 @@ public static class CinemaFraming
     }
     public static bool IsDeckFollow(string move)=>move is "departure-right" or "departure-quarter" or "landing-deck";
     public static bool IsRunwayChase(string move)=>move is "departure-right" or "air-landing";
+    public static bool IsSubFollow(string move)=>move is "sub-bow" or "sub-stern" or "sub-quarter" or "sub-silhouette";
     public static bool IsWeaponChase(string move)=>move is "weapon-chase" or "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase";
-    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||IsAirFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
+    public static bool UsesSubjectLength(string move)=>IsStablePlatform(move)||IsDeckFollow(move)||IsAirFollow(move)||IsSubFollow(move)||move is "weapon-chase-tele" or "weapon-chase-reveal" or "torpedo-chase" or "torpedo-profile" or "weapon-lookback" or "helo-lift" or "firing-quarter" or "release-oblique" or "bomb-glide";
     public static bool HoldsBearing(string move)=>IsDeckFollow(move)||move is "overhead" or "underside" or "bomb-glide";
     public static float Bearing(string move,float atCut,float current)=>HoldsBearing(move)?atCut:current;
     public static float CantLimit(string move)=>HoldsBearing(move)?0:move is "wingman" or "tracking" or "trail"?.60f:.25f;
@@ -113,6 +116,7 @@ public static class CinemaFraming
             return (sign*ActionPanX*(float)Math.Cos(phase),ActionPanY*(float)Math.Sin(phase),0,0);}
         if(move is "weapon-chase-tele" or "weapon-chase-reveal")return (sign*.025f,-.045f,0,0);
         if(move=="torpedo-chase")return (sign*.055f,-.035f,0,0);
+        if(move=="torpedo-profile")return (sign*.05f,0,0,0);
         if(move=="weapon-lookback")return (sign*.09f,-.075f,0,0);
         if(move=="helo-lift")return (sign*.04f,.075f,0,0);
         if(move=="firing-quarter")return (sign*.12f,-.065f,.22f,0);
@@ -126,7 +130,12 @@ public static class CinemaFraming
         if(move=="air-evasion")return (sign*.11f,-.035f,.12f,0);
         if(move=="air-portrait")return (sign*(path==0?.015f+.01f*sweep:.063f+.023f*sweep),-.03f+.018f*(1-sweep*sweep),path==0?0:.04f,0);
         if(IsRefuel(move))return (sign*.02f*sweep,-.018f,0,0);
-        if(IsLightShot(move))return (sign*.055f,-.025f,0,0);
+        // Underwater submarine shots stay centered vertically instead of using surface-horizon sky headroom.
+        if(move=="sub-bow")return (sign*(.03f+.025f*sweep),.01f,.08f,sign*.22f*(.7f+.3f*sweep));
+        if(move=="sub-stern")return (sign*(.035f+.02f*sweep),.005f,-.10f,sign*.22f*(.7f+.3f*sweep));
+        if(move=="sub-quarter")return (sign*(.04f*sweep),0,0,sign*.20f*(.7f+.3f*sweep));
+        if(move=="sub-silhouette")return (sign*(.03f+.015f*sweep),0,0,0);
+        if(move=="backlit")return (sign*.055f,-.025f,0,0);
         float scale=move switch{"weapon-pass"=>.27f,"approach-left"=>.45f,"overhead" or "underside"=>.15f,"pair"=>.28f,"pass"=>.20f,"hull-close" or "deck-rake"=>.31f,"sail-by" or "wide"=>.42f,"bow-escort" or "wingman"=>.53f,"waterline" or "push"=>.70f,_=>1f};
         // Keep a little headroom even while crossing screen centre. Tilt the track diagonally
         // and give the horizon a small, slowly changing cant (degrees), not a roll oscillation.
@@ -146,7 +155,7 @@ public static class CinemaFraming
     public const float ActionPanX=.17f,ActionPanY=.11f;
     public const float ChaseWaterClearanceM=2;
     public const float UnderwaterEyeClearanceM=.45f;
-    public const float SubmergedMaxRangeM=75,SubmergedRangeLengths=.85f;
+    public const float SubmergedMaxRangeM=95,SubmergedRangeLengths=1.10f;
     public const float TorpedoLead=.22f;
     public static bool TryUnderwaterHeight(float desired,float seabed,float clearance,out float height){
         height=desired;
@@ -242,10 +251,28 @@ public static class CinemaFraming
         if(move is "weapon-chase-tele" or "weapon-chase-reveal")return ((side<0?-1:1)*(18f+6f*Ease(seconds/9)),4f,3.6f);
         if(move=="weapon-chase")return (0,0,1.35f); // ChaseEye sets angles from the actual viewport and take.
         if(move=="torpedo-chase")return ((side<0?-1:1)*12f,3f,1.65f);
+        if(move=="torpedo-profile"){
+            int cut=take&3;float s=side<0?-1:1,ease=Ease(seconds/9);
+            return (s*(68+4*cut+14*ease),-2f+2f*cut,2.1f+.12f*cut);}
         if(IsStablePlatform(move))return Platform(move=="bow-escort",seconds,side<0?-1:1,take);
         if(IsRefuel(move)){bool aft=move=="refuel-aft";float slide=Ease(seconds/15);
             return (side*((aft?25:78)+4*(take&3)+5*slide),(aft?12:8)+2*(take&3)+slide,aft?2.7f:2.1f);}
-        if(move=="sub-silhouette")return (side*(8+2*(take&3)),-19f,1.8f);
+        if(IsSubFollow(move)){
+            int cut=take&3;float s=side<0?-1:1,ease=Ease(seconds/18);
+            (float yaw,float pitch,float dist) subPose=move switch{
+                "sub-silhouette"=>(s*(12+3*cut+14*ease),-18f,1.02f),
+                "sub-bow"=>(s*(152-4*cut-18*ease),-9f+2f*cut,.95f),
+                "sub-stern"=>(s*(18+3*cut+10*ease),-4f+2.5f*cut,.90f),
+                _=>cut switch{ // sub-quarter: four distinct full-hull and diving perspectives
+                    0=>(s*(138-18*ease),22+4*ease,1.05f),
+                    1=>(s*(48+20*ease),18+4*ease,1.08f),
+                    2=>(s*(118+22*ease),-11+2*ease,1.02f),
+                    _=>(s*(148-16*ease),28-4*ease,1.04f)
+                }
+            };
+            var subOffset=FollowOffset(move,seconds,side,take);
+            return (subPose.yaw+subOffset.Yaw,subPose.pitch+subOffset.Pitch,subPose.dist*subOffset.Range);
+        }
         if(move=="backlit")return (side*(27+6*(take&3)),2.3f+.5f*(take&3),2.4f);
         if(move=="weapon-lookback")return (side*(9+2*(take&3)+2*Ease(seconds/4)),0,2.6f+.18f*(take&3));
         if(move=="helo-lift")return (side*(165-4*(take&3)-3*Ease(seconds/6)),8+1.2f*(take&3),3.25f+.12f*(take&3));
@@ -338,7 +365,8 @@ public static class CinemaFraming
             "hull-close"=>new Lens(42,25,.8f,5), "deck-rake"=>new Lens(28,28),
             "wake"=>new Lens(46,66,1,8), "wide"=>new Lens(60,60), "pair"=>new Lens(58,58),
             "refuel-quarter"=>new Lens(32,32,stabilized:true),"refuel-aft"=>new Lens(39,39,stabilized:true),
-            "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(44,44),"sub-launch"=>new Lens(42,42),"wreck"=>new Lens(38,38),
+            "backlit"=>new Lens(29,29),"sub-silhouette"=>new Lens(48,48),"sub-launch"=>new Lens(42,42),
+            "sub-bow"=>new Lens(44,44),"sub-stern"=>new Lens(42,42),"sub-quarter"=>new Lens(52,52),"wreck"=>new Lens(38,38),
             "launch-close"=>new Lens(44,44),"launch-quarter"=>new Lens(39,39),"weapon-lookback"=>new Lens(37,37,stabilized:true),"helo-lift"=>new Lens(22,22,stabilized:true),
             "firing-quarter"=>new Lens(22,22,stabilized:true),"release-oblique"=>new Lens(32,32),"bomb-glide"=>new Lens(46,46,stabilized:true),"outcome-wide"=>new Lens(46,46),
             "bow"=>new Lens(50,35,1,7),
@@ -347,7 +375,7 @@ public static class CinemaFraming
             "tracking"=>new Lens(34,34), "trail"=>new Lens(38,46,2,7), "weapon-profile"=>new Lens(36,36),
             "weapon-chase-tele"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "weapon-chase"=>new Lens(ActionChaseFov,ActionChaseFov,stabilized:true), "weapon-pass"=>new Lens(42,32,2,5),
             "weapon-chase-reveal"=>new Lens(TelephotoFov,ActionChaseFov,.8f,2,stabilized:true),
-            "torpedo-chase"=>new Lens(46,46,stabilized:true),
+            "torpedo-chase"=>new Lens(46,46,stabilized:true),"torpedo-profile"=>new Lens(40,40,stabilized:true),
             "departure-right"=>new Lens(28,28,stabilized:true), "departure-quarter" or "landing-deck"=>new Lens(TelephotoFov,TelephotoFov,stabilized:true), "approach-left"=>new Lens(18,18,stabilized:true),
             "launch-wide"=>new Lens(53,61,.5f,4), "push"=>new Lens(52,34,1,7),
             "aftermath"=>new Lens(48,58,2,7), "waterline"=>new Lens(42,42), _=>new Lens(46,46)
