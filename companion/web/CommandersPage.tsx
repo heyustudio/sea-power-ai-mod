@@ -1,7 +1,7 @@
 import {batch,createEffect,createResource,createSignal,For,onCleanup,onMount,Show,untrack} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, HistoryIcon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sideName,sides,taskRoles,validSettings,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sameStoredSettings,sideName,sides,taskRoles,validBaseProfile,validSettings,validSpecialtyProfile,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
 import {builtInPresetForProfile,builtInPresets,defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
@@ -127,7 +127,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     const preset=builtInPreset();
     return !!preset&&!sameRoleInstructions(roleInstructions(draft().settings),preset.instructions);
   };
-  const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameSettings(p.settings,draft().settings);};
+  const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameStoredSettings(p.settings,draft().settings);};
   let timer:ReturnType<typeof setTimeout>|undefined,writing:Promise<boolean>|undefined;
   function schedule(){clearTimeout(timer);setMessage('Editing…');timer=setTimeout(()=>void flush(),500);}
   onCleanup(()=>clearTimeout(timer));
@@ -208,7 +208,12 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   function setSingleCommander(enabled:boolean){
     setDraft(p=>{
       const {singleCommander:_,...rest}=p.settings;
-      return {...p,settings:enabled?{...rest,singleCommander:true}:rest};
+      if(!enabled)return {...p,settings:rest};
+      const saved=base()?.settings;
+      const fleet=validBaseProfile(rest.fleet)?rest.fleet:(saved?.fleet??defaults.fleet);
+      const strike=validSpecialtyProfile(rest.strike)?rest.strike:(saved?.strike??defaults.strike);
+      const submarine=validSpecialtyProfile(rest.submarine)?rest.submarine:(saved?.submarine??defaults.submarine);
+      return {...p,settings:{...rest,fleet,strike,submarine,singleCommander:true}};
     });schedule();
   }
   async function assign(side:CommanderSide){

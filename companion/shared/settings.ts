@@ -94,6 +94,9 @@ function sameProfile(a:SpecialtyProfile,b:SpecialtyProfile){
 export function sameSettings(a:MatchSettings,b:MatchSettings){
   return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
 }
+export function sameStoredSettings(a:Settings,b:Settings){
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&roles.every(role=>sameProfile(a[role],b[role]));
+}
 
 type LegacyRole=Pick<Profile,'model'|'effort'>&Partial<Profile>;
 type LegacySettings={theater:LegacyRole;subagents:LegacyRole};
@@ -116,7 +119,7 @@ export function normalizeSavedSettings(saved:SavedSettings):Settings{
   const fleet=normalizeProfile(saved.subagents,defaults.fleet.reviewIntervalSeconds);
   return {theater,fleet,strike:{inheritFleet:true,instructions:fleet.instructions},submarine:{inheritFleet:true,instructions:fleet.instructions},...single};
 }
-function validBaseProfile(p:unknown):p is Profile{
+export function validBaseProfile(p:unknown):p is Profile{
   if(!p||typeof p!=='object'||Array.isArray(p))return false;
   const record=p as Record<string,unknown>;
   // Older profiles may still include the retired context preference.
@@ -127,7 +130,7 @@ function validBaseProfile(p:unknown):p is Profile{
     &&(record.maxOutputTokens===undefined||Number.isSafeInteger(record.maxOutputTokens)&&(record.maxOutputTokens as number)>=minTurnOutputTokens)
     &&(record.toolSchema===undefined||record.toolSchema==='original'||record.toolSchema==='typed');
 }
-function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
+export function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
   if(!p||typeof p!=='object'||Array.isArray(p))return false;
   const record=p as Record<string,unknown>;
   if(record.inheritFleet===true){
