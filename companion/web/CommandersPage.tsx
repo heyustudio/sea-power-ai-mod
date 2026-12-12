@@ -85,7 +85,7 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
     <Show when={model()?.maxOutputTokens||model()?.toolSchema||props.onSingleCommander}>
       <details class="profile-advanced"><summary>Advanced</summary><div class="profile-fields">
         <Show when={props.onSingleCommander}>{toggle=><label class="advanced-toggle"><span>Single commander</span>
-          <span class="toggle-control"><input type="checkbox" checked={props.singleCommander===true} onChange={e=>toggle()(e.currentTarget.checked)}/>Theater commands every unit and flight deck directly without task commanders or analysis workers (recommended for local LLMs).</span>
+          <span class="toggle-control"><input type="checkbox" checked={props.singleCommander===true} onChange={e=>toggle()(e.currentTarget.checked)}/>Theater commands every unit (recommended for local LLMs)</span>
         </label>}</Show>
         <Show when={model()?.maxOutputTokens}>{max=><label>Max output tokens<input type="number" min={minTurnOutputTokens} max={max()} step="1"
           title="Cap each model response during a turn. Leave blank to use the model limit."
