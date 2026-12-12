@@ -1133,7 +1133,7 @@ button.map-annotation[aria-pressed="true"]{
 .session-controls{margin-top:.55rem;gap:.45rem .6rem;flex-wrap:wrap}
 .session-controls>p{margin:0;color:var(--plate-muted);font-weight:600;font-size:.84rem}
 
-/* Side Switcher (Player AI / Opponent AI) */
+/* Side Switcher (Player / Opponent) */
 .side-tabs{
   display:flex;flex:none;align-items:center;margin-inline-start:auto;gap:2px;padding:2px;
   background:#080b0e;border:1px solid #151b21;border-radius:var(--r-well);box-shadow:var(--bevel-well);
