@@ -31,7 +31,7 @@ import {electronicWarfare} from '../shared/electronic-warfare.ts';
 import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
 import {requestDeadlineMs,retryAfterDelayMs,streamAwareDeadline,withModelDeadline} from './model-deadline.ts';
-import {endpointTotalSlots,isEndpointProvider} from './endpoint-providers.ts';
+import {endpointTotalSlots} from './endpoint-providers.ts';
 import {sanitizeAssistantText,sanitizeHistoryMessages} from './assistant-sanitize.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
@@ -355,26 +355,20 @@ function availableActions(u:Row,r:Row){
     [native?.includes('cease_fire'),'cease_fire'],[leader&&native?.includes('formation_cease_fire'),'formation_cease_fire'],
   ].filter(([available])=>available).map(([,name])=>name as string);
 }
-const endpointWorkingWindowCap=65_536;
-export function workingCompaction(window:number,provider?:string,totalSlots?:number){
-  const baseReserve=Math.min(16384,Math.floor(window/8));
-  if(isEndpointProvider(provider)){
-    const effective=Math.min(window,endpointWorkingWindowCap);
-    const keepRecent=Math.min(16384,Math.floor(effective/4));
-    const targetTrigger=Math.floor(effective*0.8);
-    if(totalSlots===1){
-      // Single-slot local servers contend on slot 0 during concurrent background compaction; compact cleanly between turns instead.
-      return {reserveTokens:Math.max(baseReserve,window-targetTrigger),backgroundTokens:0,keepRecentTokens:keepRecent};
-    }
-    const reserve=Math.max(baseReserve,window-effective);
-    return {reserveTokens:reserve,backgroundTokens:Math.max(0,window-reserve-targetTrigger),keepRecentTokens:keepRecent};
+export function workingCompaction(window:number,totalSlots?:number){
+  const reserve=Math.min(16384,Math.floor(window/8));
+  const threshold=Math.floor(window*0.8);
+  const keepRecent=Math.min(32000,Math.floor(window/4));
+  if(totalSlots===1){
+    // Single-slot local servers contend on slot 0 during concurrent background compaction; compact cleanly between turns instead.
+    return {reserveTokens:Math.max(reserve,window-threshold),backgroundTokens:0,keepRecentTokens:keepRecent};
   }
-  return {reserveTokens:baseReserve,backgroundTokens:window-baseReserve-Math.floor(window*0.8),keepRecentTokens:Math.min(32000,Math.floor(window/4))};
+  return {reserveTokens:reserve,backgroundTokens:window-reserve-threshold,keepRecentTokens:keepRecent};
 }
 export function roleAgent(settings:Settings,role:Role,window:number,instructions:string,totalSlots?:number):AgentChange{
   const p=resolveProfile(settings,role);
   return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:workingCompaction(window,p.provider,totalSlots)};
+    compaction:workingCompaction(window,totalSlots)};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;

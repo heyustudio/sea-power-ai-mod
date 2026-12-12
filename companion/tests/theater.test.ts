@@ -316,11 +316,10 @@ test('all commander roles start background compaction at 80% of the model window
       });
     }
   }
-  // Custom LAN/local endpoints cap working context at 64k and disable concurrent background compaction on 1-slot servers.
-  const endpoint='endpoint-0123456789abcdef01234567';
-  assert.deepEqual(workingCompaction(131_072,endpoint,2),{reserveTokens:65_536,backgroundTokens:13_108,keepRecentTokens:16_384});
-  assert.deepEqual(workingCompaction(131_072,endpoint,1),{reserveTokens:78_644,backgroundTokens:0,keepRecentTokens:16_384});
-  assert.deepEqual(workingCompaction(16_384,endpoint,2),{reserveTokens:2_048,backgroundTokens:1_229,keepRecentTokens:4_096});
+  // Multi-slot/cloud endpoints follow the same 80% rule; 1-slot local servers serialize blocking compaction at 80% between turns.
+  assert.deepEqual(workingCompaction(131_072,2),{reserveTokens:16_384,backgroundTokens:9_831,keepRecentTokens:32_000});
+  assert.deepEqual(workingCompaction(131_072,1),{reserveTokens:26_215,backgroundTokens:0,keepRecentTokens:32_000});
+  assert.deepEqual(workingCompaction(16_384,2),{reserveTokens:2_048,backgroundTokens:1_229,keepRecentTokens:4_096});
 });
 
 test('model default explicitly clears a previously saved reasoning effort',()=>{
