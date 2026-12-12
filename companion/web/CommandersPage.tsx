@@ -1,7 +1,7 @@
 import {batch,createEffect,createResource,createSignal,For,onCleanup,onMount,Show,untrack} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, HistoryIcon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sideName,sides,taskRoles,validSettings,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sameStoredSettings,sideName,sides,taskRoles,validBaseProfile,validSettings,validSpecialtyProfile,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
 import {builtInPresetForProfile,builtInPresets,defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
@@ -12,7 +12,6 @@ import {ProviderBrand} from './ProviderBrand.tsx';
 import {CommanderIcon} from './CommanderIcon.tsx';
 import {commanderRequest} from './commander-request.ts';
 
-const development=import.meta.env.MODE==='development';
 type Assignments={library:Library;current:Partial<Record<CommanderSide,MatchSettings>>;warning?:string};
 const interval=(s:number)=>s>=60?(s%60===0?`${s/60} min`:`${formatReviewMinutes(s)} min`):`${s} sec`;
 const schemaLabel:Record<ToolSchemaMode,string>={original:'Original',typed:'Typed enums and constants'};
@@ -29,7 +28,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
     const cadence=()=>interval(profile().reviewIntervalSeconds);
     const provider=()=>props.providers.find(p=>p.id===profile().provider);
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
-    const status=()=>development&&role!=='theater'&&props.settings.singleCommander?'Off in Single Commander':
+    const status=()=>role!=='theater'&&props.settings.singleCommander?'Off in Single Commander':
       isSpecialtyRole(role)&&isInheritedProfile(props.settings[role])?'Same as Fleet':undefined;
     return <div><dt><CommanderIcon role={role}/>{roleName[role]}</dt>
       <Show when={status()} fallback={<>
@@ -44,7 +43,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
   }}</For></dl>;
 }
 
-function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean}){
+function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
   const provider=()=>props.providers.find(p=>p.id===props.value.provider),model=()=>provider()?.models.find(m=>m.id===props.value.model);
   const [minutesText,setMinutesText]=createSignal(formatReviewMinutes(props.value.reviewIntervalSeconds));
   createEffect(()=>{
@@ -83,8 +82,11 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
         const seconds=props.value.reviewIntervalSeconds;
         if(seconds>0)setMinutesText(formatReviewMinutes(seconds));
       }}/></label>
-    <Show when={model()?.maxOutputTokens||model()?.toolSchema}>
+    <Show when={model()?.maxOutputTokens||model()?.toolSchema||props.onSingleCommander}>
       <details class="profile-advanced"><summary>Advanced</summary><div class="profile-fields">
+        <Show when={props.onSingleCommander}>{toggle=><label class="advanced-toggle"><span>Single commander</span>
+          <span class="toggle-control"><input type="checkbox" checked={props.singleCommander===true} onChange={e=>toggle()(e.currentTarget.checked)}/>Theater commands every unit and flight deck directly without task commanders or analysis workers (recommended for local LLMs).</span>
+        </label>}</Show>
         <Show when={model()?.maxOutputTokens}>{max=><label>Max output tokens<input type="number" min={minTurnOutputTokens} max={max()} step="1"
           title="Cap each model response during a turn. Leave blank to use the model limit."
           placeholder={`Auto (${max().toLocaleString()})`} value={props.value.maxOutputTokens??''}
@@ -101,9 +103,9 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
   </fieldset>;
 }
 
-function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean}){
+function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
   return <div class="role-columns">
-    <ModelFields value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit}/>
+    <ModelFields value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} singleCommander={props.singleCommander} onSingleCommander={props.onSingleCommander}/>
     <textarea class="role-instructions" aria-label={`${roleName[props.role]} additional instructions`} placeholder={`Additional ${roleName[props.role].toLowerCase()} instructions`} rows={4} maxLength={4000} value={props.value.instructions} onInput={e=>props.change({instructions:e.currentTarget.value})}/>
   </div>;
 }
@@ -125,7 +127,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     const preset=builtInPreset();
     return !!preset&&!sameRoleInstructions(roleInstructions(draft().settings),preset.instructions);
   };
-  const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameSettings(p.settings,draft().settings);};
+  const dirty=()=>{const p=base();return !p||p.name!==draft().name||!sameStoredSettings(p.settings,draft().settings);};
   let timer:ReturnType<typeof setTimeout>|undefined,writing:Promise<boolean>|undefined;
   function schedule(){clearTimeout(timer);setMessage('Editing…');timer=setTimeout(()=>void flush(),500);}
   onCleanup(()=>clearTimeout(timer));
@@ -203,6 +205,17 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
       return {...p,settings:{...p.settings,[role]:next}};
     });schedule();
   }
+  function setSingleCommander(enabled:boolean){
+    setDraft(p=>{
+      const {singleCommander:_,...rest}=p.settings;
+      if(!enabled)return {...p,settings:rest};
+      const saved=base()?.settings;
+      const fleet=validBaseProfile(rest.fleet)?rest.fleet:(saved?.fleet??defaults.fleet);
+      const strike=validSpecialtyProfile(rest.strike)?rest.strike:(saved?.strike??defaults.strike);
+      const submarine=validSpecialtyProfile(rest.submarine)?rest.submarine:(saved?.submarine??defaults.submarine);
+      return {...p,settings:{...rest,fleet,strike,submarine,singleCommander:true}};
+    });schedule();
+  }
   async function assign(side:CommanderSide){
     if(busy()||!await flush())return;
     const p=draft();
@@ -245,24 +258,27 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
        <Show when={sides.every(s=>props.library.assigned[s]===draft().id)}><small>Both sides use this profile. Duplicate it to change just one.</small></Show>
       <section class="profile-role" aria-labelledby="profile-role-theater">
         <h3 id="profile-role-theater"><CommanderIcon role="theater"/>Theater Commander</h3>
-        <p>{roleDescription.theater}</p>
-        <RoleFields role="theater" value={draft().settings.theater} providers={props.providers} change={update=>change('theater',update)} addProviders={()=>setAddingProviders(true)}/>
+        <p>{draft().settings.singleCommander?'Commands every unit and flight deck on the side directly without task commanders or analysis workers.':roleDescription.theater}</p>
+        <RoleFields role="theater" value={draft().settings.theater} providers={props.providers} change={update=>change('theater',update)} addProviders={()=>setAddingProviders(true)}
+          singleCommander={draft().settings.singleCommander===true} onSingleCommander={setSingleCommander}/>
       </section>
       <section class="profile-role" aria-label="Task commanders">
-        <div class="section-tabs task-role-tabs" role="group" aria-label="Task commander specialty">
-          <For each={taskRoles}>{r=><button type="button" aria-pressed={activeTask()===r} classList={{'tab-error':roleUnavailable(r)}} onClick={()=>setActiveTask(r)}>
-            <CommanderIcon role={r}/>{roleName[r]}
-          </button>}</For>
-        </div>
-        <div class="task-role-heading">
-          <h3><CommanderIcon role={activeTask()}/>{`${roleName[activeTask()]} Commander`}</h3>
-          <Show when={activeSpecialty()}>{role=><label class="inherit-toggle">
-            <input type="checkbox" checked={taskInherits()} onChange={e=>setInherit(role(),e.currentTarget.checked)}/>Use Fleet model &amp; review interval
-          </label>}</Show>
-        </div>
-        <p>{roleDescription[activeTask()]}</p>
-        <RoleFields role={activeTask()} value={resolveProfile(draft().settings,activeTask())} inherit={taskInherits()}
-          providers={props.providers} change={update=>change(activeTask(),update)} addProviders={()=>setAddingProviders(true)}/>
+        <Show when={!draft().settings.singleCommander} fallback={<p class="single-commander-note">Task commanders are off while Single commander is enabled on Theater. Saved Fleet, Strike, and Submarine settings are kept if you turn it off.</p>}>
+          <div class="section-tabs task-role-tabs" role="group" aria-label="Task commander specialty">
+            <For each={taskRoles}>{r=><button type="button" aria-pressed={activeTask()===r} classList={{'tab-error':roleUnavailable(r)}} onClick={()=>setActiveTask(r)}>
+              <CommanderIcon role={r}/>{roleName[r]}
+            </button>}</For>
+          </div>
+          <div class="task-role-heading">
+            <h3><CommanderIcon role={activeTask()}/>{`${roleName[activeTask()]} Commander`}</h3>
+            <Show when={activeSpecialty()}>{role=><label class="inherit-toggle">
+              <input type="checkbox" checked={taskInherits()} onChange={e=>setInherit(role(),e.currentTarget.checked)}/>Use Fleet model &amp; review interval
+            </label>}</Show>
+          </div>
+          <p>{roleDescription[activeTask()]}</p>
+          <RoleFields role={activeTask()} value={resolveProfile(draft().settings,activeTask())} inherit={taskInherits()}
+            providers={props.providers} change={update=>change(activeTask(),update)} addProviders={()=>setAddingProviders(true)}/>
+        </Show>
       </section>
     </fieldset></form></div>
     <footer class="profile-footer"><Show when={message()}><span role="status">{message()}</span></Show>
@@ -273,7 +289,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   </ModalDialog>;
 }
 
-export function CommandersPage(props:{sessions:string;singleCommander?:boolean;beforeLeave?:BeforeLeave}){
+export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave}){
   const [teams,{mutate,refetch}]=createResource(()=>props.sessions,()=>commanderRequest<Assignments>('commanders'));
   const [providers,{refetch:reloadProviders}]=createResource(()=>commanderRequest<ProviderChoice[]>('providers'));
   const [panel,setPanel]=createSignal<CommanderSide|'library'|'providers'|undefined>(location.hash==='#providers'?'providers':location.hash==='#profiles'?'library':undefined),[message,setMessage]=createSignal(''),[saving,setSaving]=createSignal(false);
@@ -305,12 +321,12 @@ export function CommandersPage(props:{sessions:string;singleCommander?:boolean;b
         <label>Provider <select value={provider()?.id} onChange={e=>{setPickedProvider(e.currentTarget.value);setPickedModel('');}}><For each={connected()}>{p=><option value={p.id}>{p.name}</option>}</For></select></label>
         <label> Model <select value={pickedModel()} onChange={e=>setPickedModel(e.currentTarget.value)}><option value="">Choose a model…</option><For each={provider()?.models}>{m=><option value={m.id}>{m.name}</option>}</For></select></label>
         <button type="button" disabled={!pickedModel()||saving()} onClick={initialize}>Create starter profiles</button></Show></Show></article>}>
-      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],nextSettings=()=>development&&props.singleCommander?{...p().settings,singleCommander:true}:p().settings,ready=()=>readiness(nextSettings(),catalog());return <article class={`team-card bolted-panel side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} Commander</h2>
+      <div class="team-grid"><For each={sides}>{s=>{const p=()=>assignedProfile(state()!.library,s)!,frozen=()=>state()!.current[s],nextSettings=()=>p().settings,ready=()=>readiness(nextSettings(),catalog());return <article class={`team-card bolted-panel side-${s}`}><h2><SideIcon side={s}/>{sideName[s]} Commander</h2>
         <Show when={ready()!=='ready'}><button type="button" class="team-repair" onClick={()=>open(ready()==='provider'?'providers':s)}>{ready()==='provider'?'Reconnect provider':'Choose another model'}</button></Show>
         <RoleSummary settings={nextSettings()} providers={catalog()}/>
         <Show when={frozen()}>{team=><details classList={{'team-reserved':sameSettings(team(),nextSettings())}}>
-          <summary>Current mission settings{development&&team().singleCommander?' · Single Commander':''}</summary><RoleSummary settings={team()} providers={catalog()}/>
-          <For each={development?activeRoles(team()):roles}>{role=>{
+          <summary>Current mission settings{team().singleCommander?' · Single Commander':''}</summary><RoleSummary settings={team()} providers={catalog()}/>
+          <For each={activeRoles(team())}>{role=>{
             const raw=()=>team()[role],profile=()=>resolveProfile(team(),role),inherited=()=>isSpecialtyRole(role)&&isInheritedProfile(raw());
             return <small>{roleName[role]}: {inherited()?'Same model & review interval as Fleet':`${profile().effort} effort`}
               <Show when={!inherited()&&profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>

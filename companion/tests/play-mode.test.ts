@@ -517,7 +517,7 @@ test('auto-exit is opt-in, shared across tabs, and persists independently of the
   });
 });
 
-test('single-commander mode is opt-in in beta, broadcasts across live and library tabs, persists, and freezes per match',{timeout:15000},async t=>{
+test('per-profile single-commander mode persists independently per side, updates status, and freezes per match',{timeout:15000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'companion-single-commander-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const game=join(dir,'game'),rendezvous=fixtureRendezvous(game),ticket='c'.repeat(32);
   const match='00000000-0000-0000-0000-000000000009';
@@ -525,27 +525,24 @@ test('single-commander mode is opt-in in beta, broadcasts across live and librar
   await writeFile(join(rendezvous,'preview'),'briefing\nFixture\n\n');
   await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
   await writeFile(join(dir,'profiles.json'),JSON.stringify({version:1,revision:0,assigned:{player:'balanced',opponent:'economy'},profiles:[]}));
-  const putSingle=(origin:string,enabled:unknown,from=origin)=>fetch(origin+'/api/single-commander',{method:'PUT',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
   await withHost(dir,async origin=>{
-    const [liveTab,libraryTab]=await Promise.all([liveEvents(origin),liveEvents(origin,'/api/events?view=library')]);
-    try{
-      assert.deepEqual(await liveTab.take('single_commander'),{enabled:false});
-      assert.deepEqual(await libraryTab.take('single_commander'),{enabled:false});
-      assert.equal((await putSingle(origin,true,'https://unrelated.invalid')).status,403);
-      assert.equal((await putSingle(origin,'true')).status,400);
-      assert.equal((await fetch(origin+'/api/single-commander?side=opponent',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({enabled:true})})).status,400);
-      const beforeStatus=await (await fetch(origin+'/api/status')).json();
-      assert.deepEqual(Object.keys(beforeStatus.commanderModels).sort(),['fleet','strike','submarine','theater']);
-      assert.deepEqual(await (await putSingle(origin,true)).json(),{enabled:true});
-      assert.deepEqual(await liveTab.take('single_commander'),{enabled:true});
-      assert.deepEqual(await libraryTab.take('single_commander'),{enabled:true});
-      const singleStatus=await (await fetch(origin+'/api/status')).json();
-      assert.deepEqual(Object.keys(singleStatus.commanderModels),['theater']);
-    }finally{await Promise.all([liveTab.close(),libraryTab.close()]);}
+    const beforeStatus=await (await fetch(origin+'/api/status')).json();
+    assert.deepEqual(Object.keys(beforeStatus.commanderModels).sort(),['fleet','strike','submarine','theater']);
+    const initial=await (await fetch(origin+'/api/commanders')).json();
+    const playerProfile=initial.library.profiles.find((p:Row)=>p.id===initial.library.assigned.player);
+    assert.ok(playerProfile);
+    const updated={...playerProfile,settings:{...playerProfile.settings,singleCommander:true}};
+    const save=await post(origin,'/api/commanders',{revision:initial.library.revision,profile:updated});
+    assert.equal(save.status,200);
+    const singleStatus=await (await fetch(origin+'/api/status')).json();
+    assert.deepEqual(Object.keys(singleStatus.commanderModels),['theater']);
   });
   await withHost(dir,async origin=>{
-    const settings=await (await fetch(origin+'/api/settings')).json();
-    assert.equal(settings.singleCommander,true);
+    const restored=await (await fetch(origin+'/api/commanders')).json();
+    const playerProfile=restored.library.profiles.find((p:Row)=>p.id===restored.library.assigned.player);
+    const oppProfile=restored.library.profiles.find((p:Row)=>p.id===restored.library.assigned.opponent);
+    assert.equal(playerProfile.settings.singleCommander,true);
+    assert.equal(oppProfile.settings.singleCommander,undefined);
     const offer=join(rendezvous,'request-'+ticket);
     for(let i=0;i<100;i++){if(await readFile(offer,'utf8').catch(()=>undefined))break;await delay(20);}
     const bridgeEvents=new EventEmitter(),bridge=await connectFixtureOffer(bridgeEvents,rendezvous,ticket,{native_settings:[{code:'companion_match_id',known:true,value:match}]});
@@ -555,9 +552,10 @@ test('single-commander mode is opt-in in beta, broadcasts across live and librar
       await events.take('snapshot');
       const team=await (await fetch(origin+'/api/commanders')).json();
       assert.equal(team.current.player.singleCommander,true);
-      assert.equal((await putSingle(origin,false)).status,200);
-      const afterToggle=await (await fetch(origin+'/api/commanders')).json();
-      assert.equal(afterToggle.current.player.singleCommander,true,'current match keeps its frozen single-commander setting');
+      const turnedOff={...playerProfile,settings:{...playerProfile.settings,singleCommander:false}};
+      assert.equal((await post(origin,'/api/commanders',{revision:team.library.revision,profile:turnedOff})).status,200);
+      const afterEdit=await (await fetch(origin+'/api/commanders')).json();
+      assert.equal(afterEdit.current.player.singleCommander,true,'current match keeps its frozen single-commander setting');
     }finally{await events.close();bridge.socket.destroy();}
   });
 });

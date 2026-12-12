@@ -21,8 +21,8 @@ export type ToolSchemaMode='original'|'typed';
 export type Profile={provider:string;model:string;effort:string;reviewIntervalSeconds:number;instructions:string;maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type InheritedProfile={inheritFleet:true;instructions:string};
 export type SpecialtyProfile=InheritedProfile|Profile;
-export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile};
-export type MatchSettings=Settings & {singleCommander?:boolean};
+export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile;singleCommander?:boolean};
+export type MatchSettings=Settings;
 export type RoleInstructions=Record<Role,string>;
 export type NamedProfile={id:string;name:string;settings:Settings};
 export type BuiltInState={profileId:string;instructionsHash:string};
@@ -58,6 +58,7 @@ export function withRoleInstructions(settings:Settings,instructions:RoleInstruct
     fleet:{...settings.fleet,instructions:instructions.fleet},
     strike:isInheritedProfile(settings.strike)?{inheritFleet:true,instructions:instructions.strike}:{...settings.strike,instructions:instructions.strike},
     submarine:isInheritedProfile(settings.submarine)?{inheritFleet:true,instructions:instructions.submarine}:{...settings.submarine,instructions:instructions.submarine},
+    ...(settings.singleCommander?{singleCommander:true}:{}),
   };
 }
 export function builtInKeyForProfile(library:Library,id:string|undefined){
@@ -68,9 +69,8 @@ export function builtInKeyForProfile(library:Library,id:string|undefined){
 }
 export function findProfile(library:Library,id:string|undefined){return library.profiles.find(p=>p.id===id);}
 export function assignedProfile(library:Library,side:CommanderSide){return findProfile(library,library.assigned[side]);}
-export function nextMatchSettings(library:Library,side:CommanderSide,singleCommander=false):MatchSettings|undefined{
-  const settings=assignedProfile(library,side)?.settings;if(!settings)return;
-  return singleCommander?{...settings,singleCommander:true}:settings;
+export function nextMatchSettings(library:Library,side:CommanderSide):MatchSettings|undefined{
+  return assignedProfile(library,side)?.settings;
 }
 export const activeRoles=(settings:MatchSettings):readonly Role[]=>settings.singleCommander?['theater']:roles;
 export function configuredRoles(settings:MatchSettings):Role[]{
@@ -94,6 +94,9 @@ function sameProfile(a:SpecialtyProfile,b:SpecialtyProfile){
 export function sameSettings(a:MatchSettings,b:MatchSettings){
   return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
 }
+export function sameStoredSettings(a:Settings,b:Settings){
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&roles.every(role=>sameProfile(a[role],b[role]));
+}
 
 type LegacyRole=Pick<Profile,'model'|'effort'>&Partial<Profile>;
 type LegacySettings={theater:LegacyRole;subagents:LegacyRole};
@@ -106,16 +109,17 @@ function normalizeProfile(p:LegacyRole,defaultInterval:number):Profile{
 /** Read both older frozen matches and old installation settings without changing recordings. */
 export function normalizeSavedSettings(saved:SavedSettings):Settings{
   const theater=normalizeProfile(saved.theater,defaults.theater.reviewIntervalSeconds);
+  const single='singleCommander' in saved&&saved.singleCommander===true?{singleCommander:true as const}:{};
   if('fleet' in saved){
     const fleet=normalizeProfile(saved.fleet,defaults.fleet.reviewIntervalSeconds);
     const specialty=(raw:SpecialtyProfile)=>isInheritedProfile(raw)?{inheritFleet:true as const,instructions:raw.instructions}:
       normalizeProfile(raw,defaults.fleet.reviewIntervalSeconds);
-    return {theater,fleet,strike:specialty(saved.strike),submarine:specialty(saved.submarine)};
+    return {theater,fleet,strike:specialty(saved.strike),submarine:specialty(saved.submarine),...single};
   }
   const fleet=normalizeProfile(saved.subagents,defaults.fleet.reviewIntervalSeconds);
-  return {theater,fleet,strike:{inheritFleet:true,instructions:fleet.instructions},submarine:{inheritFleet:true,instructions:fleet.instructions}};
+  return {theater,fleet,strike:{inheritFleet:true,instructions:fleet.instructions},submarine:{inheritFleet:true,instructions:fleet.instructions},...single};
 }
-function validBaseProfile(p:unknown):p is Profile{
+export function validBaseProfile(p:unknown):p is Profile{
   if(!p||typeof p!=='object'||Array.isArray(p))return false;
   const record=p as Record<string,unknown>;
   // Older profiles may still include the retired context preference.
@@ -126,7 +130,7 @@ function validBaseProfile(p:unknown):p is Profile{
     &&(record.maxOutputTokens===undefined||Number.isSafeInteger(record.maxOutputTokens)&&(record.maxOutputTokens as number)>=minTurnOutputTokens)
     &&(record.toolSchema===undefined||record.toolSchema==='original'||record.toolSchema==='typed');
 }
-function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
+export function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
   if(!p||typeof p!=='object'||Array.isArray(p))return false;
   const record=p as Record<string,unknown>;
   if(record.inheritFleet===true){
@@ -139,9 +143,10 @@ function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
 export function validSettings(value:unknown):value is Settings{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   const keys=Object.keys(value);
-  if(keys.length!==roles.length||!roles.every(role=>Object.hasOwn(value,role)))return false;
+  if(!roles.every(role=>Object.hasOwn(value,role))||!keys.every(key=>key==='singleCommander'||roles.some(role=>role===key)))return false;
   const s=value as Settings;
-  return validBaseProfile(s.theater)&&validBaseProfile(s.fleet)&&validSpecialtyProfile(s.strike)&&validSpecialtyProfile(s.submarine);
+  return (s.singleCommander===undefined||typeof s.singleCommander==='boolean')
+    &&validBaseProfile(s.theater)&&validBaseProfile(s.fleet)&&validSpecialtyProfile(s.strike)&&validSpecialtyProfile(s.submarine);
 }
 export function validLegacySettings(value:unknown):value is LegacySettings{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;

@@ -11,7 +11,7 @@ import {openTheater} from '../host/theater.ts';
 import {checkTeam} from '../host/providers.ts';
 import {singleCommanderPolicy} from '../host/commander-prompts.ts';
 import {MissionEvents} from '../host/mission-events.ts';
-import {sameSettings} from '../shared/settings.ts';
+import {sameSettings,sameStoredSettings} from '../shared/settings.ts';
 import {defaults} from './fixture-settings.ts';
 import {fixtureBridge} from './fixture-bridge.ts';
 import type {Row} from '../shared/replay.ts';
@@ -165,8 +165,9 @@ test('Single Commander event_context includes attacking units and in-flight weap
   assert.ok(wake.triggering_events.some((e:Row)=>e.kind==='target_fix_lost'&&e.track_id==='T-1'));
   assert.ok(wake.event_context.units['DDG-1'],'event_context includes the unit targeting T-1');
   assert.ok(wake.event_context.own_weapons_in_flight['shot-9'],'event_context includes in-flight weapons targeting T-1');
-  // sameSettings compares only active roles in Single Commander mode.
+  // sameSettings compares only active roles in Single Commander mode; sameStoredSettings compares all stored roles for profile dirty tracking.
   assert.equal(sameSettings({...defaults,singleCommander:true},{...defaults,singleCommander:true,fleet:{...defaults.fleet,model:'other'}}),true);
+  assert.equal(sameStoredSettings({...defaults,singleCommander:true},{...defaults,singleCommander:true,fleet:{...defaults.fleet,model:'other'}}),false);
   assert.equal(sameSettings({...defaults,singleCommander:true},defaults),false);
 });
 

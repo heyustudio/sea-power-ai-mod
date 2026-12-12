@@ -215,7 +215,6 @@ function Workspace(props:{onStop:()=>void}){
     catch{setFilmError('Could not save cinematic mode.');}finally{setSavingFilm(false);}}
   const [playEnabled,setPlayEnabled]=createSignal<boolean>(),[savingPlay,setSavingPlay]=createSignal(false),[playError,setPlayError]=createSignal('');
   const [autoExit,setAutoExit]=createSignal<boolean>();
-  const [singleCommander,setSingleCommander]=createSignal<boolean>();
   const [saveSnapshots,setSaveSnapshots]=createSignal<boolean>(),[savingSnapshots,setSavingSnapshots]=createSignal(false),[snapshotsError,setSnapshotsError]=createSignal('');
   async function snapshotPreference(enabled:boolean){setSavingSnapshots(true);setSnapshotsError('');
     try{const r=await fetch('/api/save-snapshots',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})});if(!r.ok)throw Error();}
@@ -419,10 +418,9 @@ function Workspace(props:{onStop:()=>void}){
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('ownership',e=>setLiveOwners(JSON.parse(e.data)));
     events.addEventListener('cinematic',e=>setFilm(JSON.parse(e.data)));
-    events.onopen=()=>{batch(()=>{setPlayEnabled();setOpponentEnabled();setFilm();setAutoExit();if(development)setSingleCommander();setSaveSnapshots();});playerHistory.reconnect();opponentHistory.reconnect();};
+    events.onopen=()=>{batch(()=>{setPlayEnabled();setOpponentEnabled();setFilm();setAutoExit();setSaveSnapshots();});playerHistory.reconnect();opponentHistory.reconnect();};
     events.addEventListener('play_mode',e=>setPlayEnabled(JSON.parse(e.data).enabled===true));
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
-    if(development)events.addEventListener('single_commander',e=>setSingleCommander(JSON.parse(e.data).enabled===true));
     events.addEventListener('save_snapshots',e=>setSaveSnapshots(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
     events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
@@ -575,7 +573,7 @@ function Workspace(props:{onStop:()=>void}){
        <span class="phase" role="status" classList={{'phase-live':!streamDown()&&live().phase==='live','phase-held':streamDown()||['paused','disconnected'].includes(live().phase)}}>{streamIssue()||(reconnecting()&&disconnected()?'Reconnecting':phaseLabel[live().phase])}</span></Show>
        <Show when={!referencePage()&&!showSetup()&&replayHasPicture()}><IconButton class="map-toggle" controls="mission-map" label="Show map" pressed={mapShown()} onClick={toggleMap}><HugeiconsIcon icon={MapIcon} aria-hidden="true"/></IconButton></Show>
         <Show when={page()==='live'&&!streamDown()&&disconnected()&&(reconnectAvailable()||reconnecting())}><button type="button" class="primary" disabled={reconnecting()} title="Connect to the running Sea Power game" onClick={()=>void reconnect()}>{reconnecting()?'Connecting…':'Connect'}</button></Show>
-        <CompanionMenu autoExit={streamDown()?undefined:autoExit()} singleCommander={development&&!streamDown()?singleCommander():undefined} showTechnical={showTechnical()} onToggleTechnical={toggleTechnical} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
+        <CompanionMenu autoExit={streamDown()?undefined:autoExit()} showTechnical={showTechnical()} onToggleTechnical={toggleTechnical} gameManaged={!development||workshop()!==false} onStop={props.onStop}/></div>
     <Show when={!streamDown()&&reconnectError()}><p class="companion-notice" role="alert">{reconnectError()}</p></Show>
   </header>
    <section class="desk" classList={{'chat-only':!showMap()}} style={{'--feed-width':feedWidth()===undefined?undefined:`${feedWidth()}%`}}><div class="ocean bolted-panel" id="mission-map" hidden={!showMap()}>
@@ -649,7 +647,7 @@ function Workspace(props:{onStop:()=>void}){
        <For each={importedLibrary()}>{m=><ReplayEntry title={m.title} created={m.created} deleting={deletingReplay()===m.id}
          onOpen={()=>load(m)} onDelete={()=>void removeReplay(m)}/>}</For>
        </div></div></Show></Show>
-      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`} singleCommander={development&&workshop()===false?singleCommander():undefined}/></Show>
+      <Show when={page()==='commanders'}><CommandersPage sessions={`${live().session??''}:${opponent().session??''}`}/></Show>
     <Show when={notice()}><p class="notice" role="status">{notice()}</p></Show>
     </div></Show></aside></section>
      <Show when={page()==='replays'&&match()}><footer class="replay-footer bolted-panel" ref={el=>{el.addEventListener('wheel',onFooterWheel,{passive:false});onCleanup(()=>el.removeEventListener('wheel',onFooterWheel));}}><div class="transport">

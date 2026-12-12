@@ -9,13 +9,12 @@ export function matchIdForProfile(profile:Row){
   if(typeof key!=='string'||!uuid.test(key))throw Error('invalid companion match ID');
   return key;
 }
-export function freezeProfiles(dir:string,id:string,defaults:MatchSettings|undefined,allowSingleCommander=true):MatchSettings|undefined{
+export function freezeProfiles(dir:string,id:string,defaults:MatchSettings|undefined):MatchSettings|undefined{
   const path=join(dir,id+'.profiles.json');if(existsSync(path)){
     const saved=JSON.parse(readFileSync(path,'utf8'));
-    if(saved===null)return;
-    return {...normalizeSavedSettings(saved),...(allowSingleCommander&&saved.singleCommander===true?{singleCommander:true}:{})};
+    return saved===null?undefined:normalizeSavedSettings(saved);
   }
-  const value=defaults&&!allowSingleCommander?normalizeSavedSettings(defaults):defaults;
+  const value=defaults?normalizeSavedSettings(defaults):undefined;
   const tmp=path+'.tmp';writeFileSync(tmp,JSON.stringify(value??null),{mode:0o600});renameSync(tmp,path);return structuredClone(value);
 }
 export function reconnectTrace(path:string){
