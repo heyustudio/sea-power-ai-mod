@@ -64,12 +64,12 @@ test('a moving or lost composition subject never changes the rendered pose after
 });
 test('the preview keeps a submarine close underwater, a mast above water, and a shallow torpedo underwater',()=>{
   const camera=new PerspectiveCamera(50,16/9,.1,200000),world=new World();world.background=new Color();
-  const curve={step:10,wideEye:[105,17,2.8],subWideEye:[128,6,.85],subLaunch:[{Ahead:.64,Across:-.54,Height:-.03,LookHeight:.03,aim:[.26,.36]}],holdBearing:[],runwayChases:[],poses:{orbit:[[[62,9,1.25]]],waterline:[[[62,3,1.25]]],'weapon-profile':[[[80,9,2]]],'torpedo-chase':[[[12,3,2.4]]]},
-    pans:{},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{wide:[60],orbit:[46],waterline:[42],'sub-launch':[42],'weapon-profile':[42],'torpedo-chase':[46],'outcome-wide':[46]},passes:{},details:{},lengthScaled:['torpedo-chase'],
-    actionChase:{waterClearance:2},waterView:{underwaterClearance:.45,subMaxRange:75,subRangeLengths:.85}} as unknown as Curves;
+  const curve={step:10,wideEye:[105,17,2.8],subWideEye:[135,4,1.05],subLaunch:[{Ahead:.64,Across:-.54,Height:-.03,LookHeight:.03,aim:[.26,.36]}],holdBearing:[],runwayChases:[],poses:{orbit:[[[62,9,1.25]]],waterline:[[[62,3,1.25]]],'sub-bow':[[[152,-9,.95]]],'sub-stern':[[[18,-4,.90]]],'sub-quarter':[[[138,22,1.05]]],'weapon-profile':[[[80,9,2]]],'torpedo-chase':[[[12,3,2.4]]],'torpedo-profile':[[[68,-2,2.1]]]},
+    pans:{},motionLead:30,motionPeriod:48,launchDetails:{},lenses:{wide:[60],orbit:[46],waterline:[42],'sub-launch':[42],'sub-bow':[44],'sub-stern':[42],'sub-quarter':[52],'weapon-profile':[42],'torpedo-chase':[46],'torpedo-profile':[40],'outcome-wide':[46]},passes:{},details:{},lengthScaled:['torpedo-chase','torpedo-profile','sub-bow','sub-stern','sub-quarter'],
+    actionChase:{waterClearance:2},waterView:{underwaterClearance:.45,subMaxRange:95,subRangeLengths:1.10,subDepthScale:[1,1,1,1,1,.99]}} as unknown as Curves;
   const stage:Stage=Object.assign(Object.create(Stage.prototype),{camera,world,curve,renderer:{render(){}},fleet:new Map(),geo:new Map(),loaded:new Set(),impactMarker:new Mesh(),
     sea:{material:{uniforms:{time:{},phase:{value:new Vector2()}}}},paths:new LineSegments(new BufferGeometry().setAttribute('position',new Float32BufferAttribute(new Float32Array(40*6),3)))});
-  for(const [domain,requested,depth,above] of [['submarine','wide',-2,false],['submarine','sub-launch',-2,false],['submarine','waterline',-8,true],['torpedo','torpedo-chase',-.3,false],['torpedo','outcome-wide',-.3,false],['missile','weapon-profile',-.1,false],['missile','weapon-profile',.1,true]] as const){
+  for(const [domain,requested,depth,above] of [['submarine','wide',-2,false],['submarine','sub-launch',-2,false],['submarine','sub-bow',-30,false],['submarine','sub-stern',-30,false],['submarine','sub-quarter',-2,false],['submarine','waterline',-8,true],['torpedo','torpedo-chase',-.3,false],['torpedo','torpedo-profile',-.3,false],['torpedo','outcome-wide',-.3,false],['missile','weapon-profile',-.1,false],['missile','weapon-profile',.1,true]] as const){
     const subject:Actor={id:'primary',domain,label:domain,lat:0,lon:0,height:depth,heading:0,estimated:false};
     const scene:Scene={label:'water',cuts:[],events:[],desk:[],frames:[{time:0,sim:0,rate:1,actors:[subject]}]};
     const shot=stage.draw(scene,sample(scene,0),subject,subject,requested,1,0,0,1,20,undefined,
@@ -77,7 +77,7 @@ test('the preview keeps a submarine close underwater, a mast above water, and a 
     assert.equal(camera.position.y>0,above);
     if(requested==='wide'){
       assert.equal(shot.move,'wide');assert.ok(camera.position.z<0,'front-quarter submarine wide sits ahead of midships');
-      assert.ok(camera.position.distanceTo(new Vector3(0,depth,0))<=74*.85+1e-6);
+      assert.ok(camera.position.distanceTo(new Vector3(0,depth,0))<=74*1.10+1e-6);
     }
     if(requested==='wide'||requested==='sub-launch'){
       const station=camera.position.clone();

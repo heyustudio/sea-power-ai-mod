@@ -563,7 +563,7 @@ test('ordinary surface, ground and submarine action shots review after seven spe
     const action=reason==='gunfire'?e.detail(subject,'gunfire','',4):e.native(subject,reason,4,1);
     assert.ok(action);e.applied(action.id,5);
     if(domain==='land')assert.ok(['orbit','push'].includes(action.move));
-    if(domain==='submarine')assert.ok((reason==='launch'?['sub-launch','wide','sail-by']:['orbit','tracking']).includes(action.move));
+    if(domain==='submarine')assert.ok((reason==='launch'?['sub-launch','sub-bow','wide','sail-by']:['sub-quarter','sub-bow','sub-stern','sub-silhouette']).includes(action.move));
     assert.equal(e.sceneDeadline,12);
     assert.equal(e.expire(11.99),undefined);
     assert.notEqual(e.expire(12)?.subject,undefined,'the next picture can cut at the review, not at the quiet-shot limit');
@@ -792,9 +792,12 @@ test('nighttime framing avoids dark vertical silhouettes and de-prioritizes dark
 });
 test('submarine launches frame the front quarter and sub-launched missiles cut quickly to side profile or lookback without blocking terminal',()=>{
   assert.equal(framing('launch','sub',8,true,0,[]),'sub-launch');
-  assert.equal(framing('launch','sub',8,true,0,['sub-launch']),'wide');
-  assert.equal(framing('launch','sub',8,true,0,['wide','sub-launch']),'sail-by');
-  assert.equal(framing('launch','sub',2,true,0,['wide','sub-launch']),'sub-launch');
+  assert.equal(framing('launch','sub',8,true,0,['tracking']),'sub-launch','prior tracking must not penalize sub-launch into wide');
+  assert.equal(framing('launch','sub',8,true,0,['sub-bow']),'sub-launch','prior sub-bow must not penalize sub-launch');
+  assert.equal(framing('launch','sub',8,true,0,['sub-launch']),'sub-bow');
+  assert.equal(framing('launch','sub',8,true,0,['sub-bow','sub-launch']),'wide');
+  assert.equal(framing('launch','sub',2,true,0,['wide','sub-bow','sub-launch']),'sub-launch');
+  assert.equal(framing('jettison','sub',10,false,0,[]),'sub-stern','submarine noisemaker jettison frames the stern');
   const followMoves=new Set<string>();
   for(let i=0;i<32;i++){
     const s=frame(),e=new FilmEditor();s.session_id=`sub-missile-${i}`;
@@ -812,7 +815,7 @@ test('submarine launches frame the front quarter and sub-launched missiles cut q
     assert.deepEqual([terminal.subject,terminal.reason,terminal.move],['shot-501','weapon-terminal','weapon-chase']);
   }
   assert.deepEqual(followMoves,new Set(['weapon-profile','weapon-lookback']));
-  // Submarine torpedoes stay on the front-quarter launch shot rather than cutting early to weapon-follow.
+  // Submarine torpedoes stay on sub-launch for the opening release, then cut to torpedo-profile without blocking terminal.
   const ts=frame(),te=new FilmEditor();
   ts.own_units.push({actor_id:'sub',kind:2,speed_knots:8,position:{latitude_deg:1,longitude_deg:2.1},tactical_state:{height_m:-25}});
   te.applied(te.observe(ts,0)!.id,0);
@@ -820,6 +823,28 @@ test('submarine launches frame the front quarter and sub-launched missiles cut q
   assert.equal(tLaunch.move,'sub-launch');te.applied(tLaunch.id,10);
   ts.own_weapons_in_flight=[{shot_id:'shot-601',launcher_id:'sub',weapon_domain:'torpedo',weapon_type:'Torpedo',position:{latitude_deg:1,longitude_deg:2.1},height_m:-25}];
   assert.equal(te.observe(ts,12.5),undefined);
+  const tFollow=te.observe(ts,15.6)!;
+  assert.deepEqual([tFollow.subject,tFollow.reason,tFollow.move],['shot-601','weapon-follow','torpedo-profile']);
+  te.applied(tFollow.id,15.6);
+  assert.equal(te.sceneDeadline,24.6,'torpedo-profile holds for 9s');
+  const tTerm=te.detail('shot-601','terminal-ready','sub',45)!;
+  assert.deepEqual([tTerm.subject,tTerm.reason,tTerm.move],['shot-601','weapon-terminal','torpedo-chase']);
+  // Submarine warning holds 7.5s (longer than fast 4.5s jet evasion) and sub-silhouette respects its 60s editor cooldown.
+  const ws=frame(),we=new FilmEditor();
+  ws.own_units.push({actor_id:'sub',kind:2,speed_knots:10,position:{latitude_deg:1,longitude_deg:2},tactical_state:{height_m:-30}});
+  we.applied(we.observe(ws,0)!.id,0);
+  const warn=we.detail('sub','pressure','',5)!;
+  assert.equal(warn.reason,'warning');assert.ok(['sub-quarter','sub-stern','sub-bow'].includes(warn.move));
+  we.applied(warn.id,5);
+  assert.equal(we.sceneDeadline,12.5,'submarine warning holds 7.5s for slow underwater evasion');
+  assert.notEqual(framing('roster','sub',10,false,3,[],-30,undefined,false,false),'sub-silhouette');
+  // Hostile noisemaker countermeasures reported with submarine domain must never be filmed as enemy submarines.
+  const ns=frame(),ne=new FilmEditor();
+  ns.own_units=[{actor_id:'sub',kind:2,speed_knots:10,position:{latitude_deg:1,longitude_deg:2},tactical_state:{height_m:-30}}];
+  ne.applied(ne.observe(ns,0)!.id,0);
+  ns.contacts=[{track_id:'track-nm',affiliation:3,location_kind:1,position_estimate:{latitude_deg:1.01,longitude_deg:2.01},
+    details:{identification:3,track_state:1,reported_type:'submarine',reported_height_ft:-300,detected_signatures:[{category:'UnitCategory',key:'Noisemaker',label:'Noisemaker'}]}}];
+  assert.equal(ne.observe(ns,5),undefined,'noisemaker countermeasure must not trigger submarine identification/reveal');
 });
 test('sea-skimming formations earn flight-quarter on wingmen and combat beats, and low underside is gated out',()=>{
   const s=frame(),e=new FilmEditor();

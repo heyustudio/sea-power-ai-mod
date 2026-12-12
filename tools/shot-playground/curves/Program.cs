@@ -6,7 +6,7 @@ using System.Text.Json;
 using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
-var moves="wide wake bow tracking trail orbit push waterline pair ship-formation ship-line flight-quarter refuel-quarter refuel-aft sub-silhouette sub-launch backlit wreck pass launch-wide launch-quarter launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-chase-reveal torpedo-chase weapon-pass departure-right departure-quarter approach-left landing-deck air-portrait air-release air-landing air-evasion air-mount-under air-mount-aft air-profile air-launch-wide air-wide air-maneuver air-mount-cockpit aftermath".Split(' ');
+var moves="wide wake bow tracking trail orbit push waterline pair ship-formation ship-line flight-quarter refuel-quarter refuel-aft sub-silhouette sub-launch sub-bow sub-stern sub-quarter backlit wreck pass launch-wide launch-quarter launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-chase-reveal torpedo-chase torpedo-profile weapon-pass departure-right departure-quarter approach-left landing-deck air-portrait air-release air-landing air-evasion air-mount-under air-mount-aft air-profile air-launch-wide air-wide air-maneuver air-mount-cockpit aftermath".Split(' ');
 var tracking=moves.Where(CinemaFraming.IsFollowComposition);
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
@@ -31,7 +31,8 @@ foreach(bool air in new[]{false,true}){
 }
 Directory.CreateDirectory(Path.GetDirectoryName(args[0])!);
 var actionChase=new {maxLengths=CinemaFraming.ActionMaxLengths,x=CinemaFraming.ActionPanX,y=CinemaFraming.ActionPanY,waterClearance=CinemaFraming.ChaseWaterClearanceM};
-var waterView=new {underwaterClearance=CinemaFraming.UnderwaterEyeClearanceM,subMaxRange=CinemaFraming.SubmergedMaxRangeM,subRangeLengths=CinemaFraming.SubmergedRangeLengths};
+var waterView=new {underwaterClearance=CinemaFraming.UnderwaterEyeClearanceM,subMaxRange=CinemaFraming.SubmergedMaxRangeM,subRangeLengths=CinemaFraming.SubmergedRangeLengths,
+    subDepthScale=Enumerable.Range(0,31).Select(i=>MathF.Round(CinemaFraming.SubmergedDepthScale(-i*10f),4)).ToArray()};
 var brake=new {seconds=CinemaFraming.BrakeSeconds,maxMetres=CinemaFraming.BrakeMaxMetres,travel=Enumerable.Range(0,101).Select(i=>CinemaFraming.BrakeTravel(i/100f,1))};
 var bombGuide=new {yawLead=CinemaFraming.BombYawLead,pitchLimit=CinemaFraming.BombPitchLimit};
 var firingKey=new {yawLimit=CinemaFraming.FiringYawLimit,pitchLimit=CinemaFraming.FiringPitchLimit,weight=Sample(CinemaFraming.FiringKeyWeight)};
