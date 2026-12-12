@@ -51,8 +51,6 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   await assert.rejects(readFile(join(offer,'request-'+ticket)),{code:'ENOENT'});
   send({action:'master',enabled:true});assert.equal((await next()).master,true);
   assert.equal((await (await fetch(origin+'/api/settings')).json()).canLaunchGame,false);
-  assert.equal((await (await fetch(origin+'/api/settings')).json()).singleCommander,undefined);
-  assert.equal((await put('/api/single-commander',{enabled:true})).status,409);
   assert.equal((await fetch(origin+'/api/game/launch',{method:'POST',headers:{origin}})).status,409);
   // Use only a local model-list fixture. No external credential or inference.
   const endpoint=createServer((req,res)=>{assert.equal(req.url,'/v1/models');res.end(JSON.stringify({data:[{id:'fixture'}]}));});
@@ -73,9 +71,10 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   assert.equal(state.startAllUnits,true);
   assert.equal(state.readiness.player,'ready');assert.equal(state.player,false);assert.equal(state.opponent,false);
   const role={...defaults.theater,provider,model:'fixture',effort:'default'};
-  const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,fleet:role,strike:{inheritFleet:true as const,instructions:''},submarine:{inheritFleet:true as const,instructions:''}}};
+  const profile={id:crypto.randomUUID(),name:'Fixture',settings:{theater:role,fleet:{...role,model:'unavailable-in-single'},strike:{inheritFleet:true as const,instructions:''},submarine:{inheritFleet:true as const,instructions:''},singleCommander:true as const}};
   await post('/api/commanders',{revision:state.revision,profile,side:'opponent'});
   do{state=await next();}while(state.assigned.opponent!==profile.id);
+  assert.equal(state.readiness.opponent,'ready');
   send({action:'opponent',enabled:true});assert.equal((await next()).opponent,true);
   assert.equal((await put('/api/cinematic',{scope:'invalid'})).status,400);
   assert.equal((await put('/api/cinematic',{enabled:true})).status,200);state=await next();assert.equal(state.cinematic,true);assert.equal(state.cinematicScope,'player');
@@ -85,6 +84,8 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   send({action:'snapshots',enabled:true});assert.equal((await next()).snapshots,true);
   send({action:'startAllUnits',enabled:false});assert.equal((await next()).startAllUnits,false);
   send({action:'profile',revision:state.revision,side:'player',id:profile.id});state=await next();assert.equal(state.assigned.player,profile.id);
+  const singleStatus=await (await fetch(origin+'/api/status')).json();
+  assert.deepEqual(Object.keys(singleStatus.commanderModels),['theater'],'Workshop exposes per-profile single-commander mode');
   send({action:'master',enabled:false});do{state=await next();}while(state.master);
   assert.equal((await put('/api/save-snapshots',{enabled:false})).status,409);
   send({action:'master',enabled:true}); // Exit right after a change, before reading its receipt.

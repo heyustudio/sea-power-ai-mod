@@ -1619,6 +1619,10 @@ fieldset label.inherit-toggle{
 .profile-advanced{padding:.35rem 0;border-top:1px solid var(--crt-line)}
 .profile-advanced summary{cursor:pointer;color:var(--amber-bright);font-size:.84rem}
 .profile-advanced .profile-fields{margin-top:.45rem}
+.profile-fields label.advanced-toggle{align-items:start}
+.profile-fields .toggle-control{display:flex;align-items:flex-start;gap:.5rem;color:var(--crt-text);font-size:.82rem;line-height:1.35}
+.profile-fields .toggle-control input[type="checkbox"]{width:auto;flex:none;margin:.18rem 0 0}
+.single-commander-note{margin:0;color:var(--crt-muted);font-size:.84rem}
 
 .commander-dialog:has(>.provider-browser){max-width:35rem}
 .provider-browser{
