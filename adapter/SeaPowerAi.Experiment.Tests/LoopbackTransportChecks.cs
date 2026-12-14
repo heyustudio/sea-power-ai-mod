@@ -170,12 +170,19 @@ public static class LoopbackTransportChecks
         stream.Write(Mac("service"));
         var ev1=new BattlefieldEvent {Sequence=1,Kind="weapon_launched",SimulationSeconds=31,LauncherId="actor-1",WeaponName="RIM-7M"};
         var ev2=new BattlefieldEvent {Sequence=2,Kind="own_unit_hit",SimulationSeconds=32,ActorId="actor-1"};
-        PlayerCapture Capture(long wall,double sim,BattlefieldEvent[] events)
+        var ann1=new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=new[]{
+            new MapAnnotation {AnnotationId="sym-1",Kind="circle",Source="authored_symbol",Label="Zone A",Center=new GeoPoint {LatitudeDegrees=35,LongitudeDegrees=15},RadiusNauticalMiles=10},
+        }};
+        var ann2=new MapAnnotations {Known=true,ReasonCode="native_side_map_annotations",Entries=new[]{
+            new MapAnnotation {AnnotationId="sym-1",Kind="circle",Source="authored_symbol",Label="Zone A",Center=new GeoPoint {LatitudeDegrees=35.5,LongitudeDegrees=15},RadiusNauticalMiles=10},
+        }};
+        PlayerCapture Capture(long wall,double sim,BattlefieldEvent[] events,MapAnnotations? annotations=null)
         {
             SeaPower.GameTime.missionElapsedTime=sim;
             var cap=source.Capture(wall);
             orders.Project(cap.Observation!,nav);
             cap.Observation!.BattlefieldEvents=events;
+            cap.Observation!.MapAnnotations=annotations;
             return cap;
         }
         ObservationEnvelope ReadObs()
@@ -190,29 +197,33 @@ public static class LoopbackTransportChecks
                 return ContractJson.Decode<ObservationEnvelope>(expanded.ToArray());
             }
         }
-        var c1=Capture(100,31,new[]{ev1});
+        var c1=Capture(100,31,new[]{ev1},ann1);
         publisher.Publish(c1);
         var r1=ReadObs();
         Check(r1.OwnUnits[0].TacticalState!.Aircraft is {Length:1} && !r1.OwnUnits[0].TacticalState!.AircraftUnchanged &&
-            r1.OwnUnits[1].TacticalState!.VerticalPresets is {Length:>0} && r1.BattlefieldEvents is {Length:1},"frame 1 sends full aircraft, presets, and events");
+            r1.OwnUnits[1].TacticalState!.VerticalPresets is {Length:>0} && r1.BattlefieldEvents is {Length:1} &&
+            r1.MapAnnotations is {Entries:[{AnnotationId:"sym-1"}]} && !r1.MapAnnotationsUnchanged,
+            "frame 1 sends full aircraft, presets, map annotations, and events");
 
-        var c2=Capture(200,32,new[]{ev1,ev2});
+        var c2=Capture(200,32,new[]{ev1,ev2},ann1);
         publisher.Publish(c2);
         var r2=ReadObs();
         Check(r2.OwnUnits[0].TacticalState!.Aircraft==null && r2.OwnUnits[0].TacticalState!.AircraftUnchanged &&
             r2.OwnUnits[1].TacticalState!.VerticalPresets==null && r2.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
-            r2.BattlefieldEvents is [{Sequence:2}],"frame 2 elides unchanged aircraft/presets and sends only new battlefield event");
-        Check(c2.Observation!.OwnUnits[0].TacticalState!.Aircraft!=null && c2.Observation.BattlefieldEvents!.Length==2,"original observation retained by broker is not mutated");
+            r2.MapAnnotations==null && r2.MapAnnotationsUnchanged &&
+            r2.BattlefieldEvents is [{Sequence:2}],"frame 2 elides unchanged aircraft/presets/map_annotations and sends only new battlefield event");
+        Check(c2.Observation!.OwnUnits[0].TacticalState!.Aircraft!=null && c2.Observation.MapAnnotations!=null && c2.Observation.BattlefieldEvents!.Length==2,"original observation retained by broker is not mutated");
 
         f14.Numbers=2;f14.Squadrons[0].Numbers=2;
-        var c3=Capture(300,33,new[]{ev1,ev2});
+        var c3=Capture(300,33,new[]{ev1,ev2},ann2);
         publisher.Publish(c3);
         var r3=ReadObs();
         Check(r3.OwnUnits[0].TacticalState!.Aircraft is [{Count:2}] && !r3.OwnUnits[0].TacticalState!.AircraftUnchanged &&
             r3.OwnUnits[1].TacticalState!.VerticalPresets==null && r3.OwnUnits[1].TacticalState!.VerticalPresetsUnchanged &&
-            r3.BattlefieldEvents is {Length:0},"frame 3 re-emits changed aircraft stock and emits zero duplicate events");
+            r3.MapAnnotations is {Entries:[{Center.LatitudeDegrees:35.5}]} && !r3.MapAnnotationsUnchanged &&
+            r3.BattlefieldEvents is {Length:0},"frame 3 re-emits changed aircraft stock and map_annotations and emits zero duplicate events");
 
-        // Verify latest-slot overwrite before authentication never loses delta events or initial aircraft/presets.
+        // Verify latest-slot overwrite before authentication never loses delta events or initial aircraft/presets/annotations.
         publisher.Complete();
 
         using var listener2=new TcpListener(IPAddress.Loopback,0);listener2.Start();
@@ -220,8 +231,8 @@ public static class LoopbackTransportChecks
         using var pub2=new SurfaceBridgePublisher(((IPEndPoint)listener2.LocalEndpoint).Port,key2,broker,()=>400,compressObservations:true);
         // Publish two observations BEFORE the peer accepts/authenticates, forcing the second to overwrite the first in LoopbackClient's latest slot.
         var ev3=new BattlefieldEvent {Sequence=3,Kind="own_unit_destroyed",SimulationSeconds=34,ActorId="actor-2"};
-        pub2.Publish(Capture(400,34,new[]{ev1,ev2}));
-        pub2.Publish(Capture(500,35,new[]{ev1,ev2,ev3}));
+        pub2.Publish(Capture(400,34,new[]{ev1,ev2},ann1));
+        pub2.Publish(Capture(500,35,new[]{ev1,ev2,ev3},ann2));
         using var peer2=listener2.AcceptTcpClientAsync(deadline.Token).AsTask().GetAwaiter().GetResult();
         peer2.ReceiveTimeout=5000;peer2.SendTimeout=5000;
         using var stream2=peer2.GetStream();

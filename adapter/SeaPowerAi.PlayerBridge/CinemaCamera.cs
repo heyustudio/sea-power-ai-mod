@@ -56,6 +56,13 @@ internal sealed class CinemaCamera
         if(broadcast&&opponentProvider?.Invoke() is {} opp&&opp.Source.CinemaActorId(actor) is string enemy)return "opp:"+enemy;
         return null;
     }
+    internal bool MatchesActorId(ObjectBase? actor,string id){
+        if(actor==null)return false;
+        if(id.StartsWith("opp:",StringComparison.Ordinal))
+            return broadcast&&opponentProvider?.Invoke() is {} opp&&opp.Source.CinemaActorId(actor) is string enemy&&
+                id.Length==enemy.Length+4&&string.CompareOrdinal(id,4,enemy,0,enemy.Length)==0;
+        return source.CinemaActorId(actor)==id;
+    }
     private object? ResolveSubject(long scene,string id)=>id.StartsWith("opp:",StringComparison.Ordinal)
         ?(broadcast&&opponentProvider?.Invoke() is {} opp?opp.Source.CameraSubject(opp.Scene,id.Substring(4)):null)
         :source.CameraSubject(scene,id);

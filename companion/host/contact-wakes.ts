@@ -202,13 +202,12 @@ function observeClosing(entry:Entry,actorId:string,distance:number,at:number,fre
   return closing;
 }
 
-function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,skipCombatChecks:boolean,freshHostile:boolean,seeding:boolean,readSpeed?:ReadContactSpeed){
+function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:Entry,role:string,fix:ReturnType<typeof freshFix>,at:number,skipCombatChecks:boolean,freshHostile:boolean,seeding:boolean,speedKnots:number|undefined){
   const evidence:Evidence={own_weapons:[],exposed:new Map(),visual:[],proximity:[]};
   const reportedType=c.details?.reported_type;
   const missile=reportedType==='missile',land=reportedType==='land';
   const plottedLand=land&&!!reportedContactPoint(c);
   const possible:Row[]=c.details?.identification===3?c.classification?.possible_weapon_ranges??[]:[];
-  const speedKnots=contactSpeed(s,c,readSpeed);
   for(const u of units){
     // Missiles alert threatened units via own_unit_missile_inbound; visual sightings of SAMs
     // or already-plotted stationary land installations are not scout discoveries.
@@ -219,7 +218,17 @@ function groupEvidence(units:Member[],s:Row,c:Row,observers:Set<string>,entry:En
     const other=possible.find(w=>w.target_role===u.role&&positive(w.range_nmi));
     const rings=proximityRings(u,reportedType,vulnerable,speedKnots);
     if(!own&&!other&&!rings)continue;
+    const maxNmi=Math.max(own?own.nmi*exitFactor:0,other?other.range_nmi*exitFactor:0,rings?rings.outer*proximityExitFactor:0)+25;
+    const latGapNmi=Math.abs(u.position.latitude_deg-fix.latitude_deg)*60;
+    if(latGapNmi>maxNmi&&!entry.targets.has(u.id)&&!entry.threats.has(u.id)&&!entry.proximityTier.has(u.id)){
+      entry.rangeRef.delete(u.id);
+      continue;
+    }
     const distance=distanceNmi(u.position,fix);
+    if(distance>maxNmi&&!entry.targets.has(u.id)&&!entry.threats.has(u.id)&&!entry.proximityTier.has(u.id)){
+      entry.rangeRef.delete(u.id);
+      continue;
+    }
     const closing=observeClosing(entry,u.id,distance,at,freshHostile);
 
     if(!skipCombatChecks){
@@ -310,7 +319,8 @@ export class ContactBubbles {
   private groups=new Map<string,Map<string,Entry>>();
   private missileSalvos=new Map<string,Map<string,number>>();
   private raidCooldowns=new Map<string,Map<string,number>>();
-  clear(){this.groups.clear();this.missileSalvos.clear();this.raidCooldowns.clear();}
+  private lastPresent=new Set<string>();
+  clear(){this.groups.clear();this.missileSalvos.clear();this.raidCooldowns.clear();this.lastPresent.clear();}
 
   /** Latch contacts already present in a group's (or Theater's) opening baseline without emitting wakes. */
   seedOwner(s:Row,owner:string|undefined,owners:Ownership,readSpeed?:ReadContactSpeed){
@@ -334,7 +344,8 @@ export class ContactBubbles {
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
       if(!fix&&!observers.size)continue;
       const entry=tracks.get(c.track_id)??makeEntry(at);
-      const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,false,true,readSpeed);
+      const speedKnots=c.details?.reported_type==='aircraft'?contactSpeed(s,c,readSpeed):undefined;
+      const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,false,true,speedKnots);
       for(const actor of evidence.visual)entry.visualAt.set(actor,at);
       entry.last=at;
       if(entryHasState(entry))tracks.set(c.track_id,entry);
@@ -386,13 +397,18 @@ export class ContactBubbles {
       present.add(u.actor_id);
       let units=groups.get(key);if(!units){units=[];groups.set(key,units);}units.push(member(u));
     }
-    if(!groups.size){this.groups.clear();this.missileSalvos.clear();this.raidCooldowns.clear();return;}
+    if(!groups.size){this.groups.clear();this.missileSalvos.clear();this.raidCooldowns.clear();this.lastPresent.clear();return;}
+    let membersChanged=false;
+    for(const id of this.lastPresent)if(!present.has(id)){membersChanged=true;break;}
+    this.lastPresent=present;
     const at=s.simulation_s;
     for(const c of s.contacts){
       const id=c.track_id,prior=before.get(id);
       if(c.affiliation!==3){for(const tracks of this.groups.values())tracks.delete(id);continue;}
       const fix=freshFix(c),role=plotRoles[c.details?.reported_type];
       const hasAffChange=affiliationChanges.has(id);
+      const reportedType=c.details?.reported_type;
+      const speedKnots=reportedType==='aircraft'?contactSpeed(s,c,readSpeed):undefined;
       const observers=new Set<string>();
       if(c.details?.detections_known)for(const d of c.details.detections??[])
         if(d.source==='local'&&d.sensor_label==='Visual'&&freshAge(d.age_sim_s)&&d.observer_actor_id)observers.add(d.observer_actor_id);
@@ -403,13 +419,13 @@ export class ContactBubbles {
         const freshHostile=hasAffChange&&!selfMarked;
         let tracks=this.groups.get(key);if(!tracks){tracks=new Map();this.groups.set(key,tracks);}
         const old=tracks.get(id);
-        if(old)retainMembers(old,actor=>present.has(actor));
+        if(old&&membersChanged)retainMembers(old,actor=>present.has(actor));
         if(!fix&&!observers.size){if(old)old.last=at;continue;}
         const entry=old??makeEntry(at);
         const wasTarget=entry.targets.size>0,wasWeaponThreat=entry.threats.size>0||entry.visualAt.size>0;
         const prevArmedTier=entry.maxArmedTier,prevVulnerableTier=entry.maxVulnerableTier;
         // When a commander marks a contact hostile itself, latch its current proximity tier silently so it does not self-wake 1s later.
-        const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,freshHostile,selfMarked,readSpeed);
+        const evidence=groupEvidence(units,s,c,observers,entry,role,fix,at,isTheater&&!this.theaterCombat,freshHostile,selfMarked,speedKnots);
         const {own_weapons,exposed,visual,proximity}=evidence;
         for(const actor of visual)entry.visualAt.set(actor,at);
         entry.last=at;

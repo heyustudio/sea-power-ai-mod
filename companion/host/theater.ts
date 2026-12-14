@@ -528,7 +528,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(!model)throw Error(`Selected ${key} model unavailable: ${p.provider} / ${p.model}`);
     return roleAgent(settings,key,model.contextWindow,instructions+(custom?customInstructions(key):'')+missionOpening,endpointTotalSlots(models,p.provider));
   }
-  const current=async()=>((await harness.snapshot(assignments,root.id,ctx))?.items??[]);
+  let cachedRoster:Assignment[]|undefined;
+  const current=async()=>{if(cachedRoster!==undefined)return cachedRoster;return cachedRoster=((await harness.snapshot(assignments,root.id,ctx))?.items??[]);};
   const playerExcluded=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true).map((u:Row)=>u.actor_id));
   const isPlayerControlled=(s:Row,actor:string)=>s.own_units.some((u:Row)=>u.actor_id===actor&&u.player_controlled===true);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
@@ -1013,9 +1014,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     for(const u of snap?.own_units??[])if(u.player_controlled===true)owners[u.actor_id]='Player';
     missionEvents.setOwners(owners);live.reportOwnership(session,owners);
   }
-  function pendingAlerts(s:Row,roster:Assignment[],group?:Assignment){
+  function pendingAlerts(s:Row,roster:Assignment[],group?:Assignment,excluded:Set<string>=playerExcluded(s)){
     const actors=new Set(group?group.actors:roster.flatMap(g=>g.actors));
-    const excluded=playerExcluded(s);
     const owns=(id:string)=>!excluded.has(id)&&(group?actors.has(id):!actors.has(id));
     const watch=group||singleCommander?new Set<string>(s.own_units.filter((u:Row)=>owns(u.actor_id)).flatMap((u:Row)=>
       (u.native_route??[]).flatMap((l:Row)=>[l.attack?.track_id,l.visual_track_id].filter(Boolean)))):undefined;
@@ -1040,6 +1040,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const liveIds=liveActorIds(snap);
           const remaining=group.actors.filter(a=>!actors.includes(a)&&liveIds.has(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);requirePlay(epoch);state.items=after;
           return {before,after,name:group.name,remaining};},requirePlay(epoch));
+        cachedRoster=copyRoster(after);
         syncHandoffs(before,after);return {name,remaining};
       },epoch);
       const r={actors:[...new Set(actors)],remaining,to:'Theater',handoff};resetReadStreak(api.conversationId);record('agent_tool','release_units',r,name);
@@ -1253,6 +1254,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(messages.at(-1)?.role==='user'){tr.counts.clear();tr.readRounds=0;tr.lastReadRound=0;tr.anyReadRounds=0;tr.lastAnyReadRound=0;tr.refusalRounds=0;}
       tr.roundId++;turnReads.set(id,tr);
       const s=fresh(),episode=episodes.get(id)??{failures:0,delayed:false};episodes.set(id,episode);
+      const prevWatch=watches.get(id);if(prevWatch)clearTimeout(prevWatch.late);
       const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
         record('agent_status','Waiting for model response',{state:'delayed',attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)},name);
@@ -1359,7 +1361,8 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       finally{if(watches.get(id)===w)watches.delete(id);}
     }
   })]});registry.install(requestHealth);
-  const matchBriefingImages=live.briefingImages;
+  // Player inline briefing images belong strictly to the player side; never attach them to Opposing Commander turns.
+  const matchBriefingImages=live.opposing?[]:live.briefingImages;
   const briefingAttachments=defineExtension({name:'commander-briefing-images',hooks:[hook(GenerationTask,{
     beforeRequest:async({messages},api)=>{
       if(!matchBriefingImages.length)return;
@@ -1421,6 +1424,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           requirePlay(epoch);if(target)after.push(target);state.items=after;
           return {before,after,target,prevRole,first:!prev,rosterChanged,orderChanged};},requirePlay(epoch));
         const g=change.target;
+        cachedRoster=copyRoster(change.after);
         if(g&&change.first)conversationRoles.set(g.id,assignmentRole(g));
         if(change.rosterChanged)syncHandoffs(change.before,change.after);
         if(!g||!playing(epoch))return {...change,opening:undefined};
@@ -1471,8 +1475,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const theaterTools=defineExtension({name:'theater-control',tools:singleCommander?[flightDeck]:[assign,flightDeck,theaterMessage]});registry.install(theaterTools);
   const theaterExtensions=singleCommander?[readTools,groupTools,submarineTools,theaterTools,contextRecovery,briefingAttachments,requestHealth]:[readTools,groupTools,theaterTools,...(delegation?[delegation]:[]),contextRecovery,briefingAttachments,requestHealth];
   async function reconcileFormations(s:Row,epoch:number,sendNotices:boolean){
+    if(cachedRoster!==undefined&&cachedRoster.length===0)return;
     const change=await withLease(async()=>{
-      const before=copyRoster(await current()),splits=formationConflicts(fresh(),before);
+      const before=copyRoster(await current());
+      if(!before.length)return;
+      const splits=formationConflicts(fresh(),before);
       if(!splits.length)return;
       const after=copyRoster(before);
       for(const {members,owner} of splits){
@@ -1482,6 +1489,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
       const remaining=after.filter(g=>g.actors.length);
       await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);requirePlay(epoch);state.items=remaining;},requirePlay(epoch));
+      cachedRoster=copyRoster(remaining);
       syncHandoffs(before,remaining);return {before,after:remaining,splits};
     },epoch);
     if(!change||!sendNotices||!playing(epoch))return;
@@ -1509,6 +1517,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       ...(u?.tactical_state?.flight_deck?{includes_flight_deck:true}:{}),...extra};
   };
   async function pruneDepartedActors(s:Row,epoch:number){
+    if(cachedRoster!==undefined&&cachedRoster.length===0)return;
     await withLease(async()=>{
       const before=copyRoster(await current());
       if(!before.length)return;
@@ -1525,14 +1534,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       });
       if(!changed)return;
       await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);requirePlay(epoch);state.items=after;},requirePlay(epoch));
+      cachedRoster=copyRoster(after);
       syncHandoffs(before,after,s);
     },epoch);
   }
   async function syncPlayerControl(s:Row,epoch:number,queueNotices:boolean){
+    const currentExcluded=new Set<string>();
+    for(const u of s.own_units)if(u.player_controlled===true&&u.tactical_state?.damage_state!=='destroyed')currentExcluded.add(u.actor_id);
+    if(currentExcluded.size===0&&lastPlayerControlled.size===0){
+      for(const u of s.own_units)if(u.tactical_state?.damage_state!=='destroyed'&&!isSpottingAircraft(u))knownOwnUnits.add(u.actor_id);
+      return;
+    }
     await withLease(async()=>{
       const liveIds=new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
       const operationalKnown=new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed'&&!isSpottingAircraft(u)).map((u:Row)=>u.actor_id));
-      const currentExcluded=new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true&&u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
       const newlyExcluded=[...currentExcluded].filter(id=>!lastPlayerControlled.has(id)&&knownOwnUnits.has(id));
       const newlyReturned=[...lastPlayerControlled].filter(id=>!currentExcluded.has(id)&&liveIds.has(id));
       const setChanged=currentExcluded.size!==lastPlayerControlled.size||[...currentExcluded].some(id=>!lastPlayerControlled.has(id));
@@ -1548,6 +1563,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(kept.length)after.push({...g,actors:kept});
         }
         await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);requirePlay(epoch);state.items=after;},requirePlay(epoch));
+        cachedRoster=copyRoster(after);
         syncHandoffs(before,after,s);
       }else if(setChanged){
         publishOwnership(before,s);
@@ -1721,6 +1737,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(routineWinner===undefined||dueAt<earliestDue){routineWinner=id;earliestDue=dueAt;}
         }
         if(routineWinner!==undefined&&!pausedOrders.has(routineWinner)&&!clock.slotReady(now,baseReviewInterval,activeCount))routineWinner=undefined;
+        const snapExcluded=playerExcluded(snap);
         for(const group of [undefined,...roster]){
           if(rosterChanged())break;
           const id=group?.id??root.id,isTheater=!group;if(queuedWarnings.has(id))continue;
@@ -1729,7 +1746,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           if(!playing(epoch)||live.compressionHeld)break;
           const s=fresh();if(s.simulation_rate<=0)break;
           const latest=missionEvents.cursor;
-          const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group),gap=missionEvents.hasGap(cursor,group?.name);
+          const {cursor,immediate:triggers,deferred}=pendingAlerts(s,roster,group,s===snap?snapExcluded:playerExcluded(s)),gap=missionEvents.hasGap(cursor,group?.name);
           const warningsOnly=inFlight.has(id)||isTheater&&beforeOpening(s);
           if(warningsOnly&&!triggers.some(e=>missionEvents.shouldSteerWarning(e,group?.name)))continue;
           const operational=isTheater||hasOperationalUnits(s,group,s===snap?snapUnits:undefined);

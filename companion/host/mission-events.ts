@@ -385,16 +385,16 @@ export class MissionEvents {
           identification==='identified'&&(!old||reportedIdentification(old)!=='identified')&&affiliation!=='friendly'&&affiliation!=='neutral';
         const material=old&&(old.affiliation!==c.affiliation||old.details?.identification!==c.details?.identification||old.details?.reported_type!==c.details?.reported_type||
           old.classification?.label!==c.classification?.label||old.classification?.detail_label!==c.classification?.detail_label);
-        const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
-          ?c.reported_motion.speed_knots:this.readSpeed?.(s,c);
-        const newlyFastUnknown=affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'&&
-          typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots&&!this.fastUnknownNotified.has(id);
-        if(newlyFastUnknown)this.fastUnknownNotified.add(id);
-        if(isNew||changed||material||newlyFastUnknown){
+        const newlyFastUnknown=affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'&&!this.fastUnknownNotified.has(id);
+        const speed=newlyFastUnknown?(typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
+          ?c.reported_motion.speed_knots:this.readSpeed?.(s,c)):undefined;
+        const fastUnknown=newlyFastUnknown&&typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots;
+        if(fastUnknown)this.fastUnknownNotified.add(id);
+        if(isNew||changed||material||fastUnknown){
           const event={kind:isNew?'contact_new':'contact_changed',simulation_s:at,track_id:id,affiliation,affiliation_basis:reportedAffiliationBasis(c),
             identification,label:c.classification?.label??c.details?.reported_type,reported_type:c.details?.reported_type,
-            ...(newlyFastUnknown&&!(typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots))?{estimated_speed_knots:speed}:{})};
-          const wake=isNew||changed||newlyFastUnknown;
+            ...(fastUnknown&&!(typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots))?{estimated_speed_knots:speed}:{})};
+          const wake=isNew||changed||fastUnknown;
           add(event,{plotWake:wake?'watched':'task-watch',...(markedSelf&&!changed?(markedSelf.owner?{skipOwner:markedSelf.owner}:{skipTheater:true}):{}),plannedActors:planned.get(id)});
           if(wake)digestCandidates.push({event,contact:c});
         }
@@ -480,10 +480,11 @@ export class MissionEvents {
       for(const c of s.contacts){
         const affiliation=reportedAffiliation(c),identification=reportedIdentification(c);
         this.lastAffiliation.set(c.track_id,affiliation);
-        const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
-          ?c.reported_motion.speed_knots:this.readSpeed?.(s,c);
-        if(affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'&&
-          typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots)this.fastUnknownNotified.add(c.track_id);
+        if(affiliation==='unknown'&&identification!=='identified'&&c.details?.reported_type==='aircraft'){
+          const speed=typeof c.reported_motion?.speed_knots==='number'&&Number.isFinite(c.reported_motion.speed_knots)
+            ?c.reported_motion.speed_knots:this.readSpeed?.(s,c);
+          if(typeof speed==='number'&&Number.isFinite(speed)&&speed>=fastUnknownAirKnots)this.fastUnknownNotified.add(c.track_id);
+        }
       }
       this.bubbles.seedOwner(s,undefined,this.owners,this.readSpeed);
       for(const owner of new Set(Object.values(this.owners)))if(owner&&owner!=='Player')this.bubbles.seedOwner(s,owner,this.owners,this.readSpeed);

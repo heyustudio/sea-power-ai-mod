@@ -104,7 +104,7 @@ test('LiveSession loads staged briefing images without embedding them in LiveSta
   await opposing.scan();
   assert.equal(player.briefingImages.length,1);
   assert.equal(player.briefingImages[0].key,'Attachment_A_Tanker_Plan');
-  assert.equal(opposing.briefingImages.length,1,'opposing session also receives substantive inline images');
+  assert.equal(opposing.briefingImages.length,0,'opposing LiveSession does not duplicate player inline briefing images');
   assert.ok(!JSON.stringify(player.state).includes(tinyPng.toString('base64')),'LiveState SSE payload stays free of base64 image bytes');
 
   await writeFile(join(offer,'preview'),'menu\n\n\n\n');
@@ -268,4 +268,36 @@ test('prepareBriefingImageBlocks resizes oversized images to model limits, cache
   assert.notEqual(first[1].data,images[0].data);
   assert.equal(first[2].type,'text');
   assert.match(first[2].text,/Corrupt_Scan.*cannot be prepared/i);
+});
+
+test('openTheater never attaches player inline briefing images to Opposing Commander turns',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-opp-no-img-'));
+  await mkdir(join(dir,'matches'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+
+  const opposing=new LiveSession(dir,dir,()=>dir);
+  t.after(()=>opposing.close());
+  opposing.state={phase:'live',title:'Operation Blackbuck 1',description:'Strike Stanley',briefing:'Defend Stanley airfield.',session:'opp-blackbuck'};
+  // Even if briefingImages were populated directly, Opposing Theater must never attach player images.
+  opposing.briefingImages=[{key:'Attachment_A_Tanker_Plan',mimeType:'image/png',data:tinyPng.toString('base64')}];
+  opposing.snapshot={
+    session_id:'wire-opp',simulation_s:10,simulation_rate:1,snapshot_sequence:1,contacts:[],
+    own_units:[{actor_id:'SAM-1',kind:4,identity:{display_name:'Roland 1',class_label:'Roland'}}],
+  };
+  opposing.playEnabled=true;
+
+  const models=createModels();
+  const fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:false,input:['text','image']}]});
+  models.setProvider(fake.provider);
+  const seen:Message[][]= [];
+  fake.setResponses([ctx=>{seen.push(ctx.messages.slice());return fauxAssistantMessage('Defenses ready.');}]);
+
+  const theater=await openTheater(opposing,dir,models,defaults,'opp-blackbuck');
+  t.after(()=>theater.close());
+  await theater.send('Report readiness.','opp-turn-1');
+  const deadline=Date.now()+4000;
+  while(!seen.length&&Date.now()<deadline)await new Promise(r=>setTimeout(r,20));
+  assert.ok(seen.length>=1,'opposing theater took a turn');
+  const hasImage=seen[0].some(m=>m.role==='user'&&Array.isArray(m.content)&&m.content.some(b=>b.type==='image'));
+  assert.equal(hasImage,false,'Opposing Commander must not receive player inline briefing images');
 });

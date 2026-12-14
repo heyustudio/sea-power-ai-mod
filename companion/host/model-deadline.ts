@@ -67,10 +67,14 @@ export function withModelDeadline(models:Models,deadline:number|((model:Model<Ap
     const cancel=()=>finish('aborted','Request cancelled');
     const totalTimer=setTimeout(()=>finish('error',deadlineError),policy.totalMs);
     let idleTimer:ReturnType<typeof setTimeout>|undefined=policy.ttftMs<policy.totalMs?setTimeout(()=>finish('error',deadlineError),policy.ttftMs):undefined;
+    let stallTimerArmed=false;
     const resetStall=()=>{
       if(settled)return;
+      if(policy.stallMs>=policy.totalMs){if(idleTimer){clearTimeout(idleTimer);idleTimer=undefined;}return;}
+      if(stallTimerArmed&&idleTimer){idleTimer.refresh();return;}
       if(idleTimer)clearTimeout(idleTimer);
-      idleTimer=policy.stallMs<policy.totalMs?setTimeout(()=>finish('error',deadlineError),policy.stallMs):undefined;
+      idleTimer=setTimeout(()=>finish('error',deadlineError),policy.stallMs);
+      stallTimerArmed=true;
     };
     function cleanup(){clearTimeout(totalTimer);if(idleTimer)clearTimeout(idleTimer);parent?.removeEventListener('abort',cancel);}
     if(parent?.aborted){cancel();return output;}

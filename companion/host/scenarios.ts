@@ -1,4 +1,4 @@
-import {constants,openSync,fstatSync,readSync,closeSync} from 'node:fs';import {open,readdir,realpath} from 'node:fs/promises';import {basename,dirname,join,relative,resolve,sep} from 'node:path';import {createHash} from 'node:crypto';
+import {constants,openSync,fstatSync,readSync,closeSync} from 'node:fs';import {open,readdir,realpath,stat} from 'node:fs/promises';import {basename,dirname,join,relative,resolve,sep} from 'node:path';import {createHash} from 'node:crypto';
 import type {Scenario,ScenarioBriefing} from '../shared/scenarios.ts';
 
 // The only intentionally listed hidden mission; it stays out of normal play's picker.
@@ -194,11 +194,13 @@ const lines=(s:string)=>s.replace(/\\n/g,'\n');
 type Entry=Scenario & {relative:string;opening:string;stockVisible:boolean};
 export class ScenarioCatalog{
   private cache?:{until:number;entries:Promise<Map<string,Entry>>};
+  private readonly fileCache=new Map<string,{mtimeMs:number;size:number;entry:Entry|null}>();
   private readonly game:string;
   constructor(game:string){this.game=game;}
   private entries(){if(!this.cache||this.cache.until<Date.now())this.cache={until:Date.now()+15000,entries:this.scan()};return this.cache.entries;}
   private async scan(){
     const found=new Map<string,Entry>();
+    const seenPaths=new Set<string>();
     const scanRoot=async(base:string,prefix:string,defaultGroup:string,isStock:boolean)=>{
       let root;try{root=await realpath(base);}catch{return;}
       const top=join(root,'missions');if(await realpath(top).catch(()=>null)!==top)return;
@@ -212,20 +214,33 @@ export class ScenarioCatalog{
           if(d.isDirectory()&&!hidden&&!/_(?:briefing|data)$/i.test(d.name)){await walk(path,depth+1,depth===0?'':group||category);continue;}
           if(!d.isFile()||!/\.ini$/i.test(d.name))continue;
           const rel=prefix+relative(root,path).split(sep).join('/');if(hidden&&(!isStock||rel!==legacyOpponent))continue;
+          const cacheKey=`${path}|${group}|${category}|${hidden?1:0}`;
+          seenPaths.add(cacheKey);
+          let fileStat;try{fileStat=await stat(path);}catch{continue;}
+          const cached=this.fileCache.get(cacheKey);
+          if(cached&&cached.mtimeMs===fileStat.mtimeMs&&cached.size===fileStat.size){
+            if(cached.entry)found.set(cached.entry.id,cached.entry);
+            continue;
+          }
           const bytes=await boundedBytes(root,path,missionLimit);
           const doc=sections(bytes?.toString('utf8')??''),lang=doc.get('language_en'),mission=doc.get('mission'),general=doc.get('general');
-          if(!mission||general?.get('hidden')?.toLowerCase()==='true'||(isStock&&relVideo(root,path)))continue;
+          if(!mission||general?.get('hidden')?.toLowerCase()==='true'||(isStock&&relVideo(root,path))){
+            this.fileCache.set(cacheKey,{mtimeMs:fileStat.mtimeMs,size:fileStat.size,entry:null});continue;
+          }
           const id=createHash('sha256').update(rel).digest('hex').slice(0,24),side=mission.get('playertaskforce');
           // Never expose another side's start message, future events, or raw mission data.
           const start=side&&/^Taskforce\d+$/i.test(side)?lang?.get(`${side.toLowerCase()}startmessage`):undefined;
-          found.set(id,{id,relative:rel,title:(lang?.get('name')??basename(path,'.ini')).slice(0,180),group:group||(depth===0&&defaultGroup?defaultGroup:category),
+          const entry:Entry={id,relative:rel,title:(lang?.get('name')??basename(path,'.ini')).slice(0,180),group:group||(depth===0&&defaultGroup?defaultGroup:category),
              description:lines(lang?.get('description')??'').slice(0,2400),opening:lines(start?.split('|')[1]??'').slice(0,12000),
-             stockVisible:!hidden});
+             stockVisible:!hidden};
+          this.fileCache.set(cacheKey,{mtimeMs:fileStat.mtimeMs,size:fileStat.size,entry});
+          found.set(id,entry);
         }
       };await walk(top,0,'');
     };
     await scanRoot(userRoot(this.game),'user/','User Missions',false);
     await scanRoot(stockRoot(this.game),'','',true);
+    for(const key of this.fileCache.keys())if(!seenPaths.has(key))this.fileCache.delete(key);
     return found;
   }
   async list(opponent=false):Promise<Scenario[]>{return [...(await this.entries()).values()].filter(s=>s.stockVisible||opponent)

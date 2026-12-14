@@ -613,11 +613,28 @@ public sealed partial class NativeSurfaceNavigation
     private string Status(object task)=>Convert.ToString(status.Read(task),CultureInfo.InvariantCulture)??"";
     private List<QueuedLeg> PresentLegs(QueuedRoute r)
     {
-        if(!SameRoot(r))return new List<QueuedLeg>();
+        var result=new List<QueuedLeg>();
+        if(!SameRoot(r))return result;
         var links=RootConnections(r.Root);
-        return r.Legs.FindAll(l=>IndexOf(links,l.Task)>=0);
+        for(int i=0;i<r.Legs.Count;i++)
+        {
+            var leg=r.Legs[i];
+            if(IndexOf(links,leg.Task)>=0)result.Add(leg);
+        }
+        return result;
     }
-    private NativeRouteLeg[] PendingLegs(QueuedRoute r)=>PresentLegs(r).ConvertAll(l=>l.Order.Project(l.Started||Status(l.Task)=="Running")).ToArray();
+    private NativeRouteLeg[] PendingLegs(QueuedRoute r)
+    {
+        var present=PresentLegs(r);
+        if(present.Count==0)return Array.Empty<NativeRouteLeg>();
+        var result=new NativeRouteLeg[present.Count];
+        for(int i=0;i<present.Count;i++)
+        {
+            var l=present[i];
+            result[i]=l.Order.Project(l.Started||Status(l.Task)=="Running");
+        }
+        return result;
+    }
     private void TrackLeg(QueuedRoute r,QueuedLeg l) {r.Legs.Add(l);plannedTasks[l.Task]=(r,l);}
     private void ForgetRoute(QueuedRoute r) {foreach(var leg in r.Legs) plannedTasks.Remove(leg.Task);nativeRoutes.Remove(r.ActorId);}
     private bool SameRoot(QueuedRoute r)=>ReferenceEquals(root.Read(r.Authority.Actor),r.Root) &&

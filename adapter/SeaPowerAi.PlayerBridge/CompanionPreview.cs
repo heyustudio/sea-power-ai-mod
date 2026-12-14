@@ -33,7 +33,7 @@ internal sealed class CompanionPreview
     private bool started,working;
     private volatile PreviewState pending=new PreviewState();
     private long nextGeneration,stagedGeneration=-1,writtenGeneration=-1;
-    private string? selectedFile,stagedTitle,stagedDescription,written;
+    private string? selectedFile,stagedMissionPath,stagedLanguage,stagedTitle,stagedDescription,written;
     private long nextHeartbeat;
     internal readonly CompanionBriefings Briefings;
     internal readonly CompanionAutoExit AutoExit;
@@ -109,9 +109,18 @@ internal sealed class CompanionPreview
         var state=pending;
         if(state.Generation!=stagedGeneration)
         {
-            stagedTitle=null;stagedDescription=null;
-            if(string.IsNullOrEmpty(state.MissionPath)) ClearStaged();
-            else StageMission(state.MissionPath,state.Language,out stagedTitle,out stagedDescription);
+            if(string.IsNullOrEmpty(state.MissionPath))
+            {
+                if(stagedMissionPath!=null)ClearStaged();
+                stagedMissionPath=null;stagedLanguage=null;stagedTitle=null;stagedDescription=null;
+            }
+            else if(!string.Equals(state.MissionPath,stagedMissionPath,StringComparison.OrdinalIgnoreCase)||
+                    !string.Equals(state.Language,stagedLanguage,StringComparison.Ordinal))
+            {
+                stagedTitle=null;stagedDescription=null;
+                StageMission(state.MissionPath,state.Language,out stagedTitle,out stagedDescription);
+                stagedMissionPath=state.MissionPath;stagedLanguage=state.Language;
+            }
             stagedGeneration=state.Generation;
         }
         string value=state.EnrichFromIni&&!string.IsNullOrEmpty(stagedTitle)

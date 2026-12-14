@@ -672,6 +672,7 @@ test('cleanupFinishedMatch removes transient SQLite files and empty pending dirs
   await Promise.all([
     writeFile(join(dir,clean+'.jsonl'),'{}'),writeFile(join(dir,clean+'.mission'),clean),
     writeFile(join(dir,clean+'.sqlite'),'db'),writeFile(join(dir,clean+'.sqlite-wal'),'wal'),writeFile(join(dir,clean+'.sqlite-shm'),'shm'),
+    writeFile(join(dir,clean+'.profiles.json'),'{}'),writeFile(join(dir,clean+'.opening'),'brief'),
     mkdir(join(dir,clean+'.pending')),
     writeFile(join(dir,busy+'.sqlite'),'db'),
     mkdir(join(dir,busy+'.pending')).then(()=>writeFile(join(dir,busy+'.pending','order'),'{}')),

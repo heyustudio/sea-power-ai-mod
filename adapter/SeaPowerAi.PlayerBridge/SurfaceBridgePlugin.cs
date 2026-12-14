@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-47";
+    private const string CompanionBridgeRevision="companion-48";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -42,6 +42,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
     private volatile CompanionPreview? preview;
     private volatile CompanionScenario? scenario;
     private WorkshopHost? workshopHost;
+    private Newtonsoft.Json.Linq.JObject? lastStartAllUnitsState;
     private volatile WorkshopMenu? workshopMenu;
     private volatile int captureGeneration;
     private volatile bool inEncyclopedia;
@@ -214,8 +215,14 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         }
         menu?.Start();
         workshopMenu?.Tick(lifetime.Elapsed.TotalSeconds,inEncyclopedia);
-        if(!inEncyclopedia&&player.Active==null&&workshopHost?.State?["startAllUnits"]?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean)
-            player.PlayerControl?.SetDefaultToAi((bool)workshopHost.State["startAllUnits"]!);
+        if(!inEncyclopedia&&player.Active==null){
+            var hostState=workshopHost?.State;
+            if(!ReferenceEquals(hostState,lastStartAllUnitsState)){
+                lastStartAllUnitsState=hostState;
+                if(hostState?["startAllUnits"]?.Type==Newtonsoft.Json.Linq.JTokenType.Boolean)
+                    player.PlayerControl?.SetDefaultToAi((bool)hostState["startAllUnits"]!);
+            }
+        }
         menu?.SetWorking(CaptureEnabled);
         if(menu!=null){
             commanderTraffic??=new CommanderTraffic(Logger,QueueCommanderPrompt);
@@ -308,8 +315,9 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         {
             if(!link.FastReferencePending.IsEmpty)
             {
-                var budget=Stopwatch.StartNew();
-                for(int processed=0;processed<8 && (processed==0 || budget.Elapsed.TotalMilliseconds<2.0) && link.FastReferencePending.TryDequeue(out var request);processed++)
+                long startTick=Stopwatch.GetTimestamp();
+                double tickLimit=2.0*(Stopwatch.Frequency/1000.0);
+                for(int processed=0;processed<8 && (processed==0 || (Stopwatch.GetTimestamp()-startTick)<tickLimit) && link.FastReferencePending.TryDequeue(out var request);processed++)
                 {
                     Dictionary<string,object?> answer;
                     if(IsRangeRequest(request))
@@ -487,6 +495,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             foreach(var channel in new[]{player,opponent})if(channel.Active is {Drained:false} link){StopMain(link,"game_destroyed");DrainStopping(link,force:true);}
             NativeBattlefieldHooks.UnpatchAll();
             NativeJammingObservation.UnpatchAll();
+            CinemaCameraInput.UnpatchAll();
+            CinemaNativeCues.UnpatchAll();
             PlayerUnitControlMenu.Stop();
             workshopHost?.Dispose();
             CleanupOwnDiscoveryDirectory();
