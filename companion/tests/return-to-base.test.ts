@@ -4,7 +4,8 @@ import {mkdtemp,rm} from 'node:fs/promises';import {join} from 'node:path';impor
 import {createModels} from '@earendil-works/pi-ai/models';
 import type {Message} from '@earendil-works/pi-ai';
 import {fauxProvider,fauxAssistantMessage,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {LiveSession} from '../host/live.ts';import {openTheater,type ChatLine} from '../host/theater.ts';
+import {LiveSession} from '../host/live.ts';import {openTheater,playerReport,type ChatLine} from '../host/theater.ts';
+import {scopedReport} from '../host/report-reads.ts';
 import {MissionEvents} from '../host/mission-events.ts';
 import {defaults} from './fixture-settings.ts';import type {Row} from '../shared/replay.ts';import {fixtureBridge} from './fixture-bridge.ts';
 
@@ -103,4 +104,24 @@ test('cancel RTB requires an advertised recovery and waits for navigation to reo
   assert.equal(errors.length,2);assert.match(JSON.stringify(errors[0]),/cannot currently cancel RTB/);assert.match(JSON.stringify(errors[1]),/Waypoint unavailable/);
   const returning=live.chat.find(l=>l.text==='read_report')?.data?.result.own_units[0];
   assert.equal(returning?.can_cancel_rtb,true);assert.equal(returning?.navigation_scope,null);
+});
+
+test('can_cancel_rtb is reported only while recovering and omitted for non-RTB or post-carrier-loss loitering aircraft',()=>{
+  const snap={session_id:'link',scene_generation:1,simulation_s:10,simulation_rate:1,snapshot_sequence:1,contacts:[],own_units:[
+    {actor_id:'loiter',kind:3,tactical_state:{activity:'Loitering',native_actions:['set_doctrine']}},
+    {actor_id:'bingo',kind:3,tactical_state:{activity:'BingoFuel',native_actions:['set_doctrine']}},
+    {actor_id:'rtb',kind:3,tactical_state:{activity:'ReturnToBase',native_actions:['set_doctrine','cancel_rtb']}},
+  ]};
+  const full=playerReport(snap);
+  const byId=Object.fromEntries(full.own_units.map((u:Row)=>[u.id,u]));
+  assert.equal('can_cancel_rtb' in byId.loiter,false,'non-RTB loitering aircraft omits can_cancel_rtb');
+  assert.equal(byId.loiter.can_return_to_base,false);
+  assert.equal(byId.bingo.can_cancel_rtb,false,'BingoFuel aircraft explicitly reports can_cancel_rtb: false');
+  assert.equal(byId.rtb.can_cancel_rtb,true,'cancellable RTB aircraft reports can_cancel_rtb: true');
+
+  const move=scopedReport(full,['loiter','bingo','rtb'],'movement');
+  const moveById=Object.fromEntries(move.own_units.map((u:Row)=>[u.id,u]));
+  assert.equal('can_cancel_rtb' in moveById.loiter,false,'movement section omits can_cancel_rtb when not recovering');
+  assert.equal(moveById.bingo.can_cancel_rtb,false,'movement section keeps can_cancel_rtb: false during BingoFuel');
+  assert.equal(moveById.rtb.can_cancel_rtb,true,'movement section keeps can_cancel_rtb: true during cancellable RTB');
 });

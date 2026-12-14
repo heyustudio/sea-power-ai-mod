@@ -14,8 +14,8 @@ export function validateReportInput(a:Static<typeof reportToolArgs>){
 // Integer schemas coerce fractional input by truncation. A cursor must match exactly.
 export const reportChangesArgs=obj({since:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,
   description:'Positive integer snapshot_sequence from the last complete battlefield report.'}))});
-const fields={summary:'class damage_state observed_activity fuel_remaining_pct fuel_unlimited electronic_warfare',movement:'position observed_heading_deg speed_knots command_speed_knots observed_altitude_ft observed_depth_ft observed_activity observed_activity_reason can_cancel_rtb navigation_scope active_tasks native_route waypoint_queue queued_waypoints',formation:'formation speed_scope navigation_scope',deck:'flight_deck'};
-const optionalSectionFields:Partial<Record<typeof reportSections[number],string[]>>={summary:['refuel','tanker'],movement:['refuel','tanker']};
+const fields={summary:'class damage_state observed_activity fuel_remaining_pct fuel_unlimited electronic_warfare',movement:'position observed_heading_deg speed_knots command_speed_knots observed_altitude_ft observed_depth_ft observed_activity observed_activity_reason navigation_scope active_tasks native_route waypoint_queue queued_waypoints',formation:'formation speed_scope navigation_scope',deck:'flight_deck'};
+const optionalSectionFields:Partial<Record<typeof reportSections[number],string[]>>={summary:['refuel','tanker'],movement:['can_cancel_rtb','refuel','tanker']};
 export function scopedReport(report:Row,ids?:string[],section?:typeof reportSections[number]){
   const units:Row[]=report.own_units.filter((u:Row)=>ids?ids.includes(u.id):section!=='deck'||u.flight_deck!=null);
   const keys=section?['id','name','commander',...fields[section].split(' ')]:undefined;

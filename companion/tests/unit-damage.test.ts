@@ -105,6 +105,7 @@ test('flight_deck_inoperable wakes Theater even on a non-leader, alerts on repai
   assert.match(taskPolicy('SAG','fleet'),/wake-homing torpedo.*ahead of your bow.*stop.*dormant in a ship’s baffles/);
   assert.match(taskPolicy('SAG','fleet'),/sprint_and_drift.*set_doctrine/);
   assert.match(taskPolicy('SAG','fleet'),/aa_salvo_size.*set_doctrine/);
+  assert.match(taskPolicy('SAG','fleet'),/Weapons Tight or Free.*fire-control horizon.*manual engage cannot bypass/);
   assert.match(taskPolicy('SAG','fleet'),/fighters_engage_ashm: true.*set_doctrine/);
   assert.match(taskPolicy('SAG','fleet'),/allow_alignment: false/);
   assert.match(taskPolicy('Sub','submarine'),/sprint and drift.*plan/);

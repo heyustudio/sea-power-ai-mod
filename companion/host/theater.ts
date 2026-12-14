@@ -15,7 +15,7 @@ import {formationReport,movementScope,ownerOf,formationMembers,requireWholeForma
 import {canCancelRtb,canReturnToBase,landingReports} from './recovery.ts';
 import {isReturningToBase} from '../shared/aircraft-recovery.ts';
 import {silentRunningReport} from './silent-running.ts';
-import {aaSalvoSizes,doctrineReport,doctrineValues} from './doctrine.ts';
+import {aaSalvoSizes,doctrineReport,doctrineValues,validateDoctrineUpdate,type DoctrineUpdate} from './doctrine.ts';
 import {activeJammingReport,canJam,emconReport,emconStates,snorkelReport,snorkelActions} from './platform-switches.ts';
 import {distanceNmi,isTrackTarget,point,pointRef,targetRef,validPoint} from './point-ref.ts';
 import {sensorPowerReport,radarRoleReport,radarRoles,powerStates} from './sensor-power.ts';
@@ -285,14 +285,17 @@ const exactEngagementId=reportedId('Exact owned engagement task_id from active_t
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
 export const markContactToolArgs=obj({track_id:trackId,affiliation:oneOf(knownAffiliations)});
-export const actToolArgs=obj({...unitArgs,action:union([
+export const actToolArgs=obj({
+  actor_id:opt(actorId),
+  actor_ids:opt(arr(actorId,{minItems:1,maxItems:16,uniqueItems:true,description:'Batch target IDs (supported by set_doctrine; provide actor_id or actor_ids, not both).'})),
+  action:union([
   obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
   obj({op:lit('visual_identify'),track_id:positionedTrackId}),
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Set target to {"track_id":"..."} to track a contact, or coordinates / contact_estimate / area_center for a fixed point. Verify active_jamming in the next observation (observed_emcon can stay on while radars remain off).'}),target:targetRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
   obj({op:lit('set_unit_speed',{description:'Set speed in knots along the current heading or route (use plan to relocate or withdraw a loitering unit). Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num()}),
   obj({op:lit('set_vertical_preset',{description:'Change altitude/depth preset immediately; also updates queued waypoint heights/depths.'}),preset_id:reportedId('Preset ID from this unit’s vertical_presets.')}),
   obj({op:lit('silent_running',{description:'Submarine cavitation-avoidance speed cap; separate from EMCON/sensors.'}),state:oneOf(['on','off'])}),
-  obj({op:lit('set_doctrine',{description:'Set weapons posture and/or standing orders present in resolved_auto_engagement. Provide at least one field; omit fields to leave unchanged.'}),
+  obj({op:lit('set_doctrine',{description:'Set weapons posture and/or standing orders present in resolved_auto_engagement. Provide at least one field; omit fields to leave unchanged. Pass top-level actor_ids (up to 16) to apply the same update across a flight, formation, or package in one call.'}),
     value:opt(oneOf(doctrineValues,{description:'Weapons posture from doctrine_choices. Verify observed_doctrine and resolved_auto_engagement.auto_attack_surface.'})),
     sprint_and_drift:opt(bool({description:'Surface ships (when in resolved_auto_engagement): cycle 10m Full sprint (towed sonar retracted) and 2m 1/3 drift (passive towed sonar deployed) along waypoint routes.'})),
     allow_alignment:opt(bool({description:'Surface ships (when in resolved_auto_engagement): allow (true) or forbid (false) automatic turns to unmask weapon firing arcs.'})),
@@ -317,6 +320,9 @@ export const controlWireTorpedoToolArgs=obj({...unitArgs,
   cut_wire:opt(bool({description:'Optional: true cuts the guidance wire (e.g., before going flank speed to evade).'})),
 });
 export function validateActInput(args:Row){
+  const hasSingle=args.actor_id!==undefined,hasBatch=args.actor_ids!==undefined;
+  if(hasSingle===hasBatch)throw Error('Provide actor_id, or actor_ids for set_doctrine (not both)');
+  if(hasBatch&&args.action?.op!=='set_doctrine')throw Error('actor_ids is only supported for set_doctrine');
   if(args.action?.op==='jam'&&!args.action.target)
     throw Error('jam requires target: {"track_id":"..."} or a point ({"latitude_deg":...,"longitude_deg":...})');
   if(args.action?.op==='set_towed_array'){
@@ -432,7 +438,7 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckMode:DeckReportMo
   const compactSonar=compactSensorControls(rawSonarModes.sonar_modes,'sonar');
   const towedArrays=rawTowedArrays.towed_arrays&&Object.keys(rawTowedArrays.towed_arrays).length?rawTowedArrays.towed_arrays:undefined;
   const vertical=verticalReport(u),silent=silentRunningReport(u),towedDecoys=towedDecoyReport(u);
-  const air=u.kind===3||u.kind===4,sonobuoyMode=air?sonobuoyModeReport(u):{};
+  const air=u.kind===3||u.kind===4,rtb=air&&isReturningToBase(u),sonobuoyMode=air?sonobuoyModeReport(u):{};
   const criticalEffects=u.tactical_state?.critical_effects;
   const doctrine=doctrineReport(u);
   const emcon=emconReport(u);
@@ -442,7 +448,7 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckMode:DeckReportMo
   const fallbackPts=roundWaypoints(fallbackWaypoints(u));
   const rawForActions={...vertical,...silent,...doctrine,...emcon,...snorkel,...rawSensorPower,...rawRadarRoles,...rawSonarModes,...rawTowedArrays,...towedDecoys,
     can_radio_identify:canRadioIdentify(u),can_visual_identify:canVisualIdentify(u),can_cancel_action:canCancelAction(u),formation:formationReport(u),
-    ...(air?{can_return_to_base:canReturnToBase(u),can_cancel_rtb:canCancelRtb(u),...sonobuoyMode}:{}),
+    ...(air?{can_return_to_base:canReturnToBase(u),...(rtb?{can_cancel_rtb:canCancelRtb(u)}:{}),...sonobuoyMode}:{}),
     can_jam:canJam(u),navigation_scope:navigationScope,speed_scope:speedScope};
   const actions=availableActions(u,rawForActions);
   const r={id:u.actor_id,name:u.identity?.display_name,class:u.identity?.class_label,...vertical,...deckReport(u,includeDeckStores,deckMode),...silent,
@@ -454,7 +460,8 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckMode:DeckReportMo
     ...towedDecoys,
     can_radio_identify:rawForActions.can_radio_identify,can_visual_identify:rawForActions.can_visual_identify,can_cancel_action:rawForActions.can_cancel_action,
     formation:rawForActions.formation,speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
-    ...storeReport(u),...(air?{can_return_to_base:rawForActions.can_return_to_base,can_cancel_rtb:rawForActions.can_cancel_rtb,
+    ...storeReport(u),...(air?{can_return_to_base:rawForActions.can_return_to_base,
+      ...(rtb?{can_cancel_rtb:rawForActions.can_cancel_rtb}:{}),
       fuel_remaining_pct:round1(u.tactical_state?.fuel_remaining_pct)??null,
       ...(u.tactical_state?.fuel_range?.basis==='unlimited'?{fuel_unlimited:true}:{}),
       ...(u.tactical_state?.refuel?{refuel:u.tactical_state.refuel}:{}),
@@ -905,7 +912,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const scene=fresh().scene_generation,card=await live.terrainMap(session,center,spacing_nmi);requirePlay(epoch);
       const map=fresh().scene_generation===scene&&card&&(card.status!=='ok'||card.scene_generation===scene)?card:{status:'terrain_unavailable'};
       if(!worker)record('agent_tool','sample_terrain',{center,spacing_nmi,status:map.status},name);return result(map);}});
-  const engagementRange=defineTool({name:'preview_engagement_range',description:'Preview the stock range envelope for a fitted weapon against a current positioned track. Compare estimated_contact_distance_nmi with min_range_nmi and max_range_nmi; check limiting_factor and observed_simulation_s. Skip calling this when the unit is already well beyond the weapon’s known max_range_nmi.',
+  const engagementRange=defineTool({name:'preview_engagement_range',description:'Preview the stock range envelope for a fitted weapon against a current positioned track. Compare estimated_contact_distance_nmi with min_range_nmi and max_range_nmi; check limiting_factor and observed_simulation_s. Skip calling this when the unit is already well beyond the weapon’s known max_range_nmi, or on fleeting terminal missiles already covered by native air defense.',
     parameters:obj({actor_id:actorId,weapon_id:fittedWeaponId,track_id:positionedTrackId}),replay:'safe',
     execute:async(args,api)=>{const epoch=live.playEpoch,id=api.conversationId,{name,worker}=await readScope(id);requirePlay(epoch);
       const guarded=worker?undefined:guardReportRead(id,fresh(),`preview_engagement_range:${args.actor_id}:${args.weapon_id}:${args.track_id}`,false);
@@ -1111,10 +1118,87 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         },error=>{missionEvents.clearContactMark(args.track_id,args.affiliation);throw error;});
       }catch(error){missionEvents.clearContactMark(args.track_id,args.affiliation);throw error;}
     },undefined,'plot')});
-  const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  async function assignedDoctrineBatch(conversation:ConversationId,actorIds:string[],fields:Row,update:DoctrineUpdate){
+    const expires=Date.now()+commandCreditWaitMs,epoch=live.playEpoch;
+    const requested={actor_ids:actorIds,...fields};
+    const results:Row[]=[];
+    let succeeded=0,threadName='',releasePermit:(()=>void)|undefined;
+    try{
+      for(let i=0;i<actorIds.length;i++){
+        const actorId=actorIds[i];
+        try{
+          for(;;){
+            const dispatch=await withLease(async()=>{
+              const {all,assignment,name}=await scope(conversation);requirePlay(epoch);
+              threadName=name;
+              const s=fresh();
+              if(s.simulation_rate<=0){pausedOrders.add(conversation);throw Error(simulationPausedMessage);}
+              const unit=s.own_units.find((u:Row)=>u.actor_id===actorId);
+              try{
+                assertControl(all,assignment?.id,actorId);
+                validateDoctrineUpdate(unit!,update);
+              }catch(error){
+                return {refused:true as const,actorName:unit?.identity?.display_name,error:error instanceof Error?error.message:String(error)};
+              }
+              if(!live.movementCredit())return;
+              pausedOrders.delete(conversation);
+              const reply=live.setDoctrine(session,actorId,update,name,s.session_id);
+              releasePermit?.();releasePermit=undefined;
+              return {refused:false as const,actorName:unit?.identity?.display_name,reply};
+            },epoch);
+            if(!dispatch){
+              releasePermit?.();releasePermit=undefined;
+              releasePermit=await live.waitForCommandCredit(expires-Date.now(),playRun.context.abortSignal);
+              continue;
+            }
+            if(dispatch.refused){
+              results.push({actor_id:actorId,...(dispatch.actorName?{actor_name:dispatch.actorName}:{}),status:'refused',error:dispatch.error});
+              break;
+            }
+            const native_receipt=await dispatch.reply;
+            succeeded++;
+            results.push({actor_id:actorId,...(dispatch.actorName?{actor_name:dispatch.actorName}:{}),status:'ok',native_receipt});
+            break;
+          }
+        }catch(error){
+          releasePermit?.();releasePermit=undefined;
+          if(succeeded>0&&playing(epoch)){
+            const message=error instanceof Error?error.message:String(error);
+            for(let j=i;j<actorIds.length;j++)results.push({actor_id:actorIds[j],status:'refused',error:message});
+            break;
+          }
+          throw error;
+        }
+      }
+      if(succeeded===0){
+        const unique=[...new Set(results.map(r=>r.error as string))];
+        const summary=unique.length===1?unique[0]:results.map(r=>`${r.actor_id}: ${r.error}`).join('; ');
+        throw Error(summary);
+      }
+      resetReadStreak(conversation);
+      record('agent_tool','set_doctrine',{requested,results},threadName);
+      return result({requested,results:results.map(r=>r.status==='ok'?{...r,native_receipt:commanderReceipt(r.native_receipt)}:r)});
+    }catch(error){
+      releasePermit?.();releasePermit=undefined;
+      await recordRefusal(conversation,epoch,'set_doctrine',requested,error);
+      throw error;
+    }
+  }
+  const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation; set_doctrine also accepts top-level actor_ids for up to 16 units). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
-    try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,actor_id:args.actor_id},error);throw error;}
-    const action={...args.action,actor_id:args.actor_id};
+    try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,...(args.actor_id!==undefined?{actor_id:args.actor_id}:{}),...(args.actor_ids!==undefined?{actor_ids:args.actor_ids}:{})},error);throw error;}
+    if(args.actor_ids&&args.action.op==='set_doctrine'){
+      const {op:_,...fields}=args.action;
+      const update:DoctrineUpdate={
+        ...(fields.value!==undefined?{value:fields.value}:{}),
+        ...(fields.sprint_and_drift!==undefined?{sprint_and_drift:fields.sprint_and_drift}:{}),
+        ...(fields.allow_alignment!==undefined?{allow_alignment:fields.allow_alignment}:{}),
+        ...(fields.aa_salvo_size!==undefined?{aa_salvo_size:fields.aa_salvo_size}:{}),
+        ...(fields.fighters_engage_ashm!==undefined?{fighters_engage_ashm:fields.fighters_engage_ashm}:{}),
+      };
+      return assignedDoctrineBatch(api.conversationId,args.actor_ids,fields,update);
+    }
+    const action={...args.action,actor_id:args.actor_id!};
     if(action.op==='cease_fire'||action.op==='formation_cease_fire')return assignedOrder(api.conversationId,'act',action,(name,linkId)=>{
       if(action.op==='cease_fire')return live.issueMovement(session,action.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'cease-fire',setting_value:'start'});
       const roster=formationMembers(fresh(),action.actor_id);if(!roster)throw Error('Current native formation required');

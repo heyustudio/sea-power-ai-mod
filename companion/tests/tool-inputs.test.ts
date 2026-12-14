@@ -101,7 +101,11 @@ test('plan validates routes and movementActions validates immediate movement ord
     {...unit,action:{op:'release_engagement'}},
     {...unit,action:{op:'engage',target:{track_id:'track-1'},weapon_id:'weapon-1'}},
     {...unit,action:{op:'engage',target:point,weapon_id:'weapon-1'}},
+    {actor_ids:['A','B'],action:{op:'set_doctrine',value:'hold'}},
   ],[
+    [{action:{op:'set_doctrine',value:'hold'}},/Provide actor_id, or actor_ids/],
+    [{...unit,actor_ids:['A','B'],action:{op:'set_doctrine',value:'hold'}},/Provide actor_id, or actor_ids/],
+    [{actor_ids:['A','B'],action:{op:'cease_fire'}},/actor_ids is only supported for set_doctrine/],
     [{...unit,link_id:'link',action:{op:'cease_fire'}},/link_id: unknown field/],
     [{...unit,action:{op:'set_unit_speed',speed_knots:12,movement_scope:'formation'}},/movement_scope: unknown field/],
     [{...unit,action:{op:'set_vertical_preset',action:'set_height',preset_id:'height-1'}},/action: unknown field/],
