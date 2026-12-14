@@ -49,7 +49,7 @@ export function LiveSetup(props:{playerControl:JSX.Element;cinemaControl:JSX.Ele
             <For each={groups()}>{([name,items])=><section class="scenario-group" aria-label={name}>
               <h2>{name}</h2><ul><For each={items}>{s=><li><button class="picker-choice" type="button" aria-current={selected()?.id===s.id?'true':undefined} disabled={pending()} onClick={()=>select(s.id)}>{s.title}</button></li>}</For></ul>
             </section>}</For>
-             <Show when={!visible().length}><p class="muted">{query()?'No matching scenarios.':'No installed stock scenarios found.'}</p></Show>
+             <Show when={!visible().length}><p class="muted">{query()?'No matching scenarios.':'No installed scenarios found.'}</p></Show>
           </Show>
         </div>
       </nav>

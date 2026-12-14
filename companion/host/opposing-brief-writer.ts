@@ -67,7 +67,7 @@ export async function readMissionIni(game:string,rawPath:string):Promise<string|
   const stock=normalized.replace(/^.*\/StreamingAssets\/original\//i,'');
   const category=/^(missions|campaigns)\/(.+\.ini)$/i.exec(stock);
   if(category)return readBoundedFile(join(originalRoot,category[1]),join(originalRoot,stock),missionFileLimit);
-  const userMatch=/\/StreamingAssets\/user\/(.+\.ini)$/i.exec(normalized);
+  const userMatch=/^(?:.*\/StreamingAssets\/)?user\/(.+\.ini)$/i.exec(normalized);
   if(userMatch){
     const userRoot=join(game,'Sea Power_Data/StreamingAssets/user');
     return readBoundedFile(userRoot,resolve(userRoot,userMatch[1]),missionFileLimit);
