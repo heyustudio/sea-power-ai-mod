@@ -53,11 +53,11 @@ export function applyModelCompatibility(model:Model<Api>,payload:unknown,profile
   const field=limit===undefined?undefined:outputTokenFields(model)?.find(key=>typeof payload[key]==='number'&&payload[key]>limit);
   const defaults=defaultToolSchema(model);
   const tools=defaults&&(profile.toolSchema??defaults)==='typed'&&Array.isArray(payload.tools)?payload.tools:undefined;
-  const dropDefaultEffort=isEndpointProvider(model.provider)&&profile.effort==='default'&&Object.hasOwn(payload,'reasoning_effort');
+  const dropDefaultEffort=isEndpointProvider(model.provider)&&profile.effort==='default'&&(Object.hasOwn(payload,'reasoning_effort')||Object.hasOwn(payload,'chat_template_kwargs'));
   if(!field&&!tools&&!dropDefaultEffort)return;
   const request={...payload};
   if(field)request[field]=limit;
-  if(dropDefaultEffort)delete request.reasoning_effort;
+  if(dropDefaultEffort){delete request.reasoning_effort;delete request.chat_template_kwargs;}
   if(tools)request.tools=tools.map(tool=>{
     if(!isRecord(tool)||tool.type!=='function'||!isRecord(tool.function)||!Object.hasOwn(tool.function,'parameters'))return tool;
     return {...tool,function:{...tool.function,parameters:typedToolSchema(tool.function.parameters)}};

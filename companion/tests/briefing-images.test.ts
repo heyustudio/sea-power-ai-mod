@@ -13,11 +13,13 @@ import {
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
 import {generateOpposingBrief} from '../host/opposing-brief-writer.ts';
+import {deflateSync} from 'node:zlib';
+import {prepareBriefingImageBlocks} from '../host/briefing-images.ts';
 import {defaults} from './fixture-settings.ts';
 import {fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 
-const tinyPng=Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082','hex');
-const tinyJpeg=Buffer.from('ffd8ffe000104a46494600010100000100010000ffd9','hex');
+const tinyPng=Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c636868680000030401814bd3d2100000000049454e44ae426082','hex');
+const tinyJpeg=Buffer.from('ffd8ffe000104a46494600010200000100010000ffc00011080001000103002200011101021101ffdb00430006040506050406060506070706080a100a0a09090a140e0f0c1017141818171416161a1d251f1a1b231c1616202c20232627292a29191f2d302d283025282928ffdb0043010707070a080a130a0a13281a161a2828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828282828ffc4001f0000010501010101010100000000000000000102030405060708090a0bffc400b5100002010303020403050504040000017d01020300041105122131410613516107227114328191a1082342b1c11552d1f02433627282090a161718191a25262728292a3435363738393a434445464748494a535455565758595a636465666768696a737475767778797a838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae1e2e3e4e5e6e7e8e9eaf1f2f3f4f5f6f7f8f9faffc4001f0100030101010101010101010000000000000102030405060708090a0bffc400b51100020102040403040705040400010277000102031104052131061241510761711322328108144291a1b1c109233352f0156272d10a162434e125f11718191a262728292a35363738393a434445464748494a535455565758595a636465666768696a737475767778797a82838485868788898a92939495969798999aa2a3a4a5a6a7a8a9aab2b3b4b5b6b7b8b9bac2c3c4c5c6c7c8c9cad2d3d4d5d6d7d8d9dae2e3e4e5e6e7e8e9eaf2f3f4f5f6f7f8f9faffda000c03000001110211003f0028a28a00ffd9','hex');
 
 const blackBuckXml=`<Border xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
   <Grid>
@@ -232,4 +234,38 @@ test('generateOpposingBrief includes inline briefing images only when the writer
   const textBrief=await generateOpposingBrief({models,settings:textSettings,input:{title:'Operation Blackbuck 1'},images});
   assert.equal(textBrief,'Defend Stanley airfield.');
   assert.equal(typeof seen[1],'string');
+});
+
+function solidPng(width:number,height:number){
+  const crc32=(buf:Buffer)=>{let c=0xffffffff;for(const b of buf){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^(c&1?0xedb88320:0);}return (c^0xffffffff)>>>0;};
+  const chunk=(type:string,data:Buffer)=>{
+    const len=Buffer.alloc(4);len.writeUInt32BE(data.length);
+    const t=Buffer.from(type),crc=Buffer.alloc(4);crc.writeUInt32BE(crc32(Buffer.concat([t,data])));
+    return Buffer.concat([len,t,data,crc]);
+  };
+  const ihdr=Buffer.alloc(13);ihdr.writeUInt32BE(width,0);ihdr.writeUInt32BE(height,4);ihdr[8]=8;ihdr[9]=2;
+  const rows=Array.from({length:height},()=>Buffer.alloc(1+width*3,64));
+  for(const row of rows)row[0]=0;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',ihdr),chunk('IDAT',deflateSync(Buffer.concat(rows))),chunk('IEND',Buffer.alloc(0))]);
+}
+
+test('prepareBriefingImageBlocks resizes oversized images to model limits, caches results, and omits corrupt images',async()=>{
+  const models=createModels();
+  const fake=fauxProvider({models:[{id:'tight-vlm',reasoning:false,input:['text','image']}]});
+  models.setProvider(fake.provider);
+  const tightModel={...models.getModel('faux','tight-vlm')!,inputLimits:{images:{resize:{maxWidth:32,maxHeight:32,maxBytes:100_000}}}};
+  const images=[
+    {key:'Oversized_Chart',mimeType:'image/png' as const,data:solidPng(96,48).toString('base64')},
+    {key:'Corrupt_Scan',mimeType:'image/png' as const,data:Buffer.from('89504e470d0a1a0a00000000','hex').toString('base64')},
+  ];
+  const first=await prepareBriefingImageBlocks(images,tightModel);
+  const second=await prepareBriefingImageBlocks(images,tightModel);
+  assert.equal(first,second,'fitted blocks are cached per (images, limits)');
+  assert.equal(first.length,3);
+  assert.equal(first[0].type,'text');
+  assert.match(first[0].text,/Resized from 96x48 to 32x16/);
+  assert.equal(first[1].type,'image');
+  assert.notEqual(first[1].data,images[0].data);
+  assert.equal(first[2].type,'text');
+  assert.match(first[2].text,/Corrupt_Scan.*cannot be prepared/i);
 });

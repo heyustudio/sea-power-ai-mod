@@ -14,7 +14,7 @@ Additional MIT notices for components whose npm distributions omit a license
 file (and for browser assets):
 
 Pi and Chord — Copyright (c) 2025 Mario Zechner; Earendil Works contributors.
-https://github.com/earendil-works/pi/blob/v1.8.0/LICENSE
+https://github.com/earendil-works/pi/blob/v1.10.0/LICENSE
 LobeHub icons — Copyright (c) 2023 LobeHub. Model-provider marks identify the
 corresponding providers; they do not imply endorsement.
 https://github.com/lobehub/lobe-icons/blob/c9236c6735763f2778e7ca759488f9a486450249/LICENSE

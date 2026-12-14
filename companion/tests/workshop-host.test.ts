@@ -231,12 +231,16 @@ test('staged host ships a compact payload and a working QuickJS worker', {skip:!
   const entry=process.env.COMPANION_SMOKE_ENTRY!,app=resolve(dirname(entry),'../..');
   const files=(await readdir(app,{recursive:true,withFileTypes:true})).filter(f=>f.isFile());
   assert.ok(files.length<200,`Expected bundled host and web UI; found ${files.length} files in app/`);
+  const hostLicenses=await readFile(join(app,'HOST-LICENSES.txt'),'utf8');
   const typeboxNotice=await readFile(new URL('../THIRD_PARTY_NOTICES/typebox-LICENSE',import.meta.resolve('@earendil-works/pi-schema')),'utf8');
-  assert.ok((await readFile(join(app,'HOST-LICENSES.txt'),'utf8')).includes(typeboxNotice.trimEnd()),'Missing bundled TypeBox license');
+  assert.ok(hostLicenses.includes(typeboxNotice.trimEnd()),'Missing bundled TypeBox license');
+  assert.ok(hostLicenses.includes('@earendil-works/pi-images@')&&hostLicenses.includes('THIRD-PARTY.md:'),'Missing bundled pi-images license notices');
   const wasmPath=createRequire(entry).resolve('quickjs-wasi/quickjs.wasm');
   assert.equal(wasmPath,join(app,'node_modules/quickjs-wasi/quickjs.wasm'),'Worker must use the staged WASM');
+  const imagesWasmPath=createRequire(entry).resolve('@earendil-works/pi-images/pi-images.wasm');
+  assert.equal(imagesWasmPath,join(app,'node_modules/@earendil-works/pi-images/pi-images.wasm'),'Image processor must use the staged WASM');
   const wasm=await WebAssembly.compile(await readFile(wasmPath));
-  const worker=new Worker(join(dirname(entry),'worker.js'),{workerData:{code:'return 6 * 7',tools:[],globals:[],store:{},interrupt:new SharedArrayBuffer(4),wasm}});
+  const worker=new Worker(join(dirname(entry),'worker.js'),{workerData:{code:'return 6 * 7',tools:[],globals:[],pendingNamespaces:[],store:{},interrupt:new SharedArrayBuffer(4),wasm}});
   t.after(()=>worker.terminate());
   const [result]=await once(worker,'message');
   assert.equal(result.type,'done',JSON.stringify(result));assert.equal(result.ok,true);assert.equal(JSON.parse(result.value),42);

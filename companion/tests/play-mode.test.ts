@@ -331,13 +331,14 @@ test('endpoint discovery reads llama.cpp meta.n_ctx and /props capabilities and 
   assert.equal(endpointTotalSlots(models,provider),2);
   const catalog=await providerCatalog(models,async()=>false);
   const local=catalog.find(p=>p.id===provider)!;
-  assert.deepEqual(local.models[0].efforts,['default','low','high','xhigh']);
-  // Model default (effort: 'default') never sends reasoning_effort even if a model's /props advertises 'none'.
+  assert.deepEqual(local.models[0].efforts,['default','off','low','high','xhigh']);
+  // Model default (effort: 'default') never sends reasoning_effort or chat_template_kwargs even when /props advertises effort levels.
   const {applyModelCompatibility}=await import('../host/model-compatibility.ts');
   const qwenModel=models.getModel(provider,'Qwen4-35B-A3B')!;
-  const compatOut=applyModelCompatibility(qwenModel,{model:qwenModel.id,reasoning_effort:'none'},{provider,model:qwenModel.id,effort:'default',reviewIntervalSeconds:60,instructions:''});
+  const compatOut=applyModelCompatibility(qwenModel,{model:qwenModel.id,reasoning_effort:'none',chat_template_kwargs:{enable_thinking:false}},{provider,model:qwenModel.id,effort:'default',reviewIntervalSeconds:60,instructions:''});
   assert.equal((compatOut?.payload as Row)?.reasoning_effort,undefined);
-  // Verify reasoning_content survives full pi-durable Harness + SQLite + withModelDeadline + sanitizeHistoryMessages across turns.
+  assert.equal((compatOut?.payload as Row)?.chat_template_kwargs,undefined);
+  // Verify chat_template_kwargs effort control (Pi 1.10 #12994) and reasoning_content replay across turns.
   const {Harness,createRegistry,defineExtension,defineTool}=await import('@earendil-works/pi-durable');
   const {openNodeSqliteStorage}=await import('@earendil-works/pi-durable/storage/sqlite/node');
   const {BACKGROUND_CONTEXT}=await import('@earendil-works/chord/context');
@@ -353,8 +354,14 @@ test('endpoint discovery reads llama.cpp meta.n_ctx and /props capabilities and 
     assert.equal((await sub1.wait(BACKGROUND_CONTEXT)).status,'done');
     const sub2=await conv.submit({type:'input',requestId:'t2',content:'Turn 2'},BACKGROUND_CONTEXT);
     assert.equal((await sub2.wait(BACKGROUND_CONTEXT)).status,'done');
-    assert.equal(calls.length,3);
-    assert.equal(calls[0].reasoning_effort,'low');
+    const offConv=await harness.createConversation({ownership:{kind:'ownerless'},agent:{extensions:[counterExt],model:{provider,modelId:'Qwen4-35B-A3B'},thinkingLevel:'off'}},BACKGROUND_CONTEXT);
+    const subOff=await offConv.submit({type:'input',requestId:'t-off',content:'Turn off'},BACKGROUND_CONTEXT);
+    assert.equal((await subOff.wait(BACKGROUND_CONTEXT)).status,'done');
+    assert.equal(calls.length,4);
+    assert.equal(calls[0].reasoning_effort,undefined);
+    assert.deepEqual(calls[0].chat_template_kwargs,{enable_thinking:true,reasoning_effort:'low'});
+    assert.equal(calls[3].reasoning_effort,undefined);
+    assert.deepEqual(calls[3].chat_template_kwargs,{enable_thinking:false});
     const turn2Assistants=calls[2].messages.filter((m:Row)=>m.role==='assistant');
     assert.deepEqual(turn2Assistants.map((m:Row)=>m.reasoning_content),['Initial tactical thought.','Turn 1 wrap-up.']);
   }finally{await harness.close(BACKGROUND_CONTEXT);}
