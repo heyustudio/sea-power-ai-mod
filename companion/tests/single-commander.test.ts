@@ -22,7 +22,7 @@ for(const side of ['player','opponent'] as const)test(`Single Commander (${side}
   live.state={phase:'live',title:'Fixture',session:side,description:'Survey area.',briefing:opposing?'Opposing survey orders.':'Player briefing.'};
   live.playEnabled=true;
   live.profile={native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]};
-  if(!opposing)live.briefingImages=[{key:'chart',mimeType:'image/png',data:'iVBORw0KGgo='}];
+  if(!opposing)live.briefingImages=[{key:'chart',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC'}];
   const frame=(seq:number,reports:Row[])=>{
     live.snapshot={session_id:'wire',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',kind:1}],
       mission_briefing:{initial_orders_chunks:['Survey at noon.'],text_chunks:['Dockside briefing.']},mission_reports:reports};

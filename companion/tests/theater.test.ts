@@ -335,7 +335,11 @@ test('after a failed summarization, local compaction lets the commander recover 
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,contextWindow:80_000}]});models.setProvider(fake.provider);
   const old='Older plot data. '.repeat(8_000),recent='Recent review. '.repeat(10_000);
   fake.setResponses([
-    fauxAssistantMessage('Monitoring.'),
+    ({messages})=>{
+      const sys=messages.find(m=>m.role==='system');
+      assert.match(sys?.sections?.model??'',new RegExp(`<model>\\nYou are powered by the model .*${defaults.theater.model.replaceAll('.','\\.')}.*\\n</model>`));
+      return fauxAssistantMessage('Monitoring.');
+    },
     ({messages})=>{
       assert.match(JSON.stringify(messages[0]),/context summarization assistant/);
       return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Invalid request (400)'});

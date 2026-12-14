@@ -9,6 +9,7 @@ import type {LiveState} from './live.ts';
 import type {BriefingImage} from './scenarios.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {withModelDeadline} from './model-deadline.ts';
+import {prepareBriefingImageBlocks} from './briefing-images.ts';
 
 const missionFileLimit=4*1024*1024;
 const maxBriefLength=4000;
@@ -376,15 +377,10 @@ export async function generateOpposingBrief(args:{
   const model=models.getModel(profile.provider,profile.model);
   if(!model)return;
   const bounded=withModelDeadline(models,deadlineMs);
-  const attached=images?.length&&model.input.includes('image')?images:[];
-  const content:UserMessage['content']=attached.length
-    ?[
-      {type:'text',text:JSON.stringify(input)},
-      ...attached.flatMap(img=>[
-        {type:'text' as const,text:`Mission briefing image (${img.key}):`},
-        {type:'image' as const,data:img.data,mimeType:img.mimeType},
-      ]),
-    ]
+  const imageBlocks=images?.length?await prepareBriefingImageBlocks(images,model):[];
+  signal?.throwIfAborted();
+  const content:UserMessage['content']=imageBlocks.length
+    ?[{type:'text',text:JSON.stringify(input)},...imageBlocks]
     :JSON.stringify(input);
   const context:Context={
     systemPrompt:writerSystemPrompt,

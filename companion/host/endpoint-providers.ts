@@ -99,11 +99,18 @@ async function discover(url:string,key?:string):Promise<{models:EndpointModel[];
   return {models:[...found.values()],props};
 }
 
-function openAiEffortMap(effortLevels?:string[]):ThinkingLevelMap|undefined{
+const llamaEffortKwargs={
+  enable_thinking:{$var:'thinking.enabled' as const},
+  reasoning_effort:{$var:'thinking.effort' as const},
+};
+
+function llamaEffortMap(effortLevels?:string[]):ThinkingLevelMap|undefined{
   if(!effortLevels?.length)return undefined;
   const supported=new Set(effortLevels);
-  const offValue=supported.has('none')?'none':supported.has('off')?'off':null;
-  const map:Record<string,string|null>={off:offValue};
+  if(!effortKeys.some(level=>supported.has(level)))return undefined;
+  // Leave `off` unmapped unless the template declares a dedicated `none`/`off` level:
+  // `off: null` hides `off`, whereas leaving it unmapped offers `off` (sending `enable_thinking: false`).
+  const map:Record<string,string|null>=supported.has('none')?{off:'none'}:supported.has('off')?{off:'off'}:{};
   for(const level of effortKeys)map[level]=supported.has(level)?level:null;
   return map as ThinkingLevelMap;
 }
@@ -112,15 +119,17 @@ function register(models:MutableModels,e:Endpoint){
   const id=providerId(e.url);
   const slotMap=modelSlotMap(models);
   if(validSlots(e.totalSlots))slotMap.set(id,e.totalSlots);else slotMap.delete(id);
-  const effortMap=e.reasoning==='qwen'?{minimal:null,medium:null,high:null}
-    :e.reasoning==='openai'?openAiEffortMap(e.effortLevels):undefined;
+  const llamaEfforts=e.reasoning==='openai'?llamaEffortMap(e.effortLevels):undefined;
+  const effortMap=e.reasoning==='qwen'?{minimal:null,medium:null,high:null}:llamaEfforts;
   const entries=e.models.map((model):Model<'openai-completions'>=>{
     const contextWindow=e.contextWindow??model.contextWindow??32768;
     return {id:model.id,name:model.id,api:'openai-completions',provider:id,baseUrl:e.url,
       input:['text'],reasoning:e.reasoning!=='server',contextWindow,maxTokens:Math.min(32768,contextWindow),
       ...(effortMap?{thinkingLevelMap:effortMap}:{}),cost:{input:0,output:0,cacheRead:0,cacheWrite:0},
       compat:{supportsStore:false,supportsDeveloperRole:false,supportsStrictMode:false,maxTokensField:'max_tokens',
-        supportsReasoningEffort:e.reasoning==='openai',thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':'openai'}};
+        supportsReasoningEffort:e.reasoning==='openai'&&!llamaEfforts,
+        thinkingFormat:e.reasoning==='qwen'?'qwen-chat-template':llamaEfforts?'chat-template':'openai',
+        ...(llamaEfforts?{chatTemplateKwargs:llamaEffortKwargs}:{})}};
   });
   models.setProvider(createProvider({id,name:e.url,baseUrl:e.url,models:entries,api:endpointChat,
     auth:{apiKey:{name:'Endpoint API key',resolve:async()=>({auth:{apiKey:e.apiKey||'local'}})}}}));

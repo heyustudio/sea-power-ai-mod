@@ -5,7 +5,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {BACKGROUND_CONTEXT as ctx,withCancel} from '@earendil-works/chord/context';
 import type {Models} from '@earendil-works/pi-ai/models';
 import {isRetryableAssistantError} from '@earendil-works/pi-ai/utils/retry';
-import {Harness,createRegistry,defineTool,defineExtension,defineTask,hook,hookTask,GenerationTask,CompactionTask,AgentDoc,AssistantEntry,ToolResultEntry,LiveDoc,configure,defineDoc,type AfterToolsDecision,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
+import {Harness,createRegistry,defineTool,defineExtension,defineTask,hook,hookTask,section,GenerationTask,CompactionTask,AgentDoc,AssistantEntry,ToolResultEntry,LiveDoc,configure,defineDoc,type AfterToolsDecision,type ConversationId,type Conversation,type AgentChange,type Submission,type EntryId,type LiveState as PiLiveState} from '@earendil-works/pi-durable';
 import {openNodeSqliteStorage} from '@earendil-works/pi-durable/storage/sqlite/node';
 import {createCodemodeExtension} from '@earendil-works/pi-durable/codemode';
 import {CodemodeSandbox} from '@earendil-works/pi-codemode';
@@ -32,6 +32,7 @@ import {commanderReceipt,reportedReceipt} from '../shared/feed-display.ts';
 import {ReportReads,reportToolArgs,reportChangesArgs,scopedReport,validateReportInput} from './report-reads.ts';
 import {requestDeadlineMs,retryAfterDelayMs,streamAwareDeadline,withModelDeadline} from './model-deadline.ts';
 import {endpointTotalSlots} from './endpoint-providers.ts';
+import {prepareBriefingImageBlocks} from './briefing-images.ts';
 import {sanitizeAssistantText,sanitizeHistoryMessages} from './assistant-sanitize.ts';
 import {applyModelCompatibility} from './model-compatibility.ts';
 import {referenceToolArgs,validateReferenceInput} from './reference.ts';
@@ -1052,8 +1053,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }});
   const registry=createRegistry();
   const rangeAvailable=live.profile?.native_settings?.some((s:Row)=>s.code==='engagement_range'&&s.known===true&&s.value==='native-hover-v1');
+  const modelSection=section('model',({agent})=>{
+    const ref=agent.model;if(!ref)return;
+    const resolved=models.getModel(ref.provider,ref.modelId);
+    const name=resolved?.name||ref.modelId;
+    const details=name===ref.modelId?`provider: ${ref.provider}`:`id: ${ref.modelId}, provider: ${ref.provider}`;
+    return `You are powered by the model ${name} (${details}).`;
+  });
   const readTools=defineExtension({name:'player-read',tools:[inspect,changes,inspectContact,fuelRange,lookupReference,
-    ...(rangeAvailable?[engagementRange]:[]),terrainMap],hooks:[hook(GenerationTask,{
+    ...(rangeAvailable?[engagementRange]:[]),terrainMap],sections:[modelSection],hooks:[hook(GenerationTask,{
       // This extension is shared by every role, including analysis workers restored from an older recording.
       beforeProviderRequest:({model,payload},api)=>applyModelCompatibility(model,payload,resolveProfile(settings,roleFor(api.conversationId))),
     })]});registry.install(readTools);
@@ -1351,23 +1359,21 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       finally{if(watches.get(id)===w)watches.delete(id);}
     }
   })]});registry.install(requestHealth);
-  const briefingImagePrefix=live.briefingImages.flatMap(img=>[
-    {type:'text' as const,text:`Mission briefing image (${img.key}):`},
-    {type:'image' as const,data:img.data,mimeType:img.mimeType},
-  ]);
+  const matchBriefingImages=live.briefingImages;
   const briefingAttachments=defineExtension({name:'commander-briefing-images',hooks:[hook(GenerationTask,{
-    beforeRequest:({messages},api)=>{
-      if(!briefingImagePrefix.length)return;
+    beforeRequest:async({messages},api)=>{
+      if(!matchBriefingImages.length)return;
       const p=resolveProfile(settings,roleFor(api.conversationId));
       const model=models.getModel(p.provider,p.model);
-      if(!model?.input.includes('image'))return;
+      const prefix=await prepareBriefingImageBlocks(matchBriefingImages,model);
+      if(!prefix.length)return;
       const index=messages.findIndex(m=>m.role==='user');
       if(index<0)return;
       const target=messages[index];
       if(target.role!=='user')return;
       const content=typeof target.content==='string'
-        ?[...briefingImagePrefix,{type:'text' as const,text:target.content}]
-        :[...briefingImagePrefix,...target.content];
+        ?[...prefix,{type:'text' as const,text:target.content}]
+        :[...prefix,...target.content];
       return {messages:[...messages.slice(0,index),{...target,content},...messages.slice(index+1)]};
     }
   })]});registry.install(briefingAttachments);
