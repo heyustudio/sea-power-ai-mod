@@ -122,7 +122,7 @@ Both forms accept 1–32 `rounds` and optional `salvo`: `per_launcher` (default 
 
 ## `act` — issue one native order now
 
-Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific arguments inside `action`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
+Pass the unit's `actor_id` at the top level (or `actor_ids`, up to 16 units, for `set_doctrine`). Put `op` and its operation-specific arguments inside `action`. An engagement request can take time to align and release. Ordinary actions leave the waypoint queue in place while the game can temporarily take over movement for alignment or reactions. Explicit formation changes can affect native routes.
 
 ```json
 {
@@ -141,7 +141,7 @@ Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific
 | `deploy_store` | `weapon_id` for one supported untargeted expendable (chaff requires a ready mount). |
 | `set_unit_speed` | `speed_knots` (the host applies `speed_scope` automatically). Aircraft speed is clamped by altitude/performance; submarine speed is capped while `silent_running` is on. |
 | `set_vertical_preset` | `preset_id` (the host infers altitude vs depth from unit type). Updates queued waypoint heights/depths too. |
-| `set_doctrine` | Provide at least one of `value` (weapons posture from `doctrine_choices`: `hold`, `tight`, `free_air`, `free_air_surface`) or advertised standing orders present in `resolved_auto_engagement`: `sprint_and_drift` (surface ships, both sides: 10m Full sprint / 2m 1/3 drift with auto towed-sonar retract/deploy on waypoint routes), `allow_alignment` (surface ships, both sides: automatic turns to unmask weapon arcs), `aa_salvo_size` (`one`, `two`, `saturation`; player surface ships), or `fighters_engage_ashm` (player fighters; positive polarity, defaults to `false`). Omitted fields stay unchanged. Check `observed_doctrine` and `resolved_auto_engagement`. |
+| `set_doctrine` | Provide at least one of `value` (weapons posture from `doctrine_choices`: `hold`, `tight`, `free_air`, `free_air_surface`) or advertised standing orders present in `resolved_auto_engagement`: `sprint_and_drift` (surface ships, both sides: 10m Full sprint / 2m 1/3 drift with auto towed-sonar retract/deploy on waypoint routes), `allow_alignment` (surface ships, both sides: automatic turns to unmask weapon arcs), `aa_salvo_size` (`one`, `two`, `saturation`; player surface ships), or `fighters_engage_ashm` (player fighters; positive polarity, defaults to `false`). Omitted fields stay unchanged. Supports top-level `actor_ids` (1–16) to apply the same update across a flight, formation, or strike package in one call (returning per-unit `results`). Check `observed_doctrine` and `resolved_auto_engagement`. |
 | `set_emcon`, `silent_running` | `state`: `on` or `off`. `set_emcon` `on` silences emitters, stops offensive jamming, and retracts active towed sonars/decoys; `off` clears EMCON without re-enabling sensors (enabling an active radar/sonar/ECM also clears EMCON). `silent_running` is a submarine cavitation-avoidance speed cap separate from EMCON/sensors. |
 | `set_submarine_mast` | `action`: `raise` or `lower` (enforces reported periscope depth and max speed limits). |
 | `set_sensor_power` | `setting_id`; `state`: `on` or `off`. Enabling an active emitter clears EMCON; submerged submarine masts require periscope depth and Sea State ≤ 5. |
@@ -154,7 +154,7 @@ Pass the unit's `actor_id` at the top level. Put `op` and its operation-specific
 | `visual_identify` | `track_id`: a current positioned track (mobile units only). |
 | `cancel_action` | `action`: `visual_identify` or `jam`. |
 | `return_to_base` | Start stock recovery now (optional `base_actor_id` to divert/rebase to an alternate friendly carrier or airfield; defaults to home base or a compatible alternate if home base is destroyed). Stock RTB clears existing waypoints, sets Weapons Hold (player) / Tight (opponent), and keeps the aircraft’s current speed and altitude (including combat afterburner); pass optional `speed: "cruise"` to reset fixed-wing throttle to cruise, or use `plan` with speed/altitude and `finish: "return_to_base"`. Recovery blocks new routes. |
-| `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `BingoFuel` cannot cancel; the home-bound waypoint and RTB weapons posture remain active until replaced with `plan` and `set_doctrine`. |
+| `cancel_rtb` | Clear en-route recovery when `can_cancel_rtb` is true. `can_cancel_rtb` is reported only while recovering (`false` means `BingoFuel` or final approach cannot cancel); if not recovering (e.g. `Loitering` after home-base loss), route directly with `plan`. The home-bound waypoint and RTB weapons posture remain active until replaced with `plan` and `set_doctrine`. |
 | `return_to_station` | Address an eligible formation follower to replace its route with a native station approach. |
 | `refuel` | `tanker_id`: owned compatible airborne tanker (receiver must advertise `refuel` before `BingoFuel`). |
 | `release_route` | Cancel the unit’s current owned commander route. |

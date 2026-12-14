@@ -126,3 +126,66 @@ test('set_doctrine standing orders: partial update, combined call, and capabilit
     live.close();await bridge.assertNoMoreCommandsAfterClose();
   }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
 });
+
+test('set_doctrine actor_ids batch updates multiple units in one call and reports per-unit refusals',{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-doctrine-batch-')),live=new LiveSession(dir,dir);
+  const bridge=await fixtureBridge(live,dir);
+  let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  try{
+    const link='doctrine-batch-link';
+    const mkJet=(actor_id:string,canDoctrine=true,ashm?:boolean):Row=>({
+      actor_id,kind:3,identity:{display_name:actor_id},
+      tactical_state:{native_actions:canDoctrine?['set_doctrine']:[],doctrine:'tight'},
+      resolved_auto_engagement:{auto_attack_surface:false,...(ashm!==undefined?{fighters_engage_ashm:ashm}:{})},
+    });
+    await bridge.observation({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:10,snapshot_sequence:1,simulation_rate:1,contacts:[],own_units:[
+        mkJet('jet-1',true,false),mkJet('jet-2',true,false),mkJet('jet-3',false),mkJet('other-1',true,false),
+      ]});
+    live.playEnabled=true;
+    const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+    const call=(name:string,args:Row={})=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+    const refusals:string[]=[];let parent=0,child=0;
+    fake.setResponses(Array.from({length:8},()=>async(context,_a,_b,model)=>{
+      if(model.id===defaults.theater.model)return parent++===0?call('assign_task_group',{name:'Strike',actors:['jet-1','jet-2','jet-3'],order:'Set package doctrine.'}):fauxAssistantMessage('Done');
+      const last=context.messages.at(-1);if(last?.role==='toolResult'&&last.isError)refusals.push(JSON.stringify(last.content));
+      switch(child++){
+        case 0:return call('act',{actor_ids:['jet-1','jet-3','jet-2','other-1'],action:{op:'set_doctrine',value:'hold'}});
+        case 1:return call('act',{actor_ids:['jet-3','other-1'],action:{op:'set_doctrine',value:'hold'}});
+        case 2:return call('act',{actor_ids:['jet-1','jet-2'],action:{op:'set_doctrine',value:'free_air'}});
+        default:return fauxAssistantMessage('Batch complete.');
+      }
+    }));
+    const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Strike'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
+    theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Delegate strike.','doctrine-batch-fixture');
+
+    const cmd1=await bridge.command();
+    assert.deepEqual([cmd1.actor_id,cmd1.setting_id,cmd1.setting_value],['jet-1','set-doctrine','hold']);
+    await bridge.receipt({session_id:link,scene_generation:1,actor_id:'jet-1',command_id:cmd1.command_id,simulation_s:10,stage:8,reason_code:'native_setting_order_returned_check_observation'});
+
+    const cmd2=await bridge.command();
+    assert.deepEqual([cmd2.actor_id,cmd2.setting_id,cmd2.setting_value],['jet-2','set-doctrine','hold']);
+    await bridge.receipt({session_id:link,scene_generation:1,actor_id:'jet-2',command_id:cmd2.command_id,simulation_s:10,stage:8,reason_code:'native_setting_order_returned_check_observation'});
+
+    // Mid-batch pause after jet-1 succeeds must still record and return jet-1's receipt alongside jet-2's pause refusal.
+    const cmd3=await bridge.command();
+    assert.deepEqual([cmd3.actor_id,cmd3.setting_id,cmd3.setting_value],['jet-1','set-doctrine','free_air']);
+    await bridge.observation({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
+      simulation_s:11,snapshot_sequence:2,simulation_rate:0,contacts:[],own_units:[
+        mkJet('jet-1',true,false),mkJet('jet-2',true,false),mkJet('jet-3',false),mkJet('other-1',true,false),
+      ]});
+    await bridge.receipt({session_id:link,scene_generation:1,actor_id:'jet-1',command_id:cmd3.command_id,simulation_s:11,stage:8,reason_code:'native_setting_order_returned_check_observation'});
+
+    await done;
+    const logs=live.chat.filter(l=>l.thread==='Strike');
+    const batchTools=logs.filter(l=>l.event==='agent_tool'&&l.text==='set_doctrine');
+    assert.equal(batchTools.length,2,'recorded both partial-success batch set_doctrine tool events');
+    assert.deepEqual(batchTools[0].data?.results.map((r:Row)=>[r.actor_id,r.status]),[['jet-1','ok'],['jet-3','refused'],['jet-2','ok'],['other-1','refused']]);
+    assert.deepEqual(batchTools[1].data?.results.map((r:Row)=>[r.actor_id,r.status]),[['jet-1','ok'],['jet-2','refused']]);
+    assert.match(batchTools[1].data?.results[1].error,/paused/i);
+    assert.equal(refusals.length,1,'all-refused batch returns a tool error');
+    assert.match(refusals[0],/jet-3.*unavailable.*other-1.*different commander/);
+    assert.equal(logs.filter(l=>l.event==='agent_tool_refused').length,1);
+    live.close();await bridge.assertNoMoreCommandsAfterClose();
+  }finally{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});

@@ -49,7 +49,7 @@ export const waypointToolArgs=obj({...unitArgs,
 export const movementActions=[
   obj({op:returnToBase,base_actor_id:opt(baseActorId),speed:opt(rtbSpeed)}),
   obj({op:returnToStation}),
-  obj({op:lit('cancel_rtb',{description:'Use can_cancel_rtb to clear en-route recovery before rerouting or engaging. BingoFuel cannot cancel. The home-bound waypoint and RTB weapons posture remain active until replaced with plan and set_doctrine.'})}),
+  obj({op:lit('cancel_rtb',{description:'Clear en-route recovery before rerouting or engaging. Reported via can_cancel_rtb only while recovering (false means BingoFuel/final cannot cancel); if not recovering (e.g., Loitering after home-base loss), route directly with plan. The home-bound waypoint and RTB weapons posture remain active until replaced with plan and set_doctrine.'})}),
   obj({op:refuel,tanker_id:tankerId}),
   obj({op:lit('release_route',{description:'Cancel the unit’s current owned commander route.'})}),
 ];

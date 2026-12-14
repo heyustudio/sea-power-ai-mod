@@ -132,7 +132,7 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   const prompts=new Map<string,Mark>();
   const senders=new Map<string,string>(),replies=new Map<Mark,string>();
   const peerPrompts=new Map<string,Mark>(),peerReceipts=new Map<Mark,string>();
-  const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>(),toolOrders=new Map<Mark,string>();
+  const orders=new Map<string,Mark>(),receipts=new Map<Mark,{key:string;label:string}>(),toolOrders=new Map<Mark,string[]>();
   let actors=new Map<string,string>(),contacts=new Map<string,string>();
   const motion=new ContactMotionHistory();
   const lossHistory=new SnapshotLossHistory(),losses:Trace['losses']={};
@@ -383,9 +383,15 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         mark.preview=orderSummary(row.command,id=>contacts.get(id));
         if(typeof row.command.command_id==='string')orders.set(commandKey(row.command,scene),mark);
       }else if(kind==='receipt'&&typeof feedback.command_id==='string')receipts.set(mark,{key:commandKey(feedback,scene),label:receiptLabel(feedback)});
-      if(kind==='agent_tool'&&typeof row.data?.native_receipt?.command_id==='string'){
-        const receipt=row.data.native_receipt;
-        toolOrders.set(mark,commandKey({...receipt,session_id:receipt.session_id??row.data.requested?.link_id},scene));
+      if(kind==='agent_tool'){
+        if(typeof row.data?.native_receipt?.command_id==='string'){
+          const receipt=row.data.native_receipt;
+          toolOrders.set(mark,[commandKey({...receipt,session_id:receipt.session_id??row.data.requested?.link_id},scene)]);
+        }else if(Array.isArray(row.data?.results)){
+          const keys=row.data.results.filter((r:Row)=>typeof r?.native_receipt?.command_id==='string')
+            .map((r:Row)=>commandKey({...r.native_receipt,session_id:r.native_receipt.session_id??row.data.requested?.link_id},scene));
+          if(keys.length)toolOrders.set(mark,keys);
+        }
       }
       if(kind==='agent_reply'){
         const key=promptKey(row);if(key)replies.set(mark,key);
@@ -428,10 +434,16 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
     if(address){mark.address=address;mark.label=addressTitle(address);}
   }
   // Keep the dispatch and tool result inspectable, but count their shared action once per summary.
-  for(const [mark,key] of toolOrders){
-    const order=orders.get(key),action=mark.activity?.[0];
-    if(order?.scene!==mark.scene||order.thread!==mark.thread||!action)continue;
-    mark.activity=order.activity=[{...action,orderKey:key}];
+  for(const [mark,keys] of toolOrders){
+    const action=mark.activity?.[0];if(!action)continue;
+    const matched:string[]=[];
+    for(const key of keys){
+      const order=orders.get(key);
+      if(order?.scene!==mark.scene||order.thread!==mark.thread)continue;
+      order.activity=[{...action,orderKey:key}];
+      matched.push(key);
+    }
+    if(matched.length)mark.activity=matched.map(key=>({...action,orderKey:key}));
   }
   const grouped=new Set<Mark>();
   for(const [mark,{key,label}] of receipts){
