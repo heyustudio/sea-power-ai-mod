@@ -17,6 +17,7 @@ import tempfile
 from urllib.request import urlopen
 from zipfile import ZipFile
 
+from development_memory import wait_with_memory_log
 from package import ROOT, NODE, NODE_ZIP_SHA256, stage
 
 
@@ -218,7 +219,7 @@ def launch(root, config, external, token, publisher=None):
             with subprocess.Popen(args, cwd=game, env=env, stdout=log, stderr=log) as process:
                 if external:
                     print('development-game-started', flush=True)
-                return process.wait()
+                return wait_with_memory_log(process, root/'cache', external)
 
 
 def instance_id(root):

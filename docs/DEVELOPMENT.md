@@ -20,6 +20,8 @@ The default root is `~/.local/share/sea-power-commander-dev` (override with `SPA
 
 **For source-host debugging**, run `npm start` from the worktree you’re testing instead of `dev:game`. Open the printed development URL and launch the private game from **Play** (scenario picker or **Open game menu**). The in-game **Commander** controls are the same in both modes. The source host uses Linux Node, `data/` for match files, and `config/` for provider setup under the same sandbox root; its settings and credentials are separate from the Proton-hosted mode. Configure test providers there; do not copy production credentials. Offline CI does not need a Steam install or sandbox.
 
+**Memory diagnostics:** `dev:game` and games launched from **Play** (including Beta) write a sample every 10 seconds to `cache/memory.jsonl` under the sandbox root. The next launch moves it to `cache/memory.previous.jsonl`. Each line includes UTC time, system RAM and swap headroom, and the game process tree and companion sorted by resident memory. Compare `anon_kib`, `rss_kib` and `swap_kib` for the same `pid` and `start_ticks` over time. With `notify-send` available, the launcher requests one desktop warning per launch if available RAM drops below 20%. Exit the mission to check whether memory recovers. Keep these logs local.
+
 ### Local Beta launcher
 
 **Sea Power Commander Beta** is the GNOME shortcut for the local build from `main`. With the sandbox game and host stopped, run these commands from your main checkout to update Beta and its shortcut:

@@ -42,9 +42,9 @@ jobs:
           node-version: '24'
       - run: npm ci
       - run: npm test
-      - name: Check Linux Workshop publisher staging and receipts
+      - name: Check Linux development launcher and Workshop publisher
         if: runner.os == 'Linux'
-        run: python3 -m unittest discover -s workshop -p test_publish.py
+        run: python3 -m unittest discover -s workshop
       - run: npm run build
       - name: Smoke the shipped Windows host and private credential storage
         if: runner.os == 'Windows'
