@@ -70,3 +70,33 @@ test('opponent launches arm the exact scenario before Steam and cancel the arm o
   assert.deepEqual(cancelled,[],'successful player attachment must not remove the opponent’s arm');
   fail=true;assert.equal(await launcher.start(s,{channel,orders}),failure);assert.deepEqual(cancelled,[token]);
 });
+
+test('catalog includes user missions with briefings and rejects symlinks',async t=>{
+  const game=await mkdtemp(join(tmpdir(),'user-catalog-'));t.after(()=>rm(game,{recursive:true,force:true}));
+  const stock=join(game,'Sea Power_Data/StreamingAssets/original/missions/NATO');
+  const user=join(game,'Sea Power_Data/StreamingAssets/user/missions');
+  const write=async(path:string,data:string)=>{await mkdir(dirname(path),{recursive:true});await writeFile(path,data);return path;};
+  const content=(name:string)=>`[Mission]\nPlayerTaskforce=Taskforce1\nEnemyTaskforce=Taskforce2\n[Language_en]\nName=${name}\nDescription=${name} summary\nTaskforce1StartMessage=Title|${name} opening|Start\nTaskforce2StartMessage=Title|Hidden enemy orders|Start\n`;
+  await write(join(stock,'Stock.ini'),content('Stock mission'));
+  await write(join(user,'user_missions/_info.ini'),'[Language_en]\nName=User Missions\n');
+  await write(join(user,'user_missions/Atlantic Showdown.ini'),content('Atlantic Showdown'));
+  await write(join(user,'user_missions/Atlantic Showdown_briefing/BriefingText_en.xml'),'<StackPanel><TextBlock Text="Custom XML briefing"/></StackPanel>');
+  await write(join(user,'Direct.ini'),content('Direct user mission'));
+  await write(join(user,'Hidden/_info.ini'),'[General]\nHidden=True\n');
+  await write(join(user,'Hidden/Secret.ini'),content('Hidden user mission'));
+  const outside=await write(join(game,'outside.ini'),content('Outside'));
+  if(process.platform!=='win32')await symlink(outside,join(user,'user_missions/Link.ini'));
+
+  const catalog=new ScenarioCatalog(game),list=await catalog.list();
+  assert.deepEqual(list.map(x=>[x.group,x.title]),[
+    ['User Missions','Direct user mission'],
+    ['User Missions','Atlantic Showdown'],
+    ['NATO','Stock mission'],
+  ]);
+  const showdown=list.find(x=>x.title==='Atlantic Showdown')!;
+  const direct=list.find(x=>x.title==='Direct user mission')!;
+  assert.equal((await catalog.get(showdown.id))?.relative,'user/missions/user_missions/Atlantic Showdown.ini');
+  assert.equal((await catalog.get(direct.id))?.relative,'user/missions/Direct.ini');
+  assert.equal((await catalog.brief(showdown.id))?.briefing,'Custom XML briefing');
+  assert.equal((await catalog.brief(direct.id))?.briefing,'Direct user mission opening');
+});

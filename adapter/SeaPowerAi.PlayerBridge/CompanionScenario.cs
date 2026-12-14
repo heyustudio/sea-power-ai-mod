@@ -33,10 +33,13 @@ internal sealed class CompanionScenario
         if((rows.Length!=4&&!needsOpponent)||!long.TryParse(Uri.UnescapeDataString(rows[0]),NumberStyles.None,CultureInfo.InvariantCulture,out long expiry))return null;
         long now=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();if(expiry<now||expiry>now+120000)return null;
         string rel=Uri.UnescapeDataString(rows[1]);string[] parts=rel.Split('/');
-        if(parts.Length<2||parts.Length>6||parts[0]!="missions"||!rel.EndsWith(".ini",StringComparison.OrdinalIgnoreCase)||
+        bool user=parts.Length>=3&&parts.Length<=7&&parts[0]=="user"&&parts[1]=="missions";
+        bool stock=parts.Length>=2&&parts.Length<=6&&parts[0]=="missions";
+        if((!stock&&!user)||!rel.EndsWith(".ini",StringComparison.OrdinalIgnoreCase)||
             parts.Any(s=>s.Length==0||s[0]=='.'||s[0]=='_'||s.Contains("\\")||s.Contains(":")||s.Any(char.IsControl)))return null;
-        string path=System.IO.Path.Combine(game,"Sea Power_Data","StreamingAssets","original");
-        foreach(string part in parts){path=System.IO.Path.Combine(path,part);if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;}
+        string path=System.IO.Path.Combine(game,"Sea Power_Data","StreamingAssets",user?"user":"original");
+        if(!Directory.Exists(path)||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;
+        foreach(string part in user?parts.Skip(1):parts){path=System.IO.Path.Combine(path,part);if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)return null;}
         if(!File.Exists(path))return null;
         return new CompanionScenario(token,path,Uri.UnescapeDataString(rows[2]),Uri.UnescapeDataString(rows[3]),expiry,needsOpponent);
     }

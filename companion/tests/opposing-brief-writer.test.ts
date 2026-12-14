@@ -185,6 +185,7 @@ test('readEnemyTriggerSummary reads stock campaign INIs safely and rejects path 
   for(const path of [join(game,'Sea Power_Data/StreamingAssets/user/missions/User.ini'),join(game,'steamapps/workshop/content/1286220/123/missions/Subscribed.ini')]){
     await mkdir(dirname(path),{recursive:true});await writeFile(path,await readFile(target));
     assert.equal((await readEnemyTriggerSummary(game,path))?.name,'Campaign Test');
+    if(path.includes('/StreamingAssets/user/'))assert.equal((await readEnemyTriggerSummary(game,'user/missions/User.ini'))?.name,'Campaign Test');
     if(process.platform!=='win32'){
       await rm(path);await symlink(join(game,'outside.ini'),path);
       assert.equal(await readEnemyTriggerSummary(game,path),undefined);

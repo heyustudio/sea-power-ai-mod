@@ -5,6 +5,14 @@ import type {Scenario,ScenarioBriefing} from '../shared/scenarios.ts';
 export const legacyOpponent='missions/Legacy/All Your Guam Belong to Us (Blue Side).ini';
 
 const stockRoot=(game:string)=>join(game,'Sea Power_Data/StreamingAssets/original');
+const userRoot=(game:string)=>join(game,'Sea Power_Data/StreamingAssets/user');
+function missionLocation(game:string,raw:string):{root:string;rel:string}|undefined{
+  const normalized=raw.replaceAll('\\','/');
+  const user=/^(?:.*\/StreamingAssets\/)?user\/(missions\/.+\.ini)$/i.exec(normalized);
+  if(user)return {root:userRoot(game),rel:user[1]};
+  const stock=normalized.replace(/^.*\/StreamingAssets\/original\//i,'');
+  if(/^(?:missions|campaigns)\/.+\.ini$/i.test(stock))return {root:stockRoot(game),rel:stock};
+}
 const briefingLimit=131072;
 const briefingManifestLimit=16384;
 const maxBriefingImages=4;
@@ -147,17 +155,17 @@ export function readStagedBriefingImagesSync(dir:string):BriefingImage[]{
   return images;
 }
 export async function briefingPane(game:string,raw:string){
-  const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
-  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return '';
-  try{const root=await realpath(stockRoot(game));const xml=await bounded(root,resolve(root,rel.slice(0,-4)+'_briefing','BriefingText_en.xml'),briefingLimit);
+  const loc=missionLocation(game,raw);
+  if(!loc)return '';
+  try{const root=await realpath(loc.root);const xml=await bounded(root,resolve(root,loc.rel.slice(0,-4)+'_briefing','BriefingText_en.xml'),briefingLimit);
     return parseBriefingXml(xml);
   }catch{return '';}
 }
 export async function briefingPaneImages(game:string,raw:string):Promise<BriefingImage[]>{
-  const rel=raw.replaceAll('\\','/').replace(/^.*\/StreamingAssets\/original\//i,'');
-  if(!/^(?:missions|campaigns)\/.+\.ini$/i.test(rel))return [];
+  const loc=missionLocation(game,raw);
+  if(!loc)return [];
   try{
-    const root=await realpath(stockRoot(game)),folder=resolve(root,rel.slice(0,-4)+'_briefing');
+    const root=await realpath(loc.root),folder=resolve(root,loc.rel.slice(0,-4)+'_briefing');
     const xml=await bounded(root,join(folder,'BriefingText_en.xml'),briefingLimit);
     const keys=extractBriefingImageKeys(xml);
     if(!keys.length)return [];
@@ -190,29 +198,35 @@ export class ScenarioCatalog{
   constructor(game:string){this.game=game;}
   private entries(){if(!this.cache||this.cache.until<Date.now())this.cache={until:Date.now()+15000,entries:this.scan()};return this.cache.entries;}
   private async scan(){
-    const found=new Map<string,Entry>();let root;try{root=await realpath(stockRoot(this.game));}catch{return found;}
-    const top=join(root,'missions');if(await realpath(top).catch(()=>null)!==top)return found;
-    const walk=async(dir:string,depth:number,group:string)=>{
-      if(depth>4||found.size>=250)return;
-      const meta=sections(await bounded(root,join(dir,'_info.ini'),65536)),hidden=meta.get('general')?.get('hidden')?.toLowerCase()==='true';
-      if(hidden&&dir!==dirname(resolve(root,legacyOpponent)))return;
-      const category=meta.get('language_en')?.get('name')??basename(dir);
-      const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);entries.sort((a,b)=>a.name.localeCompare(b.name));
-      for(const d of entries){if(found.size>=250)break;if(d.name.startsWith('_')||d.name.startsWith('.')||/[\x00-\x1f\\:]/.test(d.name))continue;const path=join(dir,d.name);
-        if(d.isDirectory()&&!hidden&&!/_(?:briefing|data)$/i.test(d.name)){await walk(path,depth+1,depth===0?'':group||category);continue;}
-        if(!d.isFile()||!/\.ini$/i.test(d.name))continue;
-        const rel=relative(root,path).split(sep).join('/');if(hidden&&rel!==legacyOpponent)continue;
-        const bytes=await boundedBytes(root,path,missionLimit);
-        const doc=sections(bytes?.toString('utf8')??''),lang=doc.get('language_en'),mission=doc.get('mission'),general=doc.get('general');
-        if(!mission||general?.get('hidden')?.toLowerCase()==='true'||relVideo(root,path))continue;
-        const id=createHash('sha256').update(rel).digest('hex').slice(0,24),side=mission.get('playertaskforce');
-        // Never expose another side's start message, future events, or raw mission data.
-        const start=side&&/^Taskforce\d+$/i.test(side)?lang?.get(`${side.toLowerCase()}startmessage`):undefined;
-        found.set(id,{id,relative:rel,title:(lang?.get('name')??basename(path,'.ini')).slice(0,180),group:group||category,
-           description:lines(lang?.get('description')??'').slice(0,2400),opening:lines(start?.split('|')[1]??'').slice(0,12000),
-           stockVisible:!hidden});
-      }
-    };await walk(top,0,'');return found;
+    const found=new Map<string,Entry>();
+    const scanRoot=async(base:string,prefix:string,defaultGroup:string,isStock:boolean)=>{
+      let root;try{root=await realpath(base);}catch{return;}
+      const top=join(root,'missions');if(await realpath(top).catch(()=>null)!==top)return;
+      const walk=async(dir:string,depth:number,group:string)=>{
+        if(depth>4||found.size>=250)return;
+        const meta=sections(await bounded(root,join(dir,'_info.ini'),65536)),hidden=meta.get('general')?.get('hidden')?.toLowerCase()==='true';
+        if(hidden&&(!isStock||dir!==dirname(resolve(root,legacyOpponent))))return;
+        const category=meta.get('language_en')?.get('name')??basename(dir);
+        const entries=await readdir(dir,{withFileTypes:true}).catch(()=>[]);entries.sort((a,b)=>a.name.localeCompare(b.name));
+        for(const d of entries){if(found.size>=250)break;if(d.name.startsWith('_')||d.name.startsWith('.')||/[\x00-\x1f\\:]/.test(d.name))continue;const path=join(dir,d.name);
+          if(d.isDirectory()&&!hidden&&!/_(?:briefing|data)$/i.test(d.name)){await walk(path,depth+1,depth===0?'':group||category);continue;}
+          if(!d.isFile()||!/\.ini$/i.test(d.name))continue;
+          const rel=prefix+relative(root,path).split(sep).join('/');if(hidden&&(!isStock||rel!==legacyOpponent))continue;
+          const bytes=await boundedBytes(root,path,missionLimit);
+          const doc=sections(bytes?.toString('utf8')??''),lang=doc.get('language_en'),mission=doc.get('mission'),general=doc.get('general');
+          if(!mission||general?.get('hidden')?.toLowerCase()==='true'||(isStock&&relVideo(root,path)))continue;
+          const id=createHash('sha256').update(rel).digest('hex').slice(0,24),side=mission.get('playertaskforce');
+          // Never expose another side's start message, future events, or raw mission data.
+          const start=side&&/^Taskforce\d+$/i.test(side)?lang?.get(`${side.toLowerCase()}startmessage`):undefined;
+          found.set(id,{id,relative:rel,title:(lang?.get('name')??basename(path,'.ini')).slice(0,180),group:group||(depth===0&&defaultGroup?defaultGroup:category),
+             description:lines(lang?.get('description')??'').slice(0,2400),opening:lines(start?.split('|')[1]??'').slice(0,12000),
+             stockVisible:!hidden});
+        }
+      };await walk(top,0,'');
+    };
+    await scanRoot(userRoot(this.game),'user/','User Missions',false);
+    await scanRoot(stockRoot(this.game),'','',true);
+    return found;
   }
   async list(opponent=false):Promise<Scenario[]>{return [...(await this.entries()).values()].filter(s=>s.stockVisible||opponent)
     .map(({id,title,group,description})=>({id,title,group,description}));}
