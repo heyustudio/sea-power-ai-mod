@@ -294,18 +294,73 @@ public sealed partial class NativeReferenceBook
         }
         return false;
     }
-    private bool ExactNameMatch(object entry,string name)
+    private sealed class IndexedEntry
     {
-        var iniRef=Text(Read(entry,"IniRef"));
-        return Same(name,Text(Read(entry,"DisplayName")))||Same(name,Text(Read(entry,"DisplayClassName")))||
-            Same(name,Text(Read(entry,"LongName")))||Same(name,iniRef)||Same(name,StripNationPrefix(iniRef));
+        public object Entry=null!;
+        public string Id="";
+        public string? DisplayName,DisplayClassName,LongName,IniRef,StrippedIniRef;
+        public int VariantIndex;
+        public bool IsLoadoutUnit;
     }
-    private bool PartialNameMatch(object entry,string name)
+    private sealed class CachedBook
     {
-        var iniRef=Text(Read(entry,"IniRef"));
-        return ContainsTokenPrefix(Text(Read(entry,"DisplayName")),name)||ContainsTokenPrefix(Text(Read(entry,"DisplayClassName")),name)||
-            ContainsTokenPrefix(Text(Read(entry,"LongName")),name)||ContainsTokenPrefix(iniRef,name);
+        public object? Collection;
+        public int RawCount;
+        public IndexedEntry[] Entries=Array.Empty<IndexedEntry>();
+        public Dictionary<string,List<IndexedEntry>> ById=new Dictionary<string,List<IndexedEntry>>(StringComparer.OrdinalIgnoreCase);
     }
+    private object? cachedCatalog;
+    private readonly CachedBook cachedPlatforms=new CachedBook(),cachedWeapons=new CachedBook();
+
+    private CachedBook? ReadBook(object catalog,PropertyInfo bookProperty,CachedBook slot,out int rawCount)
+    {
+        object? collection=bookProperty.GetValue(catalog);
+        if(collection is not IEnumerable entries){rawCount=0;return null;}
+        int count=collection is ICollection col ? col.Count : -1;
+        if(ReferenceEquals(catalog,cachedCatalog) && count>=0 && ReferenceEquals(collection,slot.Collection) && count==slot.RawCount)
+        {
+            rawCount=slot.RawCount;
+            return slot;
+        }
+        var list=new List<IndexedEntry>(count>0 ? Math.Min(count,8192) : 64);
+        var byId=new Dictionary<string,List<IndexedEntry>>(StringComparer.OrdinalIgnoreCase);
+        int scanned=0;
+        foreach(var entry in entries)
+        {
+            if(++scanned>8192){rawCount=scanned;return null;}
+            if(entry==null || !Published(entry))continue;
+            string? entryId=Id(entry);
+            if(entryId==null)continue;
+            string? iniRef=Text(Read(entry,"IniRef"));
+            var item=new IndexedEntry
+            {
+                Entry=entry,
+                Id=entryId,
+                DisplayName=Text(Read(entry,"DisplayName")),
+                DisplayClassName=Text(Read(entry,"DisplayClassName")),
+                LongName=Text(Read(entry,"LongName")),
+                IniRef=iniRef,
+                StrippedIniRef=StripNationPrefix(iniRef),
+                VariantIndex=(int?)Read(entry,"VariantIndex")??0,
+                IsLoadoutUnit=Read(entry,"IsLoadoutUnit") is true,
+            };
+            list.Add(item);
+            if(!byId.TryGetValue(entryId,out var bucket))byId[entryId]=bucket=new List<IndexedEntry>(1);
+            bucket.Add(item);
+        }
+        rawCount=scanned;
+        var built=count>=0 ? slot : new CachedBook();
+        built.Collection=collection;
+        built.RawCount=scanned;
+        built.Entries=list.ToArray();
+        built.ById=byId;
+        return built;
+    }
+
+    private static bool ExactNameMatch(IndexedEntry entry,string name)
+        => Same(name,entry.DisplayName)||Same(name,entry.DisplayClassName)||Same(name,entry.LongName)||Same(name,entry.IniRef)||Same(name,entry.StrippedIniRef);
+    private static bool PartialNameMatch(IndexedEntry entry,string name)
+        => ContainsTokenPrefix(entry.DisplayName,name)||ContainsTokenPrefix(entry.DisplayClassName,name)||ContainsTokenPrefix(entry.LongName,name)||ContainsTokenPrefix(entry.IniRef,name);
 
     public Dictionary<string,object?> Lookup(ReferenceRequest request)
     {
@@ -313,31 +368,43 @@ public sealed partial class NativeReferenceBook
         Dictionary<string,object?> Status(string status){row["status"]=status;return row;}
         object? catalog=Existing(exists,instance);
         if(catalog==null||loaded.GetValue(catalog) is not true)return Status("reference_unavailable");
+        if(!ReferenceEquals(catalog,cachedCatalog)){cachedCatalog=catalog;cachedPlatforms.Collection=null;cachedWeapons.Collection=null;}
         var name=request.Name?.Trim();var id=request.ReferenceId?.Trim();var section=request.Section??"";
         if(string.IsNullOrEmpty(name)==string.IsNullOrEmpty(id) || request.Kind is not (null or "platform" or "weapon") ||
             section.Length>0&&!Sections.Contains(section,StringComparer.Ordinal))return Status("invalid_query");
         // The game publishes definition collections independently of the visible encyclopedia panel.
-        var matches=new List<object>();var fallback=new List<object>();int scanned=0;
-        foreach(var book in new[]{platforms,weapons})
+        var matches=new List<IndexedEntry>();var fallback=new List<IndexedEntry>();int scanned=0;
+        for(int bookIndex=0;bookIndex<2;bookIndex++)
         {
-            if(request.Kind=="weapon"&&book==platforms||request.Kind=="platform"&&book==weapons||id!=null&&id.StartsWith("ammunition:",StringComparison.OrdinalIgnoreCase)!=(book==weapons))continue;
-            if(book.GetValue(catalog) is not IEnumerable entries)continue;
-            foreach(var entry in entries)
+            bool isWeaponBook=bookIndex==1;
+            if(request.Kind=="weapon"&&!isWeaponBook||request.Kind=="platform"&&isWeaponBook||id!=null&&id.StartsWith("ammunition:",StringComparison.OrdinalIgnoreCase)!=isWeaponBook)continue;
+            var book=ReadBook(catalog,isWeaponBook?weapons:platforms,isWeaponBook?cachedWeapons:cachedPlatforms,out int rawCount);
+            scanned+=rawCount;
+            if(scanned>8192)return Status("reference_unavailable");
+            if(book==null)continue;
+            if(id!=null)
             {
-                if(++scanned>8192)return Status("reference_unavailable");
-                if(entry==null)continue;
-                if(id!=null ? Same(id,Id(entry)) : ExactNameMatch(entry,name!))
-                {if(Published(entry))matches.Add(entry);}
-                else if(id==null&&matches.Count==0&&PartialNameMatch(entry,name!)&&Published(entry))
-                    fallback.Add(entry);
+                if(book.ById.TryGetValue(id,out var byIdMatches))matches.AddRange(byIdMatches);
+            }
+            else
+            {
+                for(int i=0;i<book.Entries.Length;i++)
+                {
+                    var entry=book.Entries[i];
+                    if(ExactNameMatch(entry,name!))matches.Add(entry);
+                    else if(matches.Count==0&&PartialNameMatch(entry,name!))fallback.Add(entry);
+                }
             }
         }
         if(matches.Count==0&&fallback.Count>0)matches=fallback;
         if(matches.Count==0)return Status("not_found");
         // A class name often matches all named hull variants; the class entry is the reference default.
-        var exact=matches.Where(e=>Same(name,Text(Read(e,"DisplayName")))||((int?)Read(e,"VariantIndex")??0)<=0).ToArray();
-        if(id==null&&exact.Length>0)matches=exact.ToList();
-        var unique=matches.GroupBy(e=>Id(e),StringComparer.Ordinal).Select(g=>g.OrderBy(e=>Read(e,"IsLoadoutUnit") is true).First()).ToArray();
+        if(id==null)
+        {
+            var exact=matches.Where(e=>Same(name,e.DisplayName)||e.VariantIndex<=0).ToList();
+            if(exact.Count>0)matches=exact;
+        }
+        var unique=matches.GroupBy(e=>e.Id,StringComparer.Ordinal).Select(g=>g.OrderBy(e=>e.IsLoadoutUnit).First().Entry).ToArray();
         if(unique.Length>1){row["candidates"]=unique.Take(12).Select(Link).ToArray();row["candidate_count"]=unique.Length;return Status("ambiguous");}
         var selected=unique[0];var weapon=Folder(selected)=="ammunition";
         try

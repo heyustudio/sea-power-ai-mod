@@ -152,6 +152,10 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     catch(reason){if(props.session===session&&props.opposing===side)setError(reason instanceof Error?reason.message:'Could not deliver message');}finally{setSending(false);}
   }
   function showFeed(name:string){setFollowing(true);props.onThread(name);}
+  const sameKeys=(a:unknown[],b:unknown[])=>a.length===b.length&&a.every((k,i)=>k===b[i]);
+  const rowKeys=createMemo(()=>[...rows().items.keys()],[],{equals:sameKeys});
+  const sameFeedItem=(a:FeedRows['items'] extends Map<unknown,infer V>?V:never,b:FeedRows['items'] extends Map<unknown,infer V>?V:never)=>
+    a===b||(a.first===b.first&&a.group?.records.length===b.group?.records.length&&(!a.group||a.group.records.at(-1)===b.group?.records.at(-1)));
   return <section class="live-chat" aria-label="Commander messages">
     <div class="feed-bar">
       <FeedTabs threads={names()} roleFor={name=>threads().roles.get(name)} owners={props.owners}
@@ -160,8 +164,8 @@ export function LiveChat(props:{session:string;opposing?:boolean;enabled:boolean
     <div class="feed-body crt-screen">
       <div class="feed-scroll" ref={viewport} classList={{following:following()}} onScroll={trackScroll} tabIndex={0} role="region" aria-label={`${thread()||'All'} feed`}>
         <div class="feed-content" ref={content}><Show when={lines().length} fallback={<p class="empty">No messages in this feed yet.</p>}>
-           <For each={[...rows().items.keys()]}>{key=>{
-             const item=()=>rows().items.get(key)!;
+           <For each={rowKeys()}>{key=>{
+             const item=createMemo(()=>rows().items.get(key)!,undefined,{equals:sameFeedItem});
               return <Show when={item().group} fallback={row(()=>item().first)}>{group=><ActivityRow group={group()} time={props.timeLabel(item().first.simulation_s)} opposing={props.opposing}
                 initialOpen={expandNewActivity&&(key===rows().latestActivity||rows().incoming.has(key))}
                 onUserToggle={open=>{if(key===rows().latestActivity)expandNewActivity=open;}}>

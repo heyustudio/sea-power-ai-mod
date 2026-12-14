@@ -40,13 +40,14 @@ public sealed class NativeTerrainMap
     {
         try
         {
-            Stopwatch? budget=budgetMilliseconds>0?Stopwatch.StartNew():null;
+            long startTick=budgetMilliseconds>0?Stopwatch.GetTimestamp():0;
+            double tickLimit=budgetMilliseconds>0?budgetMilliseconds*(Stopwatch.Frequency/1000.0):0;
             do
             {
                 var completed=ReadRow();
                 if(completed!=null)return completed;
             }
-            while(budget!=null && budget.Elapsed.TotalMilliseconds<budgetMilliseconds);
+            while(tickLimit>0 && (Stopwatch.GetTimestamp()-startTick)<tickLimit);
             return null;
         }
         catch(Exception error) when(error is not OutOfMemoryException){result["status"]="terrain_unavailable";return result;}

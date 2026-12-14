@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq.Expressions;
 using System.Reflection;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
@@ -14,7 +15,8 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Type attackType;
         private readonly MethodInfo append,appendLast,attack,unityToNm,detach,disband,addMember,canJoin,feetToUnity,canRefuel,setOrder;
         private readonly MethodInfo unitCeaseFire,formationCeaseFire,setWeaponStatus,shiftKey;
-        private readonly MethodInfo changeStation,reform,unityToFeet;
+        private readonly MethodInfo changeStation,reform;
+        private readonly Func<float,double> unityToFeet;
         private readonly ConstructorInfo stationVector;
         private readonly object tight;
         private readonly Type aircraft,refuelSystem;
@@ -110,7 +112,9 @@ public sealed partial class NativeSurfaceNavigation
             var vector=stationPosition.ValueType;
             east=Bind(vector,"x");up=Bind(vector,"y");north=Bind(vector,"z");
             stationVector=vector.GetConstructor(new[]{typeof(float),typeof(float),typeof(float)}) ?? throw new MissingMethodException("native_station_vector");
-            unityToFeet=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_station_height_scale");
+            var unityToFeetMethod=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_station_height_scale");
+            var fParam=Expression.Parameter(typeof(float),"f");
+            unityToFeet=Expression.Lambda<Func<float,double>>(Expression.Convert(Expression.Call(unityToFeetMethod,fParam),typeof(double)),fParam).Compile();
             changeStation=group.GetMethod("ChangeStationPosition",new[]{station,vector,typeof(bool)}) ?? throw new MissingMethodException("native_change_station");
             reform=group.GetMethod("Reform",new[]{pattern.ValueType,typeof(float),typeof(bool)}) ?? throw new MissingMethodException("native_formation_reform");
             if(group.GetProperty("Spacing")?.GetSetMethod(true)==null)throw new MissingMethodException("native_formation_spacing_setter");
@@ -268,7 +272,7 @@ public sealed partial class NativeSurfaceNavigation
             return new FormationDetails {
                 Station=distance is double nm?new FormationStationOffset {
                     BearingDegrees=(Math.Atan2(x,z)*180/Math.PI+360)%360,DistanceNauticalMiles=nm,BearingFrame=StationFrame(group,station)}:null,
-                StationHeightOffsetFeet=NativePlayerObservationSource.FiniteNumber(unityToFeet.Invoke(null,new[]{up.Read(position)})),
+                StationHeightOffsetFeet=up.Read(position) is float upVal ? NativePlayerObservationSource.FiniteNumber(unityToFeet(upVal)) : null,
                 CanChangeStation=canChange&&distance!=null};
         }
         public string? Pattern(object group)=>pattern.Read(group)?.ToString() switch {
@@ -400,7 +404,7 @@ public sealed partial class NativeSurfaceNavigation
                 if (numberHeight!=null && Equals(heightVal,numberHeight))
                 {
                     if (geoPoint!=null && geoHeight!=null && NativePlayerObservationSource.FiniteNumber(geoHeight.Read(geoPoint)) is double raw &&
-                        NativePlayerObservationSource.FiniteNumber(unityToFeet.Invoke(null,new object[]{(float)raw})) is double feet)
+                        NativePlayerObservationSource.FiniteNumber(unityToFeet((float)raw)) is double feet)
                     {
                         if (isSubmarine) {double depth=Math.Round(-feet);if (depth>=0 && depth<=10000) target.DepthFeet=depth;}
                         else {double alt=Math.Round(feet);if (alt>=0 && alt<=100000) target.AltitudeFeet=alt;}

@@ -4,8 +4,8 @@ import 'maplibre-gl/dist/maplibre-gl.css';
 import type {MapAnnotation,Plot} from '../shared/replay.ts';
 import {symbolLabel} from '../shared/ntds.ts';
 import {coordDisplacement} from '../shared/ground-motion.ts';
-import {annotationColor,annotationDescription,annotationOverlays,engagementColor,jammingBadge,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
-import {layoutTrackLabels,trackLabelMeta,type LabelPoint} from './track-labels.ts';
+import {annotationColor,annotationDescription,annotationOverlays,engagementColor,jammingBadge,sameAnnotations,trackMarker,trackOverlays,waypointBadge,waypointDescription} from './track-overlays.ts';
+import {groupStem,layoutTrackLabels,trackLabelMeta,type LabelPoint} from './track-labels.ts';
 import {createMapWheelClassifier,type WheelLike} from './wheel-gestures.ts';
 
 const empty=():GeoJSON.FeatureCollection=>({type:'FeatureCollection',features:[]});
@@ -37,8 +37,8 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   map.touchZoomRotate.disableRotation();
   map.keyboard.disableRotation();
   map.addControl(new maplibregl.NavigationControl({showCompass:false}),'bottom-left');map.addControl(new maplibregl.ScaleControl({unit:'nautical'}),'bottom-right');
-  let last:Plot[]=[],lastAnnotations:MapAnnotation[]=[],selected='',recordedColors=false;let needsFit=true,hadLines=false,hadAnnotations=false,lastAnnotationSig='';
-  type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement;air?:boolean;unitType?:string};
+  let last:Plot[]=[],lastAnnotations:MapAnnotation[]=[],renderedAnnotations:MapAnnotation[]|undefined,renderedAnnSelected='',selected='',recordedColors=false;let needsFit=true,hadLines=false,hadAnnotations=false;
+  type CaptionNode={plot:Plot;text:string;marker:maplibregl.Marker;span:HTMLElement;air?:boolean;unitType?:string;stem:string;family:string;priority:number};
   const captions:CaptionNode[]=[],context=document.createElement('canvas').getContext('2d')!;
   const textWidths=new Map<string,number>();
   let cachedFont='',cachedLineHeight=0;
@@ -67,10 +67,9 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const height=cachedLineHeight;
     // Batch geometry reads before any DOM writes. Markers supply the actual wrapped
     // world copy, icon dimensions and screen center used by MapLibre.
-    const points:LabelPoint[]=captions.map(({plot:p,marker,text,air,unitType})=>{
+    const points:LabelPoint[]=captions.map(({plot:p,marker,text,air,unitType,stem,family,priority})=>{
       const r=marker.getElement().getBoundingClientRect(),rx=r.width/2,ry=r.height/2;
-      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,air,unitType,
-        family:`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`,priority:p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1};
+      return {id:p.id,text,x:r.left-view.left+rx,y:r.top-view.top+ry,rx,ry,air,unitType,stem,family,priority};
     });
     const obstacles=Array.from(container.parentElement!.querySelectorAll('.mapbar,.symbol-key summary,.symbol-key[open] .symbol-panel,.track-card,.maplibregl-ctrl'),el=>{
       const r=el.getBoundingClientRect();return {left:r.left-view.left,top:r.top-view.top,right:r.right-view.left,bottom:r.bottom-view.top};
@@ -121,7 +120,13 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     if(el.getAttribute('aria-label')!==description)el.setAttribute('aria-label',description);
     if(el.firstElementChild!.textContent!==glyph)el.firstElementChild!.textContent=glyph;
     const span=el.lastElementChild as HTMLElement;
-    if(p.position){const {air,unitType}=trackLabelMeta(p);captions.push({plot:p,text:label,marker,span,air,unitType});}else span.hidden=true;
+    if(p.position){
+      const {air,unitType}=trackLabelMeta(p);
+      const stem=groupStem({id:p.id,text:label,air,unitType});
+      const family=`${p.kind}/${p.domain}/${p.affiliation}/${!!p.dimmed}`;
+      const priority=p.dimmed||p.destroyedAt!==undefined?0:p.commandShip?2:1;
+      captions.push({plot:p,text:label,marker,span,air,unitType,stem,family,priority});
+    }else span.hidden=true;
     return marker;
   },(p,wp,prevPos,activeRoute,marker)=>{
     if(!marker){
@@ -212,9 +217,10 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
     const annSource=map.getSource<GeoJSONSource>('annotations');
     if(annSource){
       const annSelected=selected.startsWith('area:')||selected.startsWith('ann:')?selected:'';
-      const sig=lastAnnotations.length?`${annSelected}|${JSON.stringify(lastAnnotations)}`:'';
-      if(sig!==lastAnnotationSig||fitExtend){
-        lastAnnotationSig=sig;
+      const unchanged=renderedAnnotations!==undefined&&renderedAnnSelected===annSelected&&
+        (renderedAnnotations===lastAnnotations||sameAnnotations(renderedAnnotations,lastAnnotations));
+      if(!unchanged||fitExtend){
+        renderedAnnotations=lastAnnotations;renderedAnnSelected=annSelected;
         const annCollection=annotations(lastAnnotations,fitExtend,annSelected);
         const hasAnn=annCollection.features.length>0;
         if(hasAnn||hadAnnotations){annSource.setData(annCollection);hadAnnotations=hasAnn;}
@@ -225,7 +231,7 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   }
   function resetPlacement(){placement=undefined;}
   const onFontsLoaded=()=>{clearFontMetrics();queueLabels();};
-  map.on('load',()=>{lastAnnotationSig='';draw(last);});map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
+  map.on('load',()=>{renderedAnnotations=undefined;draw(last);});map.on('rotateend',()=>draw(last));map.on('move',queueLabels);
   map.on('zoom',resetPlacement);map.on('rotate',resetPlacement);map.on('pitch',resetPlacement);
   const canvasContainer=map.getCanvasContainer();
   const mapWheel=createMapWheelClassifier();
@@ -239,5 +245,5 @@ export function chart(container:HTMLElement,select:(id:string)=>void) {
   canvasContainer.addEventListener('wheel',onWheel,{passive:false,capture:true});
   const pane=container.parentElement!;pane.addEventListener('toggle',queueLabels,true);
   document.fonts.addEventListener('loadingdone',onFontsLoaded);
-  return {draw:(rows:Plot[],id:string,tacview:boolean,anns:MapAnnotation[]=[])=>{selected=id;recordedColors=tacview;lastAnnotations=anns;draw(rows);},reset:()=>{needsFit=true;lastAnnotationSig='';mapWheel.reset();resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();canvasContainer.removeEventListener('wheel',onWheel,true);pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
+  return {draw:(rows:Plot[],id:string,tacview:boolean,anns:MapAnnotation[]=[])=>{selected=id;recordedColors=tacview;lastAnnotations=anns;draw(rows);},reset:()=>{needsFit=true;renderedAnnotations=undefined;mapWheel.reset();resetPlacement();},fit:()=>draw(last,true),destroy:()=>{observer.disconnect();canvasContainer.removeEventListener('wheel',onWheel,true);pane.removeEventListener('toggle',queueLabels,true);document.fonts.removeEventListener('loadingdone',onFontsLoaded);map.remove();cancelAnimationFrame(frame);}};
 }

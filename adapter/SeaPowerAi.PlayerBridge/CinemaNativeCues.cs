@@ -14,12 +14,12 @@ namespace SeaPowerAi.PlayerBridge;
 // Optional spectator hooks. Each reports an observed effect, with no change to the stock producer.
 internal sealed class CinemaNativeCues
 {
-    private readonly Harmony harmony=new Harmony("studio.heyu.seapower.cinema.cues");
+    private static readonly Harmony harmony=new Harmony("studio.heyu.seapower.cinema.cues");
     private static CinemaNativeCues? active;
     private readonly NativePlayerObservationSource source;
     private readonly CinemaCamera camera;
     private readonly FieldInfo owner=AccessTools.Field(typeof(BaseSystem),"_baseObject"),deck=AccessTools.Field(typeof(FlightDeckTask),"_flightDeck");
-    private readonly Dictionary<Type,FieldInfo> tasks=new Dictionary<Type,FieldInfo>();
+    private static readonly Dictionary<Type,FieldInfo> tasks=new Dictionary<Type,FieldInfo>();
     private readonly ConditionalWeakTable<object,object> filmedFinals=new ConditionalWeakTable<object,object>();
     private readonly ConditionalWeakTable<ObjectBase,HashSet<(string Actor,string Track)>> identificationCues=new ConditionalWeakTable<ObjectBase,HashSet<(string,string)>>();
     private readonly Dictionary<WeaponBase,CinemaLink.Lock> locks=new Dictionary<WeaponBase,CinemaLink.Lock>();
@@ -33,10 +33,11 @@ internal sealed class CinemaNativeCues
     private static readonly AccessTools.FieldRef<SeekerBase,ObjectBase> lockTarget=AccessTools.FieldRefAccess<SeekerBase,ObjectBase>("_lockedOnTarget");
     private static readonly AccessTools.FieldRef<WeaponBase,bool> launched=AccessTools.FieldRefAccess<WeaponBase,bool>("_isLaunched");
     private int thread;
-    private bool installed;
+    private static bool installed;
     internal CinemaNativeCues(NativePlayerObservationSource source,CinemaCamera camera){this.source=source;this.camera=camera;}
     internal void Start(){
-        if(installed)return;installed=true;thread=Thread.CurrentThread.ManagedThreadId;active=this;
+        thread=Thread.CurrentThread.ManagedThreadId;active=this;
+        if(installed)return;installed=true;
         void Patch(Type type,string method,string callback,bool il=false){try{
             var original=AccessTools.DeclaredMethod(type,method);if(original==null)return;var patch=new HarmonyMethod(typeof(CinemaNativeCues),callback);
             if(il)harmony.Patch(original,transpiler:patch);else harmony.Patch(original,postfix:patch);
@@ -66,7 +67,8 @@ internal sealed class CinemaNativeCues
         Patch(typeof(SupplySystem),"TransferAerialFuel",nameof(FuelTransferred));
         Patch(typeof(SensorUtils),"CheckClassificationOrIdentification",nameof(IdentifyWritten),true);
     }
-    internal void Stop(){if(!installed)return;if(ReferenceEquals(active,this))active=null;installed=false;harmony.UnpatchSelf();}
+    internal void Stop(){if(ReferenceEquals(active,this))active=null;locks.Clear();expired.Clear();awaitingPlot.Clear();}
+    internal static void UnpatchAll(){active=null;if(!installed)return;installed=false;harmony.UnpatchSelf();}
     private static CinemaNativeCues? Here()=>active is {} p&&p.thread==Thread.CurrentThread.ManagedThreadId&&p.camera.AcceptsDetails?p:null;
     private static void WeaponEnding(WeaponBase __instance){try{Here()?.camera.WeaponEnding(__instance);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void WeaponHit(object __1){try{if(__1 is WeaponBase w&&w!=null)Here()?.camera.WeaponEnding(w);}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
@@ -89,7 +91,7 @@ internal sealed class CinemaNativeCues
         if(site>=0)code.InsertRange(site+1,new[]{new CodeInstruction(OpCodes.Ldarg_0),new CodeInstruction(OpCodes.Call,AccessTools.DeclaredMethod(typeof(CinemaNativeCues),nameof(DeckStateEntered)))});return code;
     }
 
-    private static void DeckStateEntered(object __instance){try{if(Here() is {} p&&p.tasks.TryGetValue(__instance.GetType(),out var field)&&field.GetValue(__instance) is FlightDeckTask t&&
+    private static void DeckStateEntered(object __instance){try{if(Here() is {} p&&tasks.TryGetValue(__instance.GetType(),out var field)&&field.GetValue(__instance) is FlightDeckTask t&&
         t.Vehicle is Aircraft aircraft&&aircraft!=null&&!aircraft.IsDestroyed&&!aircraft.IsDespawned&&
         p.Owned(aircraft) is string receiver&&p.deck.GetValue(t) is object d&&p.owner.GetValue(d) is ObjectBase platform&&p.Owned(platform) is string host){
             p.camera.Detail("roll",receiver,host);}
@@ -162,7 +164,7 @@ internal sealed class CinemaNativeCues
                 if(w==null||w.IsDestroyed||w.IsDespawned||now-r.At>8){awaitingPlot.RemoveAt(i);continue;}
                 if(source.CinemaTrackId(w.GetMapVehicle(Globals._playerTaskforce)) is string track){camera.Detail("release-track",r.Id,track);camera.RememberApproach(w,track,r.Launcher);awaitingPlot.RemoveAt(i);}}
             foreach(var row in locks){var w=row.Key;
-            if(w==null||!Locked(w,camera.Broadcast)||!w._taskforce._taskforceWeapons.Contains(w)||Owned(w._launchPlatform)!=row.Value.launcher)expired.Add(row.Key);}
+            if(w==null||!Locked(w,camera.Broadcast)||!w._taskforce._taskforceWeapons.Contains(w)||!camera.MatchesActorId(w._launchPlatform,row.Value.launcher))expired.Add(row.Key);}
             foreach(var w in expired)locksChanged|=locks.Remove(w);expired.Clear();}
         if(locksChanged){locksChanged=false;var rows=new CinemaLink.Lock[locks.Count];locks.Values.CopyTo(rows,0);link.Locks(epoch,rows);}
     }

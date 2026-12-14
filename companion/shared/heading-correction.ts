@@ -37,10 +37,12 @@ export class HeadingCalibrator{
   private readonly buckets=new Map<number,number>();
   private readonly samples:{lon:number;delta:number}[]=[];
 
+  get full(){return this.samples.length>=512;}
   resetContinuity(){this.prev.clear();}
   drop(id:string){this.prev.delete(id);}
 
   observe(id:string,time:number,lon:number,lat:number,heading:number,speedKnots?:number){
+    if(this.samples.length>=512)return;
     if(!Number.isFinite(time)||!Number.isFinite(lon)||!Number.isFinite(lat)||!Number.isFinite(heading))return;
     if(speedKnots!==undefined&&(!Number.isFinite(speedKnots)||speedKnots<3)){this.prev.delete(id);return;}
     const h=wrap360(heading);

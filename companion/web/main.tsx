@@ -36,6 +36,7 @@ import {unitInventory,type UnitInventory} from '../shared/unit-inventory.ts';
 import {trackInspection,type TrackInspection} from '../shared/track-inspection.ts';
 import {snapshotBriefing,snapshotObjectives,snapshotReports,type MissionBriefing,type MissionObjectiveItem,type MissionReportItem} from '../shared/mission-briefing.ts';
 import {MissionTitle} from './BriefingDialog.tsx';
+import {sameAnnotations} from './track-overlays.ts';
 import {createTimelineWheelScrubber,type WheelLike} from './wheel-gestures.ts';
 
 const development=import.meta.env.MODE==='development';
@@ -259,13 +260,17 @@ function Workspace(props:{onStop:()=>void}){
     const side=liveSide(),opposing=viewOpponent(),plots=snapshotPlot(snapshot,opposing?opponentMotions():liveMotions(),side);
     return snapshotWithLosses(plots,opposing?opponentLosses():liveLosses(),snapshot.simulation_s,side,hideDestroyedAir());
   });
-  const liveAnnotations=createMemo<MapAnnotation[]>(()=>snapshotAnnotations(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
-  const liveObjectives=createMemo<MissionObjectiveItem[]>(()=>snapshotObjectives(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
+  const liveAnnotations=createMemo<MapAnnotation[]>(()=>snapshotAnnotations(viewSnapshot()),[],{equals:sameAnnotations});
+  const liveObjectives=createMemo<MissionObjectiveItem[]>(()=>snapshotObjectives(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&a.every((x,i)=>x.id===b[i].id&&x.state===b[i].state&&x.name===b[i].name)});
+  const viewingSession=createMemo(()=>viewing().session);
+  const liveImagesUrl=createMemo(()=>viewSnapshot()&&!viewOpponent()?'/api/briefing-images':undefined);
   const liveBulletinLines=createMemo<ChatLine[]>(()=>{
-    const session=viewing().session,lines=viewOpponent()?opponentChat():chat();
+    const session=viewingSession(),lines=viewOpponent()?opponentChat():chat();
     return lines.filter(l=>l.session===session&&(l.event==='mission_report'||l.event==='mission_briefing_update'));
   },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||a.at(-1)?.feed_id===b.at(-1)?.feed_id&&a.at(-1)?.text===b.at(-1)?.text)});
-  const liveSnapshotReports=createMemo<MissionReportItem[]>(()=>snapshotReports(viewSnapshot()),[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
+  const liveSnapshotReports=createMemo<MissionReportItem[]>(()=>snapshotReports(viewSnapshot()),[],{
+    equals:(a,b)=>a.length===b.length&&a.every((x,i)=>x.kind===b[i].kind&&x.time===b[i].time&&x.text===b[i].text&&x.truncated===b[i].truncated),
+  });
   const liveReports=createMemo<MissionReportItem[]>(()=>{
     const items:MissionReportItem[]=[];
     const seen=new Set<string>();
@@ -281,7 +286,7 @@ function Workspace(props:{onStop:()=>void}){
       if(seen.has(sig))continue;seen.add(sig);items.push(r);
     }
     return items;
-  },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||JSON.stringify(a)===JSON.stringify(b))});
+  },[],{equals:(a,b)=>a.length===b.length&&a.every((x,i)=>x.kind===b[i].kind&&x.time===b[i].time&&x.text===b[i].text&&x.truncated===b[i].truncated)});
   const replayObjectives=createMemo<MissionObjectiveItem[]>(()=>{
     const list=replayObjectivesMap()[scene()];
     if(!list?.length)return [];
@@ -302,10 +307,11 @@ function Workspace(props:{onStop:()=>void}){
     return out;
   },[],{equals:(a,b)=>a.length===b.length&&(a.length===0||a.at(-1)?.text===b.at(-1)?.text&&a.at(-1)?.simulation_s===b.at(-1)?.simulation_s)});
   const truth=()=>!!match()&&source()==='tacview';
+  const replayAnnotations=createMemo<MapAnnotation[]>(()=>truth()?[]:replayFrame().annotations??[],[],{equals:sameAnnotations});
   const mapAnnotations=createMemo<MapAnnotation[]>(()=>{
     if(!showMap()||!showAnnotations()||truth())return [];
-    return match()?replayFrame().annotations??[]:liveAnnotations();
-  });
+    return match()?replayAnnotations():liveAnnotations();
+  },[],{equals:sameAnnotations});
   const liveActorNames=createMemo(()=>new Map<string,string>(viewSnapshot()?.own_units?.filter((u:Row)=>u.identity?.display_name)
     .map((u:Row)=>[u.actor_id,u.identity.display_name])),undefined,{equals:sameStringMap});
   const mapRows=createMemo(()=>{
@@ -389,14 +395,21 @@ function Workspace(props:{onStop:()=>void}){
     setNative();setLiveMotions();
     if(!match()){setObject('');if(page()==='live')setMapFull(false);}
   }
-  function liveState(state:LiveState){
-    if(state.session!==live().session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners();setChat([]);}
-    if(state.phase!=='disconnected'||state.reconnect!==live().reconnect||state.error!==live().error)setReconnectError('');
+  function liveState(incoming:LiveState,fromSnapshot=false){
+    const prev=live();
+    const state:LiveState=fromSnapshot
+      ?{...incoming,briefing:incoming.briefing??prev.briefing,description:incoming.description??prev.description}
+      :incoming;
+    if(state.session!==prev.session){playerHistory.reset();clearLivePicture();setLiveThread('');setLiveOwners();setChat([]);}
+    if(state.phase!=='disconnected'||state.reconnect!==prev.reconnect||state.error!==prev.error)setReconnectError('');
     setStreamIssue('');setLive(state);
     if(!showSetup())setLaunchResult();
   }
-  function opponentState(state:LiveState){
+  function opponentState(incoming:LiveState,fromSnapshot=false){
     const previous=opponent();
+    const state:LiveState=fromSnapshot
+      ?{...incoming,briefing:incoming.briefing??previous.briefing,description:incoming.description??previous.description}
+      :incoming;
     if(previous.session!==state.session){opponentHistory.reset();setOpponentSnapshot();setOpponentMotions();setOpponentOwners();setOpponentChat([]);if(viewOpponent()){setLiveThread('');setObject('');}}
     if(state.phase!=='live'&&state.phase!=='paused'){setOpponentSnapshot();setOpponentMotions();}
     if(previous.briefing&&!state.briefing){setOpponentBrief('');setEditingOpponent(false);if(viewOpponent())chooseSide(false);}
@@ -412,7 +425,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('state',e=>{const state:LiveState=JSON.parse(e.data);batch(()=>{liveState(state);if(state.phase!=='paused'&&state.phase!=='live')clearLivePicture();});refreshLibrary();});
     events.addEventListener('recordings',refreshLibrary);
     events.addEventListener('capture_mode',e=>{const state=JSON.parse(e.data);setCaptureEnabled(state.enabled);setWorkshop(state.workshop);setHasProfile(state.hasProfile);});
-    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
+    events.addEventListener('snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{liveState(state,true);setNative(snapshot);setLiveMotions(motions);setLiveLosses(losses??[]);});});
     events.addEventListener('chat_history',e=>{
       setChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data)));
     });events.addEventListener('chat',e=>setChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
@@ -423,7 +436,7 @@ function Workspace(props:{onStop:()=>void}){
     events.addEventListener('auto_exit',e=>setAutoExit(JSON.parse(e.data).enabled===true));
     events.addEventListener('save_snapshots',e=>setSaveSnapshots(JSON.parse(e.data).enabled===true));
     events.addEventListener('opponent_state',e=>batch(()=>opponentState(JSON.parse(e.data))));
-    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
+    events.addEventListener('opponent_snapshot',e=>{const {state,snapshot,motions,losses}=JSON.parse(e.data);batch(()=>{opponentState(state,true);setOpponentSnapshot(snapshot);setOpponentMotions(motions);setOpponentLosses(losses??[]);});});
     events.addEventListener('opponent_chat_history',e=>setOpponentChat(lines=>mergeChatHistory(lines.filter(l=>l.event!=='agent_partial'),JSON.parse(e.data))));
     events.addEventListener('opponent_chat',e=>setOpponentChat(lines=>updateChat(lines,JSON.parse(e.data),Infinity)));
     events.addEventListener('opponent_ownership',e=>setOpponentOwners(JSON.parse(e.data)));
@@ -597,7 +610,7 @@ function Workspace(props:{onStop:()=>void}){
     <Show when={showSetup()} fallback={<>
      <section class="session-bar" aria-label="Game session">
           <div class="session-heading">
-               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><MissionTitle title={liveTitle()} briefing={liveBriefing()} objectives={liveObjectives()} reports={liveReports()} annotations={liveAnnotations()} imagesUrl={viewSnapshot()&&!viewOpponent()?'/api/briefing-images':undefined} onSelectAnnotation={id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}}/></div>
+               <div class="mission-title"><Show when={hasScenarioLauncher()}><IconButton label="Back to scenario selection" onClick={()=>{setMapFull(false);setBrowsingScenarios(true);}}><HugeiconsIcon icon={ArrowLeft02Icon} aria-hidden="true"/></IconButton></Show><MissionTitle title={liveTitle()} briefing={liveBriefing()} objectives={liveObjectives()} reports={liveReports()} annotations={liveAnnotations()} imagesUrl={liveImagesUrl()} onSelectAnnotation={id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}}/></div>
              <SideTabs opposing={viewOpponent()} onChoose={viewOpponent()||opponent().briefing||opponentSnapshot()?chooseSide:undefined}/>
           </div>
            <div class="session-controls">
@@ -631,7 +644,7 @@ function Workspace(props:{onStop:()=>void}){
      </Show>
         </>}>{development&&LiveSetup&&<LiveSetup playerControl={playerControl()} cinemaControl={cinemaControl()} cinemaBothSidesControl={cinemaBothSidesControl()} snapshotsControl={snapshotsControl()} optionError={playError()||filmError()||snapshotsError()} canLaunch={canLaunchGame()&&chooseBeforeGame()} busy={launching()||savingPlay()||savingFilm()||savingSnapshots()||playEnabled()===undefined||!film()} inGame={!chooseBeforeGame()} launch={scenarioLaunch()} feedback={launchResult()} onLaunch={(s,against)=>{setBrowsingScenarios(false);void launchGame(s,against);}}/>}</Show>
     </Show>
-      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} objectives={replayObjectives()} reports={replayReports()} annotations={truth()?[]:replayFrame().annotations??[]} onSelectAnnotation={truth()?undefined:id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
+      <Show when={page()==='replays'&&match()}><ReplayFeed title={match()!.capture?match()!.title:replayMission()?.title??match()!.title} briefing={replayMission()} objectives={replayObjectives()} reports={replayReports()} annotations={replayAnnotations()} onSelectAnnotation={truth()?undefined:id=>{if(!mapShown())setMapShown(true);if(!showAnnotations())toggleShowAnnotations(true);setObject(id);}} marks={marks()} owners={replayOwners()} time={time()} scene={scene()} multiScene={scenes().length>1} thread={thread()} timeLabel={replayTime}
         opposing={replaySide()==='opponent'} showTechnical={showTechnical()} sideTabs={match()?.capture||match()?.trace?<SideTabs opposing={replaySide()==='opponent'} onChoose={recordingGroup()?.player&&recordingGroup()?.opponent?switchRecordingSide:undefined}/>:undefined}
       onThread={name=>{inspect();setThread(name);}} selected={selected()} detail={detail()} orderRecords={orderRecords()} onExpand={inspect}
        onBack={()=>{closeReplay();setNotice('');void updateRecordings();}} notice={notice()} logs={logs()}

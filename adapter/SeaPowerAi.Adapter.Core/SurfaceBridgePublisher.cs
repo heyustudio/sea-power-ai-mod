@@ -40,6 +40,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
     private long wireScene,lastSentEventSequence,nextObservationTag,pendingWireTag;
     private readonly Dictionary<string,AircraftInventory[]> lastSentAircraft=new(StringComparer.Ordinal);
     private readonly Dictionary<string,VerticalPreset[]> lastSentVerticalPresets=new(StringComparer.Ordinal);
+    private MapAnnotations? lastSentMapAnnotations;
     private readonly HashSet<string> liveWireActors=new(StringComparer.Ordinal);
     private readonly List<string> staleWireActors=new();
     private bool completed,disposed;
@@ -222,6 +223,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
         wireSession=null;wireScene=0;lastSentEventSequence=0;
         pendingWireRow=null;pendingWireTag=0;
         lastSentAircraft.Clear();lastSentVerticalPresets.Clear();
+        lastSentMapAnnotations=null;
     }
     private ObservationEnvelope PrepareCompressedWireRow(ObservationEnvelope row)
     {
@@ -263,10 +265,12 @@ public sealed class SurfaceBridgePublisher : IDisposable
             copyUnit.TacticalState=copyState;
             trimmedUnits[i]=copyUnit;
         }
-        if (!eventsTrimmed && trimmedUnits==null) return row;
+        bool sameAnnotations=row.MapAnnotations!=null && lastSentMapAnnotations!=null && SameMapAnnotations(lastSentMapAnnotations,row.MapAnnotations);
+        if (!eventsTrimmed && trimmedUnits==null && !sameAnnotations) return row;
         var copy=row.ShallowCopy();
         if (eventsTrimmed) copy.BattlefieldEvents=trimmedEvents;
         if (trimmedUnits!=null) copy.OwnUnits=trimmedUnits;
+        if (sameAnnotations) {copy.MapAnnotations=null;copy.MapAnnotationsUnchanged=true;}
         return copy;
     }
     private void CommitCompressedWireState(ObservationEnvelope row)
@@ -277,6 +281,7 @@ public sealed class SurfaceBridgePublisher : IDisposable
             ResetCompressedWireState();
             wireSession=row.SessionId;wireScene=row.SceneGeneration;
         }
+        lastSentMapAnnotations=row.MapAnnotations;
         if (row.BattlefieldEvents is {Length:>0} evs)
             for (int i=0;i<evs.Length;i++) if (evs[i].Sequence>lastSentEventSequence) lastSentEventSequence=evs[i].Sequence;
         liveWireActors.Clear();
@@ -331,6 +336,31 @@ public sealed class SurfaceBridgePublisher : IDisposable
         if (a.Length!=b.Length) return false;
         for (int i=0;i<a.Length;i++)
             if (a[i].PresetId!=b[i].PresetId || a[i].Feet!=b[i].Feet) return false;
+        return true;
+    }
+    private static bool SameGeoPoint(GeoPoint? a,GeoPoint? b)
+        => ReferenceEquals(a,b) || (a!=null && b!=null && a.LatitudeDegrees==b.LatitudeDegrees && a.LongitudeDegrees==b.LongitudeDegrees);
+    private static bool SameMapAnnotations(MapAnnotations a,MapAnnotations b)
+    {
+        if (ReferenceEquals(a,b)) return true;
+        if (a.Known!=b.Known || a.ReasonCode!=b.ReasonCode || a.Entries.Length!=b.Entries.Length) return false;
+        for (int i=0;i<a.Entries.Length;i++)
+        {
+            var x=a.Entries[i];var y=b.Entries[i];
+            if (ReferenceEquals(x,y)) continue;
+            if (x.AnnotationId!=y.AnnotationId || x.Kind!=y.Kind || x.Source!=y.Source || x.Label!=y.Label ||
+                x.Color!=y.Color || x.ZoneType!=y.ZoneType || !SameGeoPoint(x.Center,y.Center) ||
+                x.RadiusNauticalMiles!=y.RadiusNauticalMiles || x.RadiusXNauticalMiles!=y.RadiusXNauticalMiles ||
+                x.RadiusZNauticalMiles!=y.RadiusZNauticalMiles || x.WidthNauticalMiles!=y.WidthNauticalMiles ||
+                x.HeightNauticalMiles!=y.HeightNauticalMiles || x.BearingDegrees!=y.BearingDegrees ||
+                x.AltitudeFeet!=y.AltitudeFeet || x.Moving!=y.Moving) return false;
+            if (!ReferenceEquals(x.Points,y.Points))
+            {
+                if (x.Points==null || y.Points==null || x.Points.Length!=y.Points.Length) return false;
+                for (int j=0;j<x.Points.Length;j++)
+                    if (!SameGeoPoint(x.Points[j],y.Points[j])) return false;
+            }
+        }
         return true;
     }
     public void Complete()

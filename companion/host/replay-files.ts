@@ -9,10 +9,12 @@ import {captureId,recordedMission} from './tacview-replay.ts';
 
 type CaptureOpening={id:string;created:number;ended:number;title?:string;opponent:boolean;mission?:string};
 
-export function replayContextFromSnapshot(row:Row){
+export function replayContextFromSnapshot(row:Row,options:{includeBriefing?:boolean;includeObjectives?:boolean}={}):Row{
+  const {includeBriefing=true,includeObjectives=true}=options;
   return {
-    scene_generation:row.scene_generation,mission_clock:row.mission_clock,mission_briefing:row.mission_briefing,
-    ...(row.player_objectives!==undefined?{player_objectives:row.player_objectives}:{}),
+    scene_generation:row.scene_generation,mission_clock:row.mission_clock,
+    ...(includeBriefing&&row.mission_briefing!==undefined?{mission_briefing:row.mission_briefing}:{}),
+    ...(includeObjectives&&row.player_objectives!==undefined?{player_objectives:row.player_objectives}:{}),
     own_units:(row.own_units??[]).filter((u:Row)=>u.identity?.display_name).map((u:Row)=>({actor_id:u.actor_id,identity:{display_name:u.identity.display_name}})),
     contacts:(row.contacts??[]).filter((c:Row)=>c.classification?.label||c.details?.class_label).map((c:Row)=>({track_id:c.track_id,classification:{label:c.classification?.label??c.details.class_label}})),
   };
@@ -78,14 +80,14 @@ export async function listRecordings(dir:string,isRecording:(id:string)=>boolean
 
 type RecordingSelection=Pick<SavedRecording,'id'|'player'|'opponent'>;
 
+const privateSidecars=['.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.profiles.json.tmp','.opening','.opening.tmp'] as const;
+
 /** Remove transient match runtime artifacts once a mission has permanently unloaded. */
 export async function cleanupFinishedMatch(dir:string,id:string){
   if(!captureId.test(id))return;
-  for(const suffix of ['.sqlite','.sqlite-wal','.sqlite-shm'])await rm(join(dir,id+suffix),{force:true}).catch(()=>{});
+  for(const suffix of privateSidecars)await rm(join(dir,id+suffix),{force:true}).catch(()=>{});
   await rmdir(join(dir,id+'.pending')).catch(()=>{});
 }
-
-const privateSidecars=['.sqlite','.sqlite-wal','.sqlite-shm','.profiles.json','.profiles.json.tmp','.opening','.opening.tmp'] as const;
 
 function unlinkIfPresent(path:string){
   try{unlinkSync(path);}
@@ -147,7 +149,7 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
   try{
     const info=await fd.stat(),[opening]=await openingRows(fd);
     if(!info.size)return;
-    let signature='',latestTime:number|undefined,contextTime:number|undefined,endTime:number|undefined;
+    let signature='',briefingSig='',objectivesSig='',latestTime:number|undefined,contextTime:number|undefined,endTime:number|undefined;
     await pipeline(fd.createReadStream({start:0,end:info.size-1,autoClose:false}),async function*(bytes){
       const lines=createInterface({input:Readable.from(bytes),crlfDelay:Infinity});
       try{
@@ -159,11 +161,18 @@ export async function compactRecording(file:string,isRecording:()=>boolean){
           if(Number.isFinite(row?.snapshot_sequence)&&Array.isArray(row?.own_units)){
             if(Number.isFinite(row.simulation_s)){latestTime=row.simulation_s;endTime=Math.max(endTime??0,row.simulation_s);}
             // Names, briefing and clock support the transcript without keeping a battlefield frame.
-            const context=replayContextFromSnapshot(row);
+            const nextBrief=row.mission_briefing!==undefined?JSON.stringify([row.scene_generation,row.mission_briefing]):'';
+            const nextObj=row.player_objectives!==undefined?JSON.stringify([row.scene_generation,row.player_objectives]):'';
+            const includeBriefing=!!nextBrief&&nextBrief!==briefingSig;
+            const includeObjectives=!!nextObj&&nextObj!==objectivesSig;
+            const context=replayContextFromSnapshot(row,{includeBriefing,includeObjectives});
             const next=JSON.stringify(context);
-            if(next!==signature){signature=next;contextTime=latestTime;yield JSON.stringify({event:'replay_context',simulation_s:latestTime,...context})+'\n';}
+            if(includeBriefing||includeObjectives||next!==signature){
+              signature=next;if(includeBriefing)briefingSig=nextBrief;if(includeObjectives)objectivesSig=nextObj;
+              contextTime=latestTime;yield JSON.stringify({event:'replay_context',simulation_s:latestTime,...context})+'\n';
+            }
           }else{
-            if(row?.event==='companion_reattach'||row?.event==='replay_context')signature='';
+            if(row?.event==='companion_reattach'||row?.event==='replay_context'){signature='';briefingSig='';objectivesSig='';}
             if((row?.event==='replay_context'||row?.event==='replay_clock')&&Number.isFinite(row.simulation_s)){
               contextTime=latestTime=row.simulation_s;endTime=Math.max(endTime??0,row.simulation_s);
             }

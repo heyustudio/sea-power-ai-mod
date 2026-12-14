@@ -22,10 +22,10 @@ internal sealed class WorkshopMenu
     private Grid? shade;
     private ResourceDictionary? windowResources;
     private WorkshopSetupView? setup;
-    private string? shape,failedPage;
-    private bool expanded,syncing,noOpponent,lastHide3d;
+    private string? shape,failedPage,lastFailedPage,cachedProfileSig,lastHostError;
+    private bool expanded,syncing,noOpponent,lastHide3d,lastLayoutExpanded,lastLayoutInMission,lastLayoutNoOpponent;
     private static bool HideUnidentified3D=>OptionsManager.InstanceExists(false)&&OptionsManager.Instance.HideUnidentifiedIn3D;
-    private JObject? state;
+    private JObject? state,cachedProfileState,lastLayoutState;
     private static WeakReference<LinearCampaignView>? campaignView;
     private double nextCheck;
     internal volatile bool Enabled;
@@ -60,10 +60,17 @@ internal sealed class WorkshopMenu
         if(grid==null){grid=FindGrid(window,0);if(grid==null)return;}
         noOpponent=InMission&&SceneCreator.InstanceExists(false)&&SceneCreator.Instance.IsLoadingDone&&Globals._enemyTaskforce==null;
         bool hide3d=HideUnidentified3D;
+        string? hostError=host.Error;
         // Only rebuild when the set of controls or profile choices changes. Checked state, selection, and status text update in place.
-        string layout=expanded?$"open:{state!=null}:{state?["providerConnected"]}:{ProfileSignature}:{InMission}:{noOpponent}:{failedPage}:{host.Error}":"closed";
-        if(layout!=shape){Draw();shape=layout;lastHide3d=hide3d;}
-        else if(!ReferenceEquals(state,old)||hide3d!=lastHide3d){lastHide3d=hide3d;syncing=true;try{foreach(var bind in bindings)bind();}finally{syncing=false;}}
+        bool layoutInputsUnchanged=shape!=null && expanded==lastLayoutExpanded && ReferenceEquals(state,lastLayoutState) &&
+            InMission==lastLayoutInMission && noOpponent==lastLayoutNoOpponent && failedPage==lastFailedPage && hostError==lastHostError;
+        if(!layoutInputsUnchanged)
+        {
+            string layout=expanded?$"open:{state!=null}:{state?["providerConnected"]}:{ProfileSignature}:{InMission}:{noOpponent}:{failedPage}:{hostError}":"closed";
+            lastLayoutExpanded=expanded;lastLayoutState=state;lastLayoutInMission=InMission;lastLayoutNoOpponent=noOpponent;lastFailedPage=failedPage;lastHostError=hostError;
+            if(layout!=shape){Draw();shape=layout;lastHide3d=hide3d;return;}
+        }
+        if(!ReferenceEquals(state,old)||hide3d!=lastHide3d){lastHide3d=hide3d;syncing=true;try{foreach(var bind in bindings)bind();}finally{syncing=false;}}
     }
     private static Grid? FindGrid(DependencyObject item,int depth){
         if(item is Grid g)return g;if(depth==5)return null;
@@ -192,10 +199,12 @@ internal sealed class WorkshopMenu
     private bool HasProfiles=>state?["profiles"] is JArray {Count:>0};
     private string ProfileSignature{
         get{
-            if(state?["profiles"] is not JArray profiles||profiles.Count==0)return "";
+            if(ReferenceEquals(state,cachedProfileState)&&cachedProfileSig!=null)return cachedProfileSig;
+            cachedProfileState=state;
+            if(state?["profiles"] is not JArray profiles||profiles.Count==0)return cachedProfileSig="";
             var parts=new string[profiles.Count];
             for(int i=0;i<profiles.Count;i++)parts[i]=$"{(string?)profiles[i]["id"]}:{(string?)profiles[i]["name"]}";
-            return string.Join("|",parts);
+            return cachedProfileSig=string.Join("|",parts);
         }
     }
     private string? SideModel(string side){

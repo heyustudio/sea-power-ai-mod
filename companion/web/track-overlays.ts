@@ -54,7 +54,41 @@ function rotatedShapeRing(center:Coord,semiX:number,semiZ:number,bearingDeg:numb
   });
 }
 
-export function annotationGeometry(a:MapAnnotation):{polygons:Coord[][];lines:Coord[][]}{
+function sameCoord(a?:Coord,b?:Coord){
+  return a===b||(!!a&&!!b&&a[0]===b[0]&&a[1]===b[1]);
+}
+
+function sameAnnotation(a:MapAnnotation,b:MapAnnotation){
+  if(a===b)return true;
+  if(a.id!==b.id||a.kind!==b.kind||a.source!==b.source||a.rawId!==b.rawId||a.label!==b.label||a.hasLabel!==b.hasLabel||
+    a.color!==b.color||a.zoneType!==b.zoneType||a.radiusNmi!==b.radiusNmi||a.radiusXNmi!==b.radiusXNmi||
+    a.radiusZNmi!==b.radiusZNmi||a.widthNmi!==b.widthNmi||a.heightNmi!==b.heightNmi||a.bearingDeg!==b.bearingDeg||
+    a.altitudeFt!==b.altitudeFt||a.moving!==b.moving||a.completed!==b.completed||!sameCoord(a.center,b.center))return false;
+  if(a.points===b.points)return true;
+  if(!a.points||!b.points||a.points.length!==b.points.length)return false;
+  for(let i=0;i<a.points.length;i++)if(!sameCoord(a.points[i],b.points[i]))return false;
+  return true;
+}
+
+export function sameAnnotations(a:readonly MapAnnotation[],b:readonly MapAnnotation[]){
+  if(a===b)return true;
+  if(a.length!==b.length)return false;
+  for(let i=0;i<a.length;i++)if(!sameAnnotation(a[i],b[i]))return false;
+  return true;
+}
+
+type AnnotationGeometry={polygons:Coord[][];lines:Coord[][]};
+const annotationGeometryCache=new WeakMap<MapAnnotation,AnnotationGeometry>();
+
+export function annotationGeometry(a:MapAnnotation):AnnotationGeometry{
+  const cached=annotationGeometryCache.get(a);
+  if(cached)return cached;
+  const built=buildAnnotationGeometry(a);
+  annotationGeometryCache.set(a,built);
+  return built;
+}
+
+function buildAnnotationGeometry(a:MapAnnotation):AnnotationGeometry{
   if(a.kind==='mission_area'||a.kind==='circle'){
     if(a.center&&a.radiusNmi&&a.radiusNmi>0)return {polygons:[circleRing(a.center,a.radiusNmi)],lines:[]};
     return {polygons:[],lines:[]};

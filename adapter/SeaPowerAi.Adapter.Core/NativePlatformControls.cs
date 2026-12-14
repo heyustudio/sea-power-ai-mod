@@ -389,26 +389,28 @@ public sealed class NativePlatformControls
         trackId=Track(orderTarget.Read(order),side);
         return true;
     }
+    private static readonly string[] OnOffChoices={"on","off"};
+    private static readonly string[] WeaponsChoices={"tight","free","hold"};
+    private void TryAddTrack(object? target,object? side,ref List<string>? tracks)
+    {
+        if (Track(target,side) is not string id) return;
+        tracks??=new List<string>();
+        if (tracks.Count<16 && !tracks.Contains(id)) tracks.Add(id);
+    }
     private bool ActiveJamming(object actor,object? side,out bool point,out string[]? trackIds)
     {
         point=false;trackIds=null;
         if (Emitters(actor) is not IList emitters) return false;
         bool active=false;
         List<string>? tracks=null;
-        void AddTrack(object? target)
-        {
-            if (Track(target,side) is not string id) return;
-            tracks??=new List<string>();
-            if (tracks.Count<16 && !tracks.Contains(id)) tracks.Add(id);
-        }
         foreach (object? emitter in emitters)
         {
             if (emitter==null || !IsJamming(emitter) || OffensiveController(emitter)==null) continue;
             active=true;
             if ((bool)pointTargeted.Read(emitter)!) point=true;
-            AddTrack(jamTarget.Read(emitter));
+            TryAddTrack(jamTarget.Read(emitter),side,ref tracks);
             if (associatedTargets?.Read(emitter) is IList extra)
-                for (int i=0;i<extra.Count;i++) AddTrack(extra[i]);
+                for (int i=0;i<extra.Count;i++) TryAddTrack(extra[i],side,ref tracks);
         }
         if (tracks is {Count:>0}) trackIds=tracks.ToArray();
         return active;
@@ -421,8 +423,8 @@ public sealed class NativePlatformControls
         {
             object? actor=Actor(row.SceneGeneration,unit.ActorId);if (actor==null) continue;
             var settings=new List<PlatformSetting> {
-                new PlatformSetting {SettingId="emcon",Label="Emission control",Value=(bool)boolValue.Read(emcon.Read(actor))! ? "on" : "off",Choices=new[]{"on","off"}},
-                new PlatformSetting {SettingId="weapons",Label="Weapons posture",Value=Convert.ToString(weaponStatus.Read(actor),CultureInfo.InvariantCulture)!.ToLowerInvariant(),Choices=new[]{"tight","free","hold"}}};
+                new PlatformSetting {SettingId="emcon",Label="Emission control",Value=(bool)boolValue.Read(emcon.Read(actor))! ? "on" : "off",Choices=OnOffChoices},
+                new PlatformSetting {SettingId="weapons",Label="Weapons posture",Value=Convert.ToString(weaponStatus.Read(actor),CultureInfo.InvariantCulture)!.ToLowerInvariant(),Choices=WeaponsChoices}};
             settings.AddRange(radarRoles.Settings(parameters.Read(actor),Powered,Operable));
             if (sensorModes.SnorkelSetting(actor) is PlatformSetting snorkelSetting) settings.Add(snorkelSetting);
             ProjectSensorSettings(actor,settings);

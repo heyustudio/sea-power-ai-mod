@@ -420,6 +420,7 @@ public sealed class ObservationEnvelope : StampedMessage
     [DataMember(Name="mission_briefing",EmitDefaultValue=false)] public MissionBriefing? MissionBriefing {get;set;}
     [DataMember(Name="mission_areas",EmitDefaultValue=false)] public MissionAreas? MissionAreas {get;set;}
     [DataMember(Name="map_annotations",EmitDefaultValue=false)] public MapAnnotations? MapAnnotations {get;set;}
+    [DataMember(Name="map_annotations_unchanged",EmitDefaultValue=false)] public bool MapAnnotationsUnchanged {get;set;}
     [DataMember(Name="mission_reports",EmitDefaultValue=false)] public MissionReport[]? MissionReports {get;set;}
     [DataMember(Name="own_weapons_in_flight",EmitDefaultValue=false)] public OwnWeaponInFlight[]? OwnWeaponsInFlight {get;set;}
     [DataMember(Name="battlefield_events",EmitDefaultValue=false)] public BattlefieldEvent[]? BattlefieldEvents {get;set;}

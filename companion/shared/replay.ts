@@ -116,6 +116,9 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
   const missions:Trace['missions']={},briefed=new Set<number>();let nextMission:RecordedMission|undefined;
   const objectivesHistory:Record<number,ObjectiveSnapshot[]>={};
   const lastObjectivesSig=new Map<number,string>();
+  const lastRawBriefingSig=new Map<number,string>();
+  const lastRawObjectivesSig=new Map<number,string>();
+  const lastRawReports=new Map<number,Row[]>();
   const sceneSeenReports=new Map<number,Set<string>>();
   const sceneSeenReportHeadlines=new Map<number,Set<string>>();
   const sceneSeenObjectives=new Map<number,Map<string,string>>();
@@ -160,56 +163,79 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         nextMission=undefined;
       }
       if(!briefed.has(scene)){
-        const opening=snapshotBriefing(row);
-        if(Object.keys(opening).length){
-          missions[scene]={...opening,...missions[scene]};
-          briefed.add(scene);
-          const body=briefingTextBody(opening);
-          if(body){sceneBriefingBody.set(scene,body);getSet(sceneSeenBriefings,scene).add(body);}
+        const rawBrief=row.mission_briefing?JSON.stringify(row.mission_briefing):'';
+        if(rawBrief&&rawBrief!==lastRawBriefingSig.get(scene)){
+          lastRawBriefingSig.set(scene,rawBrief);
+          const opening=snapshotBriefing(row);
+          if(Object.keys(opening).length){
+            missions[scene]={...opening,...missions[scene]};
+            briefed.add(scene);
+            const body=briefingTextBody(opening);
+            if(body){sceneBriefingBody.set(scene,body);getSet(sceneSeenBriefings,scene).add(body);}
+          }
         }
-      }else if(snapshot){
-        const updated=snapshotBriefing(row);
-        const body=briefingTextBody(updated);
-        const prev=sceneBriefingBody.get(scene);
-        if(body&&prev&&body!==prev){
-          sceneBriefingBody.set(scene,body);
-          const seen=getSet(sceneSeenBriefings,scene);
-          if(!seen.has(body)){
-            seen.add(body);
-            const bulletin=missionBulletin({event:'mission_briefing_update',text:body});
-            if(bulletin)marks.push({time,scene,offset,length,kind:'mission_briefing_update',label:bulletin.title,thread:missionFeedThread,preview:body.split('\n',1)[0].slice(0,200),bulletin});
+      }else if(snapshot&&row.mission_briefing){
+        const rawBrief=JSON.stringify(row.mission_briefing);
+        if(rawBrief!==lastRawBriefingSig.get(scene)){
+          lastRawBriefingSig.set(scene,rawBrief);
+          const updated=snapshotBriefing(row);
+          const body=briefingTextBody(updated);
+          const prev=sceneBriefingBody.get(scene);
+          if(body&&prev&&body!==prev){
+            sceneBriefingBody.set(scene,body);
+            const seen=getSet(sceneSeenBriefings,scene);
+            if(!seen.has(body)){
+              seen.add(body);
+              const bulletin=missionBulletin({event:'mission_briefing_update',text:body});
+              if(bulletin)marks.push({time,scene,offset,length,kind:'mission_briefing_update',label:bulletin.title,thread:missionFeedThread,preview:body.split('\n',1)[0].slice(0,200),bulletin});
+            }
           }
         }
       }
-      const objItems=snapshotObjectives(row);
-      if(row.player_objectives?.known===true||(objItems.length&&row.player_objectives?.known!==false)){
-        const sig=JSON.stringify(objItems);
-        if(lastObjectivesSig.get(scene)!==sig){
-          lastObjectivesSig.set(scene,sig);
-          (objectivesHistory[scene]??=[]).push({time,entries:objItems});
-        }
-        if(snapshot){
-          const seenObj=getObjMap(scene),known=sceneObjectivesKnown.has(scene);
-          for(const o of objItems){
-            if(o.state==='unknown')continue;
-            const prev=seenObj.get(o.id);
-            if(prev!==o.state&&(known||o.state!=='active')){
-              const bulletin=missionBulletin({event:'objective_changed',text:o.name,data:{objective_id:o.id,previous_state:prev??null,state:o.state}});
-              if(bulletin)marks.push({time,scene,offset,length,kind:'objective_changed',label:`Objective · ${bulletin.badge}`,thread:missionFeedThread,preview:o.name.slice(0,200),bulletin});
+      if(row.player_objectives&&row.player_objectives.known!==false){
+        const rawObj=JSON.stringify(row.player_objectives);
+        if(rawObj!==lastRawObjectivesSig.get(scene)){
+          lastRawObjectivesSig.set(scene,rawObj);
+          const objItems=snapshotObjectives(row);
+          if(row.player_objectives.known===true||objItems.length){
+            const sig=JSON.stringify(objItems);
+            if(lastObjectivesSig.get(scene)!==sig){
+              lastObjectivesSig.set(scene,sig);
+              (objectivesHistory[scene]??=[]).push({time,entries:objItems});
             }
-            seenObj.set(o.id,o.state);
+            if(snapshot){
+              const seenObj=getObjMap(scene),known=sceneObjectivesKnown.has(scene);
+              for(const o of objItems){
+                if(o.state==='unknown')continue;
+                const prev=seenObj.get(o.id);
+                if(prev!==o.state&&(known||o.state!=='active')){
+                  const bulletin=missionBulletin({event:'objective_changed',text:o.name,data:{objective_id:o.id,previous_state:prev??null,state:o.state}});
+                  if(bulletin)marks.push({time,scene,offset,length,kind:'objective_changed',label:`Objective · ${bulletin.badge}`,thread:missionFeedThread,preview:o.name.slice(0,200),bulletin});
+                }
+                seenObj.set(o.id,o.state);
+              }
+              sceneObjectivesKnown.add(scene);
+            }
           }
-          sceneObjectivesKnown.add(scene);
         }
       }
       if(snapshot&&Array.isArray(row.mission_reports)&&row.mission_reports.length){
-        const seen=getSet(sceneSeenReports,scene),headlines=getSet(sceneSeenReportHeadlines,scene);
-        for(const r of snapshotReports(row)){
-          const sig=reportSig(r.kind,r.time,r.text);
-          if(seen.has(sig))continue;
-          seen.add(sig);headlines.add(reportHeadlineSig(r.kind,r.text));
-          const bulletin=missionBulletin({event:'mission_report',text:r.text,data:{report_kind:r.kind,time:r.time??null,truncated:r.truncated}});
-          if(bulletin)marks.push({time,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:r.text.split('\n',1)[0].slice(0,200),bulletin});
+        const prevReports=lastRawReports.get(scene);
+        const sameReports=!!prevReports&&prevReports.length===row.mission_reports.length&&row.mission_reports.every((r:Row,i:number)=>{
+          const p=prevReports[i];
+          return r?.kind===p?.kind&&r?.time===p?.time&&r?.text===p?.text&&r?.truncated===p?.truncated&&r?.text_chunks?.length===p?.text_chunks?.length&&
+            (r?.text_chunks??[]).every((c:string,j:number)=>c===p?.text_chunks?.[j]);
+        });
+        if(!sameReports){
+          lastRawReports.set(scene,row.mission_reports);
+          const seen=getSet(sceneSeenReports,scene),headlines=getSet(sceneSeenReportHeadlines,scene);
+          for(const r of snapshotReports(row)){
+            const sig=reportSig(r.kind,r.time,r.text);
+            if(seen.has(sig))continue;
+            seen.add(sig);headlines.add(reportHeadlineSig(r.kind,r.text));
+            const bulletin=missionBulletin({event:'mission_report',text:r.text,data:{report_kind:r.kind,time:r.time??null,truncated:r.truncated}});
+            if(bulletin)marks.push({time,scene,offset,length,kind:'mission_report',label:bulletin.title,thread:missionFeedThread,preview:r.text.split('\n',1)[0].slice(0,200),bulletin});
+          }
         }
       }
       const sample=readMissionClock(row.mission_clock);
@@ -236,15 +262,17 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
       if(legacyHeadings){
         let cal=headingCalibrators.get(scene);
         if(!cal){cal=new HeadingCalibrator();headingCalibrators.set(scene,cal);}
-        if(breaksContactContinuity(lastHeadingSnapshot,row))cal.resetContinuity();
-        lastHeadingSnapshot=row;
-        for(const u of row.own_units){
-          const p=coord(u.position),h=u.tactical_state?.heading_deg;
-          if(p&&Number.isFinite(h))cal.observe(`u:${u.actor_id}`,time,p[0],p[1],h,u.speed_knots);
-        }
-        for(const w of row.own_weapons_in_flight??[]){
-          const p=coord(w.position),h=w.heading_deg;
-          if(p&&Number.isFinite(h)&&w.shot_id)cal.observe(`w:${w.shot_id}`,time,p[0],p[1],h,w.speed_knots);
+        if(!cal.full){
+          if(breaksContactContinuity(lastHeadingSnapshot,row))cal.resetContinuity();
+          lastHeadingSnapshot=row;
+          for(const u of row.own_units){
+            const p=coord(u.position),h=u.tactical_state?.heading_deg;
+            if(p&&Number.isFinite(h))cal.observe(`u:${u.actor_id}`,time,p[0],p[1],h,u.speed_knots);
+          }
+          for(const w of row.own_weapons_in_flight??[]){
+            const p=coord(w.position),h=w.heading_deg;
+            if(p&&Number.isFinite(h)&&w.shot_id)cal.observe(`w:${w.shot_id}`,time,p[0],p[1],h,w.speed_knots);
+          }
         }
       }
       const confirmed=lossHistory.observe(row);

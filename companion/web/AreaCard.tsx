@@ -20,11 +20,10 @@ function pointInPolygon(point:Coord,polygon:Coord[]){
   return inside;
 }
 
-function insideAnnotation(a:MapAnnotation,pos:Coord){
+function insideAnnotation(a:MapAnnotation,pos:Coord,polygons:Coord[][]){
   if((a.kind==='mission_area'||a.kind==='circle')&&a.center&&a.radiusNmi&&a.radiusNmi>0){
     return coordDisplacement(a.center,pos).distance<=a.radiusNmi;
   }
-  const {polygons}=annotationGeometry(a);
   return polygons.some(ring=>ring.length>=3&&pointInPolygon(pos,ring));
 }
 
@@ -68,8 +67,9 @@ export function AreaCard(props:{
   const unitsInside=createMemo(()=>{
     const item=a();
     if(item.kind!=='mission_area'&&item.kind!=='circle'&&item.kind!=='oval'&&item.kind!=='rectangle'&&item.kind!=='polygon'&&item.kind!=='patrol_zone')return [];
-    return props.plots.filter(p=>p.kind==='Owned'&&p.destroyedAt===undefined&&p.position&&insideAnnotation(item,p.position));
-  });
+    const polygons=(item.kind==='mission_area'||item.kind==='circle')&&item.center&&item.radiusNmi&&item.radiusNmi>0?[]:annotationGeometry(item).polygons;
+    return props.plots.filter(p=>p.kind==='Owned'&&p.destroyedAt===undefined&&p.position&&insideAnnotation(item,p.position,polygons));
+  },[],{equals:(x,y)=>x.length===y.length&&x.every((p,i)=>p.id===y[i].id&&p.label===y[i].label&&p.details?.classLabel===y[i].details?.classLabel&&p.domain===y[i].domain)});
 
   return <section class="object track-card area-card bolted-panel" aria-label="Selected map annotation">
     <header>

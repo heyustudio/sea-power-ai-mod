@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using SeaPowerAi.Contracts;
@@ -48,11 +49,14 @@ public sealed class NativeSurfaceEngagement
     private readonly Member? hasSecondaryTarget,secondaryTarget,ammoSubtype;
     private readonly object? projectileType;
     private readonly Member? actorParameters,gunMounts,mountExecuting,mountUid,mountInoperable,inoperableValue,mountOffline;
-    private readonly MethodInfo? endMountTask,ammoSystems,ammoCompatible;
+    private readonly MethodInfo? endMountTask,ammoCompatible;
+    private readonly Func<object,string,bool,object?>? ammoSystems;
     private readonly ConstructorInfo makeGeo,makeTask;
     private readonly ConstructorInfo makeContactTask;
     private readonly Member? contactTarget;
-    private readonly MethodInfo amount,requiresTarget,toLocal,add,remove,anyExecuting;
+    private readonly MethodInfo toLocal,add,remove,anyExecuting;
+    private readonly Func<object,string,int> amount;
+    private readonly Func<object,object,bool> requiresTarget;
     private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff;
     private readonly Member? chaffMounts,chaffAmmo,airborne,helicopterAirborne;
     private readonly Type? helicopter;
@@ -80,7 +84,13 @@ public sealed class NativeSurfaceEngagement
         Type pair=typeof(KeyValuePair<,>).MakeGenericType(typeof(string),ammo);entryKey=Bind(pair,"Key");entryValue=Bind(pair,"Value");
         parameters=Bind(ammo,"_ap");ammoType=Bind(parameters.ValueType,"_type");targetType=Bind(parameters.ValueType,"_targetType");
         label=Bind(parameters.ValueType,"_displayedName");
-        requiresTarget=actor.GetMethod("DoesEngageRequiresTarget",new[] {parameters.ValueType}) ?? throw new MissingMethodException("explicit_weapon_target_requirement");
+        var requiresTargetMethod=actor.GetMethod("DoesEngageRequiresTarget",new[] {parameters.ValueType}) ?? throw new MissingMethodException("explicit_weapon_target_requirement");
+        {
+            var pActor=Expression.Parameter(typeof(object),"a");
+            var pData=Expression.Parameter(typeof(object),"d");
+            requiresTarget=Expression.Lambda<Func<object,object,bool>>(
+                Expression.Call(Expression.Convert(pActor,actor),requiresTargetMethod,Expression.Convert(pData,parameters.ValueType)),pActor,pData).Compile();
+        }
         missileType=Enum.Parse(ammoType.ValueType,"Missile");surfaceTarget=Enum.Parse(targetType.ValueType,"ASuW");airTarget=Enum.Parse(targetType.ValueType,"AAW");
         if (AllowsSalvos)
         {
@@ -95,7 +105,13 @@ public sealed class NativeSurfaceEngagement
         queue=Bind(actor,"_currentEngageTasks");shots=Bind(request,"_shotsToFire");requestUid=Bind(request,"_uid");
         anyExecuting=actor.GetMethod("AnySystemExecutingEngageTask",BindingFlags.NonPublic|BindingFlags.Instance,null,new[] {typeof(int)},null)
             ?? throw new MissingMethodException("exact_native_engagement_execution");
-        amount=actor.GetMethod("getAmmunitionAmountByName",new[] {typeof(string)}) ?? throw new MissingMethodException("owned_ammunition_amount");
+        var amountMethod=actor.GetMethod("getAmmunitionAmountByName",new[] {typeof(string)}) ?? throw new MissingMethodException("owned_ammunition_amount");
+        {
+            var pActor=Expression.Parameter(typeof(object),"a");
+            var pCode=Expression.Parameter(typeof(string),"c");
+            amount=Expression.Lambda<Func<object,string,int>>(
+                Expression.Call(Expression.Convert(pActor,actor),amountMethod,pCode),pActor,pCode).Compile();
+        }
         Type geo=game.GetType("SeaPower.GeoPosition",true)!;
         center=Bind(game.GetType("SeaPower.Globals",true)!,"_currentCenterTile");
         makeGeo=geo.GetConstructor(new[] {typeof(double),typeof(double),typeof(double)}) ?? throw new MissingMethodException("engagement_geographic_point");
@@ -114,7 +130,15 @@ public sealed class NativeSurfaceEngagement
             chaffMounts=Bind(actorParameters!.ValueType,"_chaffWeapons");chaffAmmo=Bind(chaff,"_ammoInUse");
             chaffReady=chaff.GetMethod("readyToLaunch",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_readiness");
             launchChaff=chaff.GetMethod("launchChaff",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_launch");
-            ammoSystems=actor.GetMethod("GetWeaponSystemsForAmmunition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool)},null);
+            var ammoSystemsMethod=actor.GetMethod("GetWeaponSystemsForAmmunition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool)},null);
+            if (ammoSystemsMethod!=null)
+            {
+                var pActor=Expression.Parameter(typeof(object),"a");
+                var pCode=Expression.Parameter(typeof(string),"c");
+                var pFlag=Expression.Parameter(typeof(bool),"f");
+                ammoSystems=Expression.Lambda<Func<object,string,bool,object?>>(
+                    Expression.Convert(Expression.Call(Expression.Convert(pActor,actor),ammoSystemsMethod,pCode,pFlag),typeof(object)),pActor,pCode,pFlag).Compile();
+            }
             ammoCompatible=actor.GetMethod("DoesAmmoMatchTarget",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),actor,typeof(bool)},null);
             Type weaponSystem=game.GetType("SeaPower.WeaponSystem",true)!;
             mountInoperable=TryBind(weaponSystem,"Inoperable");
@@ -130,7 +154,7 @@ public sealed class NativeSurfaceEngagement
     private bool HasOperableMount(object actor,string code)
     {
         if (ammoSystems==null || mountInoperable==null || inoperableValue==null) return true;
-        if (ammoSystems.Invoke(actor,new object[]{code,false}) is not IList mounts || mounts.Count==0) return true;
+        if (ammoSystems(actor,code,false) is not IList mounts || mounts.Count==0) return true;
         foreach (object? mount in mounts)
         {
             if (mount==null) continue;
@@ -217,21 +241,21 @@ public sealed class NativeSurfaceEngagement
             bool gun=AllowsSalvos && (PlatformCommand || code==MainGunAmmo) && Equals(type,projectileType);
             if (!PlatformCommand && !gun && !Equals(type,missileType)) continue;
             object? primary=targetType.Read(data), secondary=AllowsSalvos && (bool)hasSecondaryTarget!.Read(data)! ? secondaryTarget!.Read(data) : null;
-            if (!PlatformCommand && ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && (bool)requiresTarget.Invoke(actor,new[] {data})!))) continue;
+            if (!PlatformCommand && ((!Equals(primary,surfaceTarget) && !Equals(secondary,surfaceTarget)) || (!IsGuided && requiresTarget(actor,data)))) continue;
             if (entries.Count==(PlatformCommand ? MaximumAmmunitionEntries : MaximumWeaponOptions)) {result.ReasonCode="supported_weapon_limit";return result;}
             if (!codes.TryGetValue(code,out var weaponId))
             {
                 if (!PlatformCommand && nextWeapon>=16) {result.ReasonCode="weapon_reference_limit";return result;}
                 weaponId="weapon-"+(++nextWeapon).ToString(CultureInfo.InvariantCulture);codes.Add(code,weaponId);
             }
-            string? text=label.Read(data) as string;int count=(int)amount.Invoke(actor,new object[] {code})!;
+            string? text=label.Read(data) as string;int count=amount(actor,code);
             string? typeName=PlatformCommand ? Convert.ToString(type,CultureInfo.InvariantCulture) : null;
             // Stock sonobuoys have primary type Bomb and subtype Sonobuoy.
             if (IsSonobuoySubtype(data)) typeName="Sonobuoy";
             bool aircraftSonobuoy=typeName=="Sonobuoy" && source.IsAircraft(actor);
             entries.Add(new SurfaceWeapon {WeaponId=weaponId,AmmunitionCode=code,Label=ContractValidation.DisplayText(text) ? text : null,AvailableRounds=count<0 ? (int?)null : count,
                 AlsoAirDefense=AllowsSalvos && (Equals(primary,airTarget) || Equals(secondary,airTarget)),GunWindowSeconds=!PlatformCommand && gun ? GunWindowSeconds : 0,
-                WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !(bool)requiresTarget.Invoke(actor,new[] {data})!),
+                WeaponType=typeName,AcceptsPoint=PlatformCommand && typeName!="Chaff" && typeName!="Noisemaker" && (aircraftSonobuoy || !requiresTarget(actor,data)),
                 ReadyToLaunch=PlatformCommand ? typeName=="Chaff" ? HasReadyChaffMount(actor,ammo) : typeName!="Noisemaker" && !HasOperableMount(actor,code) ? false : (bool?)null : (bool?)null,
                 TargetRoles=PlatformCommand ? Convert.ToString(primary,CultureInfo.InvariantCulture)+(secondary==null ? "" : ","+Convert.ToString(secondary,CultureInfo.InvariantCulture)) : null});
         }
@@ -282,7 +306,7 @@ public sealed class NativeSurfaceEngagement
             if (offer.WeaponId==weaponId && offer.WeaponType=="Sonobuoy" && offer.AvailableRounds>0)
                 foreach (object entry in (IEnumerable)ammunition.Read(actor)!)
                     if (Equals(entryKey.Read(entry),offer.AmmunitionCode) && entryValue.Read(entry) is object item && parameters.Read(item) is object data &&
-                        IsSonobuoySubtype(data) && !(bool)requiresTarget.Invoke(actor,new[]{data})!)
+                        IsSonobuoySubtype(data) && !requiresTarget(actor,data))
                     {code=offer.AmmunitionCode;return true;}
         reason="owned_sonobuoy_unavailable";return false;
     }

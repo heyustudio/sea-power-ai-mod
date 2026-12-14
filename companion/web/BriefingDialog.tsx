@@ -1,4 +1,4 @@
-import {createEffect,createSignal,For,Index,onCleanup,Show} from 'solid-js';
+import {createEffect,createMemo,createSignal,For,Index,onCleanup,Show} from 'solid-js';
 import {stripRichText,type MissionBriefing,type MissionObjectiveItem,type MissionReportItem} from '../shared/mission-briefing.ts';
 import type {MapAnnotation} from '../shared/replay.ts';
 import {ModalDialog} from './ModalDialog.tsx';
@@ -24,12 +24,13 @@ export function BriefingDialog(props:{
   onSelectAnnotation?:(id:string)=>void;
   close:()=>void;
 }){
-  const description=()=>props.briefing?.description?stripRichText(props.briefing.description)||undefined:undefined;
-  const briefing=()=>props.briefing?.briefing?stripRichText(props.briefing.briefing)||undefined:undefined;
-  const orders=()=>props.briefing?.orders?stripRichText(props.briefing.orders)||undefined:undefined;
+  const description=createMemo(()=>props.briefing?.description?stripRichText(props.briefing.description)||undefined:undefined);
+  const briefing=createMemo(()=>props.briefing?.briefing?stripRichText(props.briefing.briefing)||undefined:undefined);
+  const orders=createMemo(()=>props.briefing?.orders?stripRichText(props.briefing.orders)||undefined:undefined);
+  const imagesUrl=createMemo(()=>props.imagesUrl);
   const [images,setImages]=createSignal<BriefingImage[]>([]);
   createEffect(()=>{
-    const url=props.imagesUrl;
+    const url=imagesUrl();
     setImages([]);
     if(!url)return;
     const abort=new AbortController();
@@ -39,7 +40,7 @@ export function BriefingDialog(props:{
       .catch(()=>{if(!abort.signal.aborted)setImages([]);});
   });
 
-  const missionAreas=()=>props.annotations?.filter(a=>a.kind==='mission_area'||a.kind==='patrol_zone'||a.source==='authored_zone')??[];
+  const missionAreas=createMemo(()=>props.annotations?.filter(a=>a.kind==='mission_area'||a.kind==='patrol_zone'||a.source==='authored_zone')??[]);
 
   return <ModalDialog title={props.title} class="briefing-dialog" close={props.close}>
     <div class="briefing-text crt-screen">

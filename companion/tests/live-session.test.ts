@@ -275,25 +275,28 @@ test('wire delta rehydration restores unchanged aircraft/presets in memory and t
     const ev0={sequence:1,kind:'own_aircraft_took_off',actor_id:'actor-2',deck_actor_id:'actor-1',simulation_s:0};
     const ev1={sequence:2,kind:'weapon_launched',launcher_id:'actor-1',weapon_name:'RIM-7M',simulation_s:1};
     const ev2={sequence:3,kind:'own_unit_hit',actor_id:'actor-1',simulation_s:2};
+    const annotations={known:true,reason_code:'native_side_map_annotations',entries:[{annotation_id:'sym-1',kind:'circle',source:'authored_symbol',label:'Zone A',center:{latitude_deg:40,longitude_deg:170},radius_nmi:10}]};
     // Pre-start briefing snapshot at sim_s=0 with an early event and unknown briefing must not swallow ev0 or lock out a later populated briefing.
     bridge.publish({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:1,simulation_s:0,simulation_rate:0,contacts:[],mission_briefing:{known:false},
+      snapshot_sequence:1,simulation_s:0,simulation_rate:0,contacts:[],mission_briefing:{known:false},map_annotations:annotations,
       own_units:[carrierBase(false),jetBase(false)],battlefield_events:[ev0]});
     await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:2,simulation_s:1,simulation_rate:1,contacts:[],mission_briefing:{known:false},
+      snapshot_sequence:2,simulation_s:1,simulation_rate:1,contacts:[],mission_briefing:{known:false},map_annotations:annotations,
       own_units:[carrierBase(false),jetBase(false)],battlefield_events:[ev1]});
     // Second live frame sends delta events only + unchanged flags + newly populated briefing.
     await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:3,simulation_s:2,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      snapshot_sequence:3,simulation_s:2,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},map_annotations_unchanged:true,
       own_units:[carrierBase(true),jetBase(true)],battlefield_events:[ev2]});
     // Third live frame repeats the briefing and has no new events.
     await bridge.observation({session_id:'wire-trim',execution_profile_id:'fixture-profile',scene_generation:1,objective_generation:1,
-      snapshot_sequence:4,simulation_s:3,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},
+      snapshot_sequence:4,simulation_s:3,simulation_rate:1,contacts:[],mission_briefing:{known:true,text_chunks:['Opening brief.']},map_annotations_unchanged:true,
       own_units:[carrierBase(true),jetBase(true)],battlefield_events:[]});
-    // Live in-memory snapshot is fully rehydrated with rolling event window and full stock/presets!
+    // Live in-memory snapshot is fully rehydrated with rolling event window and full stock/presets/annotations!
     assert.deepEqual(live.snapshot?.own_units[0].tactical_state.aircraft,stock);
     assert.equal(live.snapshot?.own_units[0].tactical_state.aircraft_unchanged,undefined);
     assert.deepEqual(live.snapshot?.own_units[1].tactical_state.vertical_presets,presets);
+    assert.deepEqual(live.snapshot?.map_annotations,annotations);
+    assert.equal(live.snapshot?.map_annotations_unchanged,undefined);
     assert.deepEqual(live.snapshot?.battlefield_events,[ev0,ev1,ev2]);
 
     const session=live.state.session!;

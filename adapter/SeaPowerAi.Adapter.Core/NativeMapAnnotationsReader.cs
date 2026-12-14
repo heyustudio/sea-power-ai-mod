@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Text;
 using SeaPowerAi.Contracts;
@@ -16,10 +17,12 @@ namespace SeaPowerAi.Adapter.Core;
 /// </summary>
 public sealed class NativeMapAnnotationsReader
 {
-    private static readonly object[] FalseArg={false};
+    private static readonly char[] VisibilitySeparators={',',';','|',' '};
+    private static readonly string[] EnglishOnly={"en"};
     private readonly bool opposing;
-    private readonly MethodInfo managerExists,sceneExists,languageExists,readText;
-    private readonly MethodInfo? getPatrolPoints;
+    private readonly Func<bool,bool> managerExists,sceneExists,languageExists;
+    private readonly MethodInfo readText;
+    private readonly Func<object,object?>? getPatrolPoints;
     private readonly Member managerInstance,sceneInstance,missionIni,playerSideName,languageInstance,language,latitude,longitude;
     private readonly Member? enemySideName,mapPoints,pointPosition,pointLabel,pointVisible;
     private readonly Member? taskforcePatrolZones,zoneId,zoneName,zoneType,zoneCenter,zoneAltitude,zoneAttached;
@@ -64,7 +67,13 @@ public sealed class NativeMapAnnotationsReader
             zoneCenter=OptionalBind(patrol,"CenterPosition");
             zoneAltitude=OptionalBind(patrol,"_patrolAltitudeFeet");
             zoneAttached=OptionalBind(patrol,"IsAttachedToUnit");
-            getPatrolPoints=patrol.GetMethod("GetAbsoluteAreaPoints",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null);
+            var getPatrolMethod=patrol.GetMethod("GetAbsoluteAreaPoints",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null);
+            if(getPatrolMethod!=null)
+            {
+                var p=Expression.Parameter(typeof(object),"z");
+                getPatrolPoints=Expression.Lambda<Func<object,object?>>(
+                    Expression.Convert(Expression.Call(Expression.Convert(p,patrol),getPatrolMethod),typeof(object)),p).Compile();
+            }
         }
 
         if(strictBindings && (enemySideName==null || mapPoints==null || pointPosition==null || pointLabel==null || pointVisible==null ||
@@ -73,11 +82,14 @@ public sealed class NativeMapAnnotationsReader
             throw new MissingMemberException("native_map_annotations_bindings");
     }
 
-    private static (MethodInfo,Member) Singleton(Assembly game,Type type)
+    private static (Func<bool,bool>,Member) Singleton(Assembly game,Type type)
     {
         Type singleton=game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(type);
-        return (singleton.GetMethod("InstanceExists",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(bool)},null)
-            ?? throw new MissingMethodException("native_map_annotation_singleton_guard"),Bind(singleton,"Instance"));
+        var existsMethod=singleton.GetMethod("InstanceExists",BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(bool)},null)
+            ?? throw new MissingMethodException("native_map_annotation_singleton_guard");
+        var flag=Expression.Parameter(typeof(bool),"flag");
+        var compiled=Expression.Lambda<Func<bool,bool>>(Expression.Call(existsMethod,flag),flag).Compile();
+        return (compiled,Bind(singleton,"Instance"));
     }
 
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -127,14 +139,14 @@ public sealed class NativeMapAnnotationsReader
 
     private MapAnnotation[] CaptureAuthored()
     {
-        if(!(bool)sceneExists.Invoke(null,FalseArg)!) return Array.Empty<MapAnnotation>();
+        if(!sceneExists(false)) return Array.Empty<MapAnnotation>();
         object? creator=sceneInstance.Read();
         object? ini=creator==null ? null : missionIni.Read(creator);
         if(ini==null) return Array.Empty<MapAnnotation>();
         if(opposing && enemySideName==null) return Array.Empty<MapAnnotation>();
         string? side=(opposing ? enemySideName!.Read(creator) : playerSideName.Read(creator)) as string;
         if(string.IsNullOrWhiteSpace(side)) return Array.Empty<MapAnnotation>();
-        string selectedLang=(bool)languageExists.Invoke(null,FalseArg)! ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
+        string selectedLang=languageExists(false) ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
         if(ReferenceEquals(ini,cachedIni) && selectedLang==cachedLanguage && side==cachedSide) return cachedAuthored;
 
         cachedIni=ini;cachedLanguage=selectedLang;cachedSide=side;cachedStaticResult=null;
@@ -212,7 +224,7 @@ public sealed class NativeMapAnnotationsReader
         int budget=MapAnnotation.MaximumEntries-authoredCount;
         if(budget<=0) return null;
 
-        if(!opposing && mapPoints!=null && pointPosition!=null && pointVisible!=null && (bool)managerExists.Invoke(null,FalseArg)!)
+        if(!opposing && mapPoints!=null && pointPosition!=null && pointVisible!=null && managerExists(false))
         {
             if(mapPoints.Read(managerInstance.Read()) is IList rows && rows.Count>0)
             {
@@ -287,7 +299,7 @@ public sealed class NativeMapAnnotationsReader
     private GeoPoint[]? ReadPatrolPolygon(object zone)
     {
         if(getPatrolPoints==null) return null;
-        if(getPatrolPoints.Invoke(zone,null) is not IList pts || pts.Count==0) return null;
+        if(getPatrolPoints(zone) is not IList pts || pts.Count==0) return null;
         var result=new List<GeoPoint>(Math.Min(pts.Count,MapAnnotation.MaximumPoints));
         foreach(object? item in pts)
         {
@@ -326,7 +338,7 @@ public sealed class NativeMapAnnotationsReader
 
     private string? ReadLocalizedKey(object ini,string lang,string key)
     {
-        foreach(string l in lang=="en" ? new[]{"en"} : new[]{lang,"en"})
+        foreach(string l in lang=="en" ? EnglishOnly : new[]{lang,"en"})
         {
             string? direct=Read(ini,"Language_"+l,key);
             if(direct!=null) return direct;
@@ -353,7 +365,7 @@ public sealed class NativeMapAnnotationsReader
     private static bool HasMissionVisibility(string? value)
     {
         if(string.IsNullOrWhiteSpace(value)) return false;
-        foreach(string part in value!.Split(new[]{',',';','|',' '},StringSplitOptions.RemoveEmptyEntries))
+        foreach(string part in value!.Split(VisibilitySeparators,StringSplitOptions.RemoveEmptyEntries))
             if(string.Equals(part.Trim(),"Mission",StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }

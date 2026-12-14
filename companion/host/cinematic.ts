@@ -27,7 +27,7 @@ export class Cinematic extends EventEmitter{
     if(validScope(p.scope))this.prefs.scope=p.scope;
   }}catch{/* first launch */}
     this.live.on('snapshot',this.onFrame);this.live.on('state',this.state);
-    this.opposing?.on('snapshot',this.onFrame);this.opposing?.on('state',this.onFrame);}
+    this.opposing?.on('snapshot',this.onOpponentFrame);this.opposing?.on('state',this.onOpponentFrame);}
   display():CinemaDisplay{return {...this.prefs,connected:this.online,subject:this.subject};}
   private notify(){this.emit('display',this.display());}
   async set(p:CinemaPatch){const next:CinemaPreferences={enabled:p.enabled??this.prefs.enabled,scope:p.scope??this.prefs.scope};
@@ -65,6 +65,7 @@ export class Cinematic extends EventEmitter{
     return this.editor.observe(s,this.now(),c=>displayContactMotion(c,this.live.contactHistory.motion.read(s,c)).courseDeg,opponent);
   }
   private onFrame=()=>{this.nextFrame??=setImmediate(()=>{this.nextFrame=undefined;try{this.observe();}catch{this.subject='Shot unavailable';this.notify();}});};
+  private onOpponentFrame=()=>{if(this.isBroadcast)this.onFrame();};
   private observe=()=>{const s=this.live.snapshot;if(!s||this.closed)return;
     if(s.session_id!==this.session){this.drop();this.session=s.session_id;this.match=this.live.state.session??'';const id=this.session;
       void cameraLink(this.live.presentationDirectory,id,online=>{if(this.session!==id)return;this.online=online;if(!online){this.hideUnidentified3D=false;this.epoch++;this.reset();}this.send();this.notify();},r=>{if(this.session===id)this.nativeEvent(r);}).then(link=>{if(this.session!==id||this.closed)link.close();else{this.link=link;this.send();}}).catch(()=>{});}
@@ -115,5 +116,5 @@ export class Cinematic extends EventEmitter{
       else if(r.reason==='subject_lost'||r.reason==='unavailable'||r.reason==='expired')this.cue(()=>this.editor.unavailable(r.id,r.subject,now,r.reason==='unavailable'));
       this.subject=String(r.text??'').slice(0,120);this.notify();}
   }
-  close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.opposing?.off('snapshot',this.onFrame);this.opposing?.off('state',this.onFrame);this.drop();return this.saveTail;}
+  close(){this.closed=true;clearImmediate(this.nextFrame);this.live.off('snapshot',this.onFrame);this.live.off('state',this.state);this.opposing?.off('snapshot',this.onOpponentFrame);this.opposing?.off('state',this.onOpponentFrame);this.drop();return this.saveTail;}
 }

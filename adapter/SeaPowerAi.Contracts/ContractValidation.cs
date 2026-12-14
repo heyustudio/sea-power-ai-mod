@@ -612,6 +612,7 @@ public static class ContractValidation
         if (observation.PlayerObjectives!=null && (observation.ObjectiveGeneration<1 || Objectives(observation.PlayerObjectives)!=null)) return "invalid_player_objectives";
         if (observation.MissionBriefing!=null && (observation.ObjectiveGeneration<1 || Briefing(observation.MissionBriefing)!=null)) return "invalid_mission_briefing";
         if (observation.MissionAreas!=null && (observation.ObjectiveGeneration<1 || Areas(observation.MissionAreas)!=null)) return "invalid_mission_areas";
+        if (observation.MapAnnotationsUnchanged && observation.MapAnnotations!=null) return "invalid_map_annotations";
         if (observation.MapAnnotations!=null && Annotations(observation.MapAnnotations)!=null) return "invalid_map_annotations";
         if (observation.MissionClock is MissionClock clock && (clock.ExtensionData!=null || clock.LocalOffsetHours is < -12 or > 12)) return "invalid_mission_clock";
         var actors = new HashSet<string>(StringComparer.Ordinal);

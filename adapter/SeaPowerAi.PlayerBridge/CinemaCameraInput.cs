@@ -19,9 +19,9 @@ internal sealed class CinemaCameraInput
     private static readonly Type? selectedInteraction=typeof(MainGameViewModel).Assembly.GetType("SeapowerUI.ViewModels.UnitSelectedState");
     private static readonly MethodInfo? pushSingleSelection=selectedInteraction==null?null:
         AccessTools.DeclaredMethod(typeof(InteractionStateManager),"PushSingleState")?.MakeGenericMethod(selectedInteraction);
-    private readonly Harmony hooks=new Harmony("studio.heyu.seapower.cinema.camera-input");
+    private static readonly Harmony hooks=new Harmony("studio.heyu.seapower.cinema.camera-input");
     private static CinemaCameraInput? owner;
-    private bool installed;
+    private static bool installed;
     private readonly Action beforeReplay;
     private readonly Func<bool> skipFlybyPlacement;
     private readonly CinemaLens lens;
@@ -128,7 +128,8 @@ internal sealed class CinemaCameraInput
         pendingSelect=false;pendingFormation=false;pendingSelected=null;
         selectionSubscriptions?.Dispose();selectionSubscriptions=null;
     }
-    internal void Stop(){Release();if(installed){installed=false;hooks.UnpatchSelf();}}
+    internal void Stop(){Release();}
+    internal static void UnpatchAll(){owner?.Release();owner=null;if(installed){installed=false;hooks.UnpatchSelf();}}
     private void Guard(Type type,params string[] methods){foreach(var name in methods)hooks.Patch(AccessTools.DeclaredMethod(type,name),prefix:Patch(nameof(AllowCameraWrite)));}
     private static HarmonyMethod Patch(string name)=>new HarmonyMethod(typeof(CinemaCameraInput),name);
     private static bool BeforeFlybyPlacement()=>DirectorWrite||owner==null||!owner.skipFlybyPlacement();

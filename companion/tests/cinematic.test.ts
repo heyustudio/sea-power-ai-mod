@@ -1256,3 +1256,26 @@ test('broadcast missile strikes prioritize anti-surface missiles over defending 
   const won=e3.expire(7.5)!;
   assert.deepEqual([won.subject,won.reason],['shot-101','weapon-terminal'],'ASM beats exact-matched SAM in simultaneous terminal competition');
 });
+
+test('player-scope cinematic ignores opposing snapshot ticks instead of double-ingesting player state',{timeout:5000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'cinema-player-only-'));
+  const snapshot={...frame(),session_id:'link-aabbccdd'};
+  const oppSnapshot={...frame(),session_id:'link-eeff0011'};
+  const live=Object.assign(new EventEmitter(),{state:{session:'match'},snapshot,presentationDirectory:dir,playEnabled:false});
+  const opposing=Object.assign(new EventEmitter(),{state:{session:'opp-match'},snapshot:oppSnapshot});
+  const cinema=new Cinematic(live as unknown as LiveSession,dir,opposing as unknown as LiveSession);
+  try{
+    await cinema.start();
+    await cinema.set({enabled:true,scope:'player'});
+    let observes=0;
+    const orig=(cinema as unknown as {observe:()=>void}).observe.bind(cinema);
+    (cinema as unknown as {observe:()=>void}).observe=()=>{observes++;orig();};
+    opposing.emit('snapshot',oppSnapshot);
+    opposing.emit('state',{phase:'live'});
+    await new Promise(r=>setImmediate(r));
+    assert.equal(observes,0,'opposing events do not schedule observe() in player scope');
+    live.emit('snapshot',snapshot);
+    await new Promise(r=>setImmediate(r));
+    assert.equal(observes,1,'player snapshot still schedules observe()');
+  }finally{await cinema.close();await rm(dir,{recursive:true,force:true});}
+});

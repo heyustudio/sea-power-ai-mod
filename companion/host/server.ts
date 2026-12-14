@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import {timingSafeEqual} from 'node:crypto';
 import { mkdir, open, readFile, realpath, rename, stat, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { resolve, extname, sep, join } from 'node:path';
+import { dirname, resolve, extname, sep, join } from 'node:path';
 import {companionProviders,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
 import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
@@ -13,11 +13,11 @@ import {endpointProviders,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {activeRoles,assignedProfile,nextMatchSettings,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
-import {LiveSession,gamePath,type LiveState} from './live.ts';
+import {LiveSession,gamePath,trimSnapshotForDisk,type LiveState} from './live.ts';
 import type {Row} from '../shared/replay.ts';
 import {browserEvents} from './browser-events.ts';
 import {Cinematic,validCinema} from './cinematic.ts';
-import {ScenarioCatalog} from './scenarios.ts';
+import {ScenarioCatalog,readStagedBriefingImages} from './scenarios.ts';
 import {ScenarioLauncher} from './scenario-launch.ts';
 import {catalog} from './catalog.ts';
 import {claimBriefWriter,freezeProfiles} from './match-files.ts';
@@ -131,7 +131,7 @@ async function prepareOpposingOpening(session:string,selected:NonNullable<Return
     const input=buildBriefWriterInput({playerState:player?.state,playerSnapshot:player,opponentSnapshot:opposing.snapshot,triggers});
     if(!input||!claimBriefWriter(matches,session))return;
     opposing.reportChat({event:'agent_status',text:'Preparing opposing opening orders…',session,thread:'Theater',simulation_s:opposing.snapshot?.simulation_s??0});
-    const images=player?.briefingImages.length?player.briefingImages:opposing.briefingImages;
+    const images=player?.briefingImages.length?player.briefingImages:opposing.presentationDirectory?await readStagedBriefingImages(dirname(opposing.presentationDirectory)):[];
     const brief=await generateOpposingBrief({models,settings:selected,input,images,signal});
     if(signal.aborted)return;
     if(brief){opposing.applyGeneratedOpening(session,brief);return;}
@@ -226,7 +226,10 @@ function snapshotEncoder(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
     const snapshot=side.snapshot;if(!snapshot)return;
     if(snapshot!==lastSnapshot||side.state!==lastState||losses.losses.length!==lastLosses){
       lastSnapshot=snapshot;lastState=side.state;lastLosses=losses.losses.length;
-      lastText=`event: ${prefix}snapshot\ndata: ${JSON.stringify({state:side.state,snapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses})}\n\n`;
+      const displaySnapshot=trimSnapshotForDisk(snapshot,snapshot.battlefield_events??[],true);
+      // Static briefing/description are delivered by the `state` event; avoid resending them at 1 Hz.
+      const {briefing:_b,description:_d,...lightState}=side.state;
+      lastText=`event: ${prefix}snapshot\ndata: ${JSON.stringify({state:lightState,snapshot:displaySnapshot,motions:estimatedContactMotions(side.contactHistory.motion,snapshot),losses:losses.losses})}\n\n`;
     }
     return lastText;
   };

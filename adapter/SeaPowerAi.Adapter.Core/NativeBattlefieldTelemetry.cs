@@ -2,7 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using SeaPowerAi.Contracts;
 using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
@@ -21,7 +23,11 @@ public sealed class NativeBattlefieldTelemetry
         threateningMissile,isAirUnit,aircraftInFlight,helicopterInFlight;
     private readonly Member? weaponOnWire,weaponCanCutWire,torpCanControlDepth,torpOrderedDepth,torpOrderedDepthValue,torpHasWireSpeed,torpSpeedSetting,torpSpeedSettingValue,
         torpSpeedSettings,torpSpeedVecX,torpMaxSpeedOnWire,torpMaxDepthUnity;
-    private readonly MethodInfo mapVehicle,mapType,instanceId,height,heading,stationDistance,currentTarget,route,toFeet,toTrueHeading,isLastWaypoint,waypointDistance;
+    private readonly MethodInfo mapVehicle,mapType,instanceId,stationDistance,currentTarget,route,isLastWaypoint,waypointDistance;
+    private readonly Func<object,double> height,heading;
+    private readonly Func<float,double> toFeet;
+    private readonly Func<float,object,double> toTrueHeading;
+    private readonly ConditionalWeakTable<object,double[]> wireSpeedCache=new ConditionalWeakTable<object,double[]>();
     private readonly PlayerPlotSignalReader signals;
     private readonly NativeAlignmentActivity alignmentActivity;
     private readonly NativeOwnDamage damage;
@@ -65,7 +71,11 @@ public sealed class NativeBattlefieldTelemetry
         waypointDistance=Method(waypointPosition.ValueType,"GetDistance",waypointPosition.ValueType,typeof(bool));
         isLastWaypoint=Method(actor,"isLastWaypoint");
         mapVehicle=Method(actor,"GetMapVehicle",side);mapType=Method(vehicle,"GetMapType");instanceId=Method(weapon,"GetInstanceID");currentTarget=Method(weapon,"get_CurrentIntendedTargetObject");
-        height=Method(actor,"getHeightInMeters");heading=Method(actor,"getHeading");
+        var heightMethod=Method(actor,"getHeightInMeters");
+        var headingMethod=Method(actor,"getHeading");
+        var actorParam=Expression.Parameter(typeof(object),"a");
+        height=Expression.Lambda<Func<object,double>>(Expression.Convert(Expression.Call(Expression.Convert(actorParam,actor),heightMethod),typeof(double)),actorParam).Compile();
+        heading=Expression.Lambda<Func<object,double>>(Expression.Convert(Expression.Call(Expression.Convert(actorParam,actor),headingMethod),typeof(double)),actorParam).Compile();
         formation=Bind(actor,"Formation");leader=Bind(actor,"IsFormationLeader");following=Bind(actor,"FollowingFormation");tolerance=Bind(actor,"WaypointTolerance");
         leaderStation=Bind(formation.ValueType,"LeaderStation");stationUnit=Bind(leaderStation.ValueType,"UnitObject");stationDistance=Method(formation.ValueType,"GetDistanceToStation",actor);
         order=Bind(actor,"CurrentOrder");orderValue=Bind(order.ValueType,"Value");orderTarget=Bind(orderValue.ValueType,"TargetUnit");
@@ -74,8 +84,12 @@ public sealed class NativeBattlefieldTelemetry
         deployed=Bind(game.GetType("SeaPower.Bomb",true)!,"Deployed");deployedValue=Bind(deployed.ValueType,"Value");
         reportedAltitude=Bind(vehicle,"Altitude");reportedValue=Bind(Nullable.GetUnderlyingType(reportedAltitude.ValueType)!,"Value");reportedEstimate=Bind(reportedValue.ValueType,"Estimate");
         Type utils=game.GetType("SeaPower.Utils",true)!;
-        toFeet=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
-        toTrueHeading=utils.GetMethod("UnityYawToTrueHeading",new[]{typeof(float),position.ValueType}) ?? throw new MissingMethodException("native_heading_conversion");
+        var toFeetMethod=utils.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
+        var toTrueHeadingMethod=utils.GetMethod("UnityYawToTrueHeading",new[]{typeof(float),position.ValueType}) ?? throw new MissingMethodException("native_heading_conversion");
+        var fParam=Expression.Parameter(typeof(float),"f");
+        var posParam=Expression.Parameter(typeof(object),"pos");
+        toFeet=Expression.Lambda<Func<float,double>>(Expression.Convert(Expression.Call(toFeetMethod,fParam),typeof(double)),fParam).Compile();
+        toTrueHeading=Expression.Lambda<Func<float,object,double>>(Expression.Convert(Expression.Call(toTrueHeadingMethod,fParam,Expression.Convert(posParam,position.ValueType)),typeof(double)),fParam,posParam).Compile();
         machine=Bind(actor,"StateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         route=Method(actor,"GetAllWaypointsGeoPositions",typeof(bool));waypointPoint=Bind(route.ReturnType.GetGenericArguments()[0],"Item1");
         signals=new PlayerPlotSignalReader(game,true);
@@ -99,10 +113,15 @@ public sealed class NativeBattlefieldTelemetry
     public static double? NormalizeHeadingDegrees(object? value)=>Number(value) is double d ? (d%360+360)%360 : (double?)null;
     public static double? TrueHeadingDegrees(object? rawYaw,object? fix,Func<float,object,object?> convert)
         =>Number(rawYaw) is double yaw && fix!=null ? NormalizeHeadingDegrees(convert((float)yaw,fix)) : null;
+    private static double? FiniteDouble(double value)=>double.IsNaN(value)||double.IsInfinity(value)?(double?)null:value;
     private double? Heading(object actor,object? fix)
-        =>Number(heading.Invoke(actor,null)) is double yaw && fix!=null
-            ? NormalizeHeadingDegrees(toTrueHeading.Invoke(null,new object[]{(float)yaw,fix}))
-            : null;
+    {
+        if (fix==null) return null;
+        double yaw=heading(actor);
+        if (double.IsNaN(yaw)||double.IsInfinity(yaw)) return null;
+        double deg=toTrueHeading((float)yaw,fix);
+        return double.IsNaN(deg)||double.IsInfinity(deg) ? (double?)null : (deg%360+360)%360;
+    }
 
     public static bool HasReportedHeight(string? reportedType)=>reportedType is not ("surface" or "sonobuoy");
     private string? StoreRelease(object data)=>StoreReleaseKind(ammoType.Read(data)?.ToString(),ammoSubtype.Read(data)?.ToString());
@@ -123,7 +142,7 @@ public sealed class NativeBattlefieldTelemetry
             object? actor=source.ResolveControlledActor(observation.SceneGeneration,unit.ActorId);if (actor==null) continue;
             // Capability projection can already have advertised actions on this observation.
             var state=unit.TacticalState??(unit.TacticalState=new UnitTacticalState());
-            state.HeightMetres=Number(height.Invoke(actor,null));state.HeadingDegrees=Heading(actor,position.Read(actor));
+            state.HeightMetres=FiniteDouble(height(actor));state.HeadingDegrees=Heading(actor,position.Read(actor));
             damage.Read(actor,state);
             if (unit.Kind is UnitKind.Aircraft or UnitKind.Helicopter)
             {
@@ -183,7 +202,7 @@ public sealed class NativeBattlefieldTelemetry
                     "ActiveSonobouy" or "PassiveSonobouy"=>"sonobuoy", "Invisible" or null=>null, _=>"land"};
                 contact.Details.RadarEchoSize=signals.RadarEcho(plot,source);
                 if (HasReportedHeight(contact.Details.ReportedType) && reportedAltitude.Read(plot) is object estimatedHeight && reportedEstimate.Read(reportedValue.Read(estimatedHeight)) is float nativeHeight)
-                    contact.Details.ReportedHeightFeet=Number(toFeet.Invoke(null,new object[]{nativeHeight}));
+                    contact.Details.ReportedHeightFeet=FiniteDouble(toFeet(nativeHeight));
                 else contact.Details.ReportedHeightFeet=null;
             }
         var inFlight=new List<OwnWeaponInFlight>();
@@ -201,7 +220,7 @@ public sealed class NativeBattlefieldTelemetry
                     WeaponType=isMoss ? "MOSS" : Display(kind.Read(data)) ?? "Unknown",WeaponDomain=isMoss ? "unknown" : objectType.Read(shot)?.ToString() switch {
                         "Missile" or "ASROC"=>"missile", "Torpedo"=>"torpedo", _=>"unknown"},
                     TargetTrackId=Track(target,side),Position=fix!=null ? source.Point(fix) : null,
-                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot,fix),HeightMetres=Number(height.Invoke(shot,null))};
+                    SpeedKnots=Number(speed.Read(shot)),HeadingDegrees=Heading(shot,fix),HeightMetres=FiniteDouble(height(shot))};
                 if (weaponOnWire!=null && weaponOnWire.Read(shot) is true)
                 {
                     entry.OnWire=true;
@@ -217,17 +236,26 @@ public sealed class NativeBattlefieldTelemetry
                             if (torpMaxDepthUnity!=null && Number(torpMaxDepthUnity.Read(data)) is double maxU && maxU>0)
                                 entry.WireMaxDepthFeet=Math.Round(maxU*UnityDepthToFeet);
                         }
-                        if (torpHasWireSpeed!=null && torpHasWireSpeed.Read(shot) is true && torpSpeedSettings?.Read(data) is IList speedList && speedList.Count>0 && torpSpeedVecX!=null)
+                        if (torpHasWireSpeed!=null && torpHasWireSpeed.Read(shot) is true && torpSpeedSettings!=null && torpSpeedVecX!=null)
                         {
-                            var opts=new List<double>(Math.Min(16,speedList.Count));
-                            for (int i=0;i<Math.Min(16,speedList.Count);i++)
-                                if (speedList[i] is object vec && Number(torpSpeedVecX.Read(vec)) is double kt && kt>0) opts.Add(Math.Round(kt));
-                            if (opts.Count>0)
+                            if (!wireSpeedCache.TryGetValue(data,out var cachedOpts))
                             {
-                                entry.WireSpeedOptionsKnots=opts.ToArray();
+                                if (torpSpeedSettings.Read(data) is IList speedList && speedList.Count>0)
+                                {
+                                    var opts=new List<double>(Math.Min(16,speedList.Count));
+                                    for (int i=0;i<Math.Min(16,speedList.Count);i++)
+                                        if (speedList[i] is object vec && Number(torpSpeedVecX.Read(vec)) is double kt && kt>0) opts.Add(Math.Round(kt));
+                                    cachedOpts=opts.Count>0 ? opts.ToArray() : Array.Empty<double>();
+                                }
+                                else cachedOpts=Array.Empty<double>();
+                                wireSpeedCache.Add(data,cachedOpts);
+                            }
+                            if (cachedOpts.Length>0)
+                            {
+                                entry.WireSpeedOptionsKnots=cachedOpts;
                                 object? idxObj=torpSpeedSetting?.Read(shot);
                                 if (idxObj!=null && torpSpeedSettingValue!=null) idxObj=torpSpeedSettingValue.Read(idxObj);
-                                if (idxObj is int idx && idx>=0 && idx<opts.Count) entry.WireSpeedIndex=idx;
+                                if (idxObj is int idx && idx>=0 && idx<cachedOpts.Length) entry.WireSpeedIndex=idx;
                                 if (torpMaxSpeedOnWire!=null && Number(torpMaxSpeedOnWire.Read(data)) is double maxSpd && maxSpd>0)
                                     entry.WireMaxSpeedKnots=Math.Round(maxSpd);
                             }

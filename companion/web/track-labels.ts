@@ -2,7 +2,7 @@ import type {Plot} from '../shared/replay.ts';
 
 // Screen-space only: label aggregation never changes a track or its map geometry.
 export type Box={left:number;top:number;right:number;bottom:number};
-export type LabelPoint={id:string;text:string;family:string;x:number;y:number;rx:number;ry:number;priority:number;unitType?:string;air?:boolean};
+export type LabelPoint={id:string;text:string;family:string;x:number;y:number;rx:number;ry:number;priority:number;unitType?:string;air?:boolean;stem?:string};
 type Caption={text:string;dx:number;dy:number;slot:number};
 type Group={anchor:LabelPoint;text:string;count:number};
 const radius=32,cell=32;
@@ -42,7 +42,7 @@ function hasTypeLabel(text:string,unitType:string){
   return paren>=0&&matchesType(lower.slice(paren+1),type,designation);
 }
 
-function groupStem(p:LabelPoint){
+export function groupStem(p:Pick<LabelPoint,'id'|'text'|'unitType'|'air'>){
   const unitType=p.unitType?.trim();
   // Exact aircraft model designations (e.g. "Mirage 2000-5", "Boeing 747-200") keep their full type name.
   if(unitType&&p.text.toLowerCase()===unitType.toLowerCase())return unitType;
@@ -61,7 +61,7 @@ function groups(points:LabelPoint[],selected:string){
   const result:Group[]=[],buckets=new Map<string,Group[]>();
   for(const p of points){
     if(!p.text)continue;
-    const stem=groupStem(p);
+    const stem=p.stem??groupStem(p);
     const gx=Math.floor(p.x/radius),gy=Math.floor(p.y/radius),key=`${p.family}\t${stem.toLowerCase()}\t`;
     let nearest:Group|undefined,best=radius*radius;
     if(p.id!==selected){

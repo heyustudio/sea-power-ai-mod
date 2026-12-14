@@ -116,23 +116,32 @@ internal sealed class AirDefenseActivity
         return actors;
     }
 
+    private static readonly Comparison<NativeEngagementObservation> CompareEngagement=(a,b)=>
+    {
+        int byTrack=string.CompareOrdinal(a.TrackId,b.TrackId);
+        return byTrack==0?string.CompareOrdinal(a.Phase,b.Phase):byTrack;
+    };
+
+    private void AddWork(Work work,object? side,HashSet<(string Track,string Phase)> seen,List<NativeEngagementObservation> rows,ref bool busy,ref bool truncated)
+    {
+        busy|=IsAirTarget(work.Target);
+        if(side==null||source.AdmittedTrackId(mapVehicle.Invoke(work.Target,new[]{side})) is not string track||
+            !seen.Add((track,work.Phase)))return;
+        if(rows.Count>=NativeEngagementObservation.MaximumPerUnit){truncated=true;return;}
+        rows.Add(new NativeEngagementObservation {TrackId=track,Phase=work.Phase});
+    }
+
     internal void Project(object actor,IReadOnlyList<Work>? shotsInFlight,OwnUnitObservation unit)
     {
         unit.ResolvedAutoEngagement=ResolvedDoctrine(actor);
         bool busy=false,truncated=false;
+        object? side=source.ControlledSide;
         var rows=new List<NativeEngagementObservation>();
         var seen=new HashSet<(string Track,string Phase)>();
-        void Add(Work work)
-        {
-            busy|=IsAirTarget(work.Target);
-            if(source.ControlledSide is not object side||source.AdmittedTrackId(mapVehicle.Invoke(work.Target,new[]{side})) is not string track||
-                !seen.Add((track,work.Phase)))return;
-            if(rows.Count>=NativeEngagementObservation.MaximumPerUnit){truncated=true;return;}
-            rows.Add(new NativeEngagementObservation {TrackId=track,Phase=work.Phase});
-        }
-        foreach(var work in LocalWork(actor))Add(work);
-        if(shotsInFlight!=null)foreach(var work in shotsInFlight)Add(work);
-        rows.Sort((a,b)=>{int byTrack=string.CompareOrdinal(a.TrackId,b.TrackId);return byTrack==0?string.CompareOrdinal(a.Phase,b.Phase):byTrack;});
-        unit.AirDefenseBusy=busy;unit.NativeEngagements=rows.ToArray();unit.NativeEngagementsTruncated=truncated;
+        foreach(var work in LocalWork(actor))AddWork(work,side,seen,rows,ref busy,ref truncated);
+        if(shotsInFlight!=null)
+            for(int i=0;i<shotsInFlight.Count;i++)AddWork(shotsInFlight[i],side,seen,rows,ref busy,ref truncated);
+        if(rows.Count>1)rows.Sort(CompareEngagement);
+        unit.AirDefenseBusy=busy;unit.NativeEngagements=rows.Count==0?Array.Empty<NativeEngagementObservation>():rows.ToArray();unit.NativeEngagementsTruncated=truncated;
     }
 }
