@@ -203,11 +203,17 @@ public sealed class LoopbackClient : IDisposable
         {
             client=new TcpClient(AddressFamily.InterNetwork) {NoDelay=true};
             IAsyncResult pending=client.BeginConnect(IPAddress.Loopback,port,null,null);
-            using (WaitHandle connecting=pending.AsyncWaitHandle)
+            // Do not dispose pending.AsyncWaitHandle: .NET's TaskToAsyncResult can return
+            // a shared WaitHandle for synchronously completed tasks (e.g., loopback connect).
+            if (!pending.IsCompleted)
             {
-                if (WaitHandle.WaitAny(new[] {connecting,stopping},3000)!=0) throw new IOException("connection_deadline_or_stop");
-                client.EndConnect(pending);
+                if (WaitHandle.WaitAny(new[] {pending.AsyncWaitHandle,stopping},3000)!=0) throw new IOException("connection_deadline_or_stop");
             }
+            else if (stopping.WaitOne(0))
+            {
+                throw new IOException("connection_deadline_or_stop");
+            }
+            client.EndConnect(pending);
             NetworkStream stream=client.GetStream();Authenticate(client,stream);connected=true;
             var socket=client;
             receiver=new Thread(()=>ReceiveWorker(socket,stream)) {IsBackground=true,Name="SeaPowerAi.Transport.Receive"};receiver.Start();receiverStarted=true;
