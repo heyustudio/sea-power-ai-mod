@@ -20,7 +20,8 @@ export function briefingImageLimits(model:Model<Api>|undefined):ImageLimits{
 
 let sharedProcessor:Promise<ImageProcessor>|undefined;
 function defaultProcessor(){
-  return (sharedProcessor??=createNodePiImages({worker:false}));
+  if(!sharedProcessor)sharedProcessor=createNodePiImages({worker:false}).catch(err=>{sharedProcessor=undefined;throw err;});
+  return sharedProcessor;
 }
 
 const cache=new WeakMap<readonly BriefingImage[],Map<string,Promise<readonly BriefingContentBlock[]>>>();

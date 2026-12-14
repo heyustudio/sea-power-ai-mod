@@ -378,6 +378,7 @@ export async function generateOpposingBrief(args:{
   if(!model)return;
   const bounded=withModelDeadline(models,deadlineMs);
   const imageBlocks=images?.length?await prepareBriefingImageBlocks(images,model):[];
+  signal?.throwIfAborted();
   const content:UserMessage['content']=imageBlocks.length
     ?[{type:'text',text:JSON.stringify(input)},...imageBlocks]
     :JSON.stringify(input);

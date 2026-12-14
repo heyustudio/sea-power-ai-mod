@@ -108,9 +108,9 @@ function llamaEffortMap(effortLevels?:string[]):ThinkingLevelMap|undefined{
   if(!effortLevels?.length)return undefined;
   const supported=new Set(effortLevels);
   if(!effortKeys.some(level=>supported.has(level)))return undefined;
-  // Leave `off` unmapped unless the template declares a dedicated `none` level:
+  // Leave `off` unmapped unless the template declares a dedicated `none`/`off` level:
   // `off: null` hides `off`, whereas leaving it unmapped offers `off` (sending `enable_thinking: false`).
-  const map:Record<string,string|null>=supported.has('none')?{off:'none'}:{};
+  const map:Record<string,string|null>=supported.has('none')?{off:'none'}:supported.has('off')?{off:'off'}:{};
   for(const level of effortKeys)map[level]=supported.has(level)?level:null;
   return map as ThinkingLevelMap;
 }

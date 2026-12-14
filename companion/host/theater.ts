@@ -1359,12 +1359,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       finally{if(watches.get(id)===w)watches.delete(id);}
     }
   })]});registry.install(requestHealth);
+  const matchBriefingImages=live.briefingImages;
   const briefingAttachments=defineExtension({name:'commander-briefing-images',hooks:[hook(GenerationTask,{
     beforeRequest:async({messages},api)=>{
-      if(!live.briefingImages.length)return;
+      if(!matchBriefingImages.length)return;
       const p=resolveProfile(settings,roleFor(api.conversationId));
       const model=models.getModel(p.provider,p.model);
-      const prefix=await prepareBriefingImageBlocks(live.briefingImages,model);
+      const prefix=await prepareBriefingImageBlocks(matchBriefingImages,model);
       if(!prefix.length)return;
       const index=messages.findIndex(m=>m.role==='user');
       if(index<0)return;
