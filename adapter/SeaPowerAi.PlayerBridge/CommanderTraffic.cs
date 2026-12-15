@@ -6,11 +6,11 @@ using System.Diagnostics;
 using BepInEx.Logging;
 using HarmonyLib;
 using Noesis;
-using Noesis.Interactivity;
 using SeapowerUI.ViewModels;
 using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
 using EventWindow=SeapowerUI.Window;
+using InputHandler=SeaPower.InputHandler;
 
 namespace SeaPowerAi.PlayerBridge;
 
@@ -209,7 +209,9 @@ internal sealed class CommanderTraffic
         Grid.SetColumn(feedLabel,1);row.Children.Add(feedLabel);
         input=new TextBox{Text=draft,MaxLength=CommanderPrompt.MaximumTextLength,MaxLines=1,AcceptsReturn=false,TextWrapping=TextWrapping.NoWrap,
             VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Message Theater"};
-        Interaction.GetBehaviors(input).Add(new TextInputCaptureBehavior());
+        // Capture typing directly instead of attaching TextInputCaptureBehavior, whose OnDetaching dereferences
+        // AssociatedObject and InputHandler.Instance even when a removed TextBox is released during scene teardown.
+        input.GotKeyboardFocus+=PromptGotKeyboardFocus;input.LostKeyboardFocus+=PromptLostKeyboardFocus;
         input.TextChanged+=DraftChanged;input.KeyDown+=PromptKeyDown;
         Grid.SetColumn(input,1);row.Children.Add(input);
         placeholder=new TextBlock{IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0),Opacity=.6f};
@@ -292,7 +294,10 @@ internal sealed class CommanderTraffic
         if(tab==null)return;
         ReleaseFocus();
         if(back!=null)back.Click-=BackClicked;
-        if(input!=null){input.TextChanged-=DraftChanged;input.KeyDown-=PromptKeyDown;}
+        if(input!=null){
+            input.GotKeyboardFocus-=PromptGotKeyboardFocus;input.LostKeyboardFocus-=PromptLostKeyboardFocus;
+            input.TextChanged-=DraftChanged;input.KeyDown-=PromptKeyDown;
+        }
         if(send!=null)send.Click-=SendClicked;
         if(rosterList!=null){rosterList.SelectionChanged-=RosterSelected;rosterList.ItemsSource=null;}
         if(feedList!=null)feedList.ItemsSource=null;
@@ -350,10 +355,28 @@ internal sealed class CommanderTraffic
         send.ToolTip=Sending?"Sending…":promptError??"Send (Enter)";
     }
 
+    private void PromptGotKeyboardFocus(object sender,KeyboardFocusChangedEventArgs e)
+    {
+        if(input==null||!InputHandler.InstanceExists(false)||InputHandler.Instance is not {} handler)return;
+        handler.typingActive=true;
+        handler.typingElement=input;
+    }
+
+    private void PromptLostKeyboardFocus(object sender,KeyboardFocusChangedEventArgs e)=>ReleaseTypingCapture();
+
+    private void ReleaseTypingCapture()
+    {
+        if(input==null||!InputHandler.InstanceExists(false)||InputHandler.Instance is not {} handler)return;
+        if(!ReferenceEquals(handler.typingElement,input))return;
+        handler.typingActive=false;
+        handler.typingElement=null;
+    }
+
     private void ReleasePromptFocus()
     {
         if(input?.IsKeyboardFocusWithin==true)input.Keyboard?.ClearFocus();
         else if(send?.IsKeyboardFocusWithin==true)send.Keyboard?.ClearFocus();
+        ReleaseTypingCapture();
     }
 
     private void ReleaseFocus()
