@@ -118,6 +118,8 @@ public static class NativeBindingProbe
             foreach(var fieldName in new[]{"menuOpen","consoleOpen","typingActive"})
                 if(inputHandler.GetField(fieldName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType!=typeof(bool))
                     throw new MissingFieldException("InputHandler",fieldName);
+            if(inputHandler.GetField("typingElement",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType.FullName!="Noesis.UIElement")
+                throw new MissingFieldException("InputHandler","typingElement");
             if(inputHandler.GetProperty("RebindMode",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.PropertyType.GetProperty("Value")?.PropertyType!=typeof(bool))
                 throw new MissingMemberException("InputHandler","RebindMode.Value");
             var optionsManager=game.GetType("SeaPower.OptionsManager",true)!;
