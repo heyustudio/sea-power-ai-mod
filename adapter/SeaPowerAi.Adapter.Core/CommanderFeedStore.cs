@@ -162,6 +162,7 @@ public sealed class CommanderFeedStore<TRow,TEntry>
             }
             if(sb.Length>=maxLength){
                 if(sb.Length>0&&char.IsHighSurrogate(sb[sb.Length-1]))sb.Length--;
+                if(sb.Length>0&&sb[sb.Length-1]==' ')sb.Length--;
                 sb.Append('…');
                 return sb.ToString();
             }

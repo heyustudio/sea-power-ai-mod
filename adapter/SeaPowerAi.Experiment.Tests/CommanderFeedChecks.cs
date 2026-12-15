@@ -115,11 +115,14 @@ internal static class CommanderFeedChecks
         Check(store.Theater.LatestTime=="","Notice clears LatestTime");
         Check(strike.Entries[0]=="strike-1","Strike Group unaffected by Theater prompt failure");
 
-        // 7. Long preview text is bounded safely without splitting surrogate pairs.
+        // 7. Long preview text is bounded safely without splitting surrogate pairs or leaving a space before ellipsis.
         string longText=new string('a',CommanderFeedStore<TestRow,string>.MaximumPreviewLength-1)+"\U0001F6A2extra";
         string longLatest=CommanderFeedStore<TestRow,string>.FormatLatest("Theater","Theater","",longText);
         Check(longLatest.EndsWith("…")&&!char.IsHighSurrogate(longLatest[longLatest.Length-2]),
             "Long Latest preview caps safely without orphan high surrogate");
+        string boundarySpaceText=new string('a',CommanderFeedStore<TestRow,string>.MaximumPreviewLength-1)+" next";
+        string boundarySpaceLatest=CommanderFeedStore<TestRow,string>.FormatLatest("Theater","Theater","",boundarySpaceText);
+        Check(boundarySpaceLatest.EndsWith("a…"),"Long Latest preview trims trailing space before ellipsis");
 
         // 8. History limit caps per-feed entries at 64.
         for(int i=0;i<70;i++){

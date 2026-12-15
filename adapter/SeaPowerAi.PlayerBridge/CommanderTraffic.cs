@@ -33,7 +33,7 @@ internal sealed class CommanderTraffic
                         <ColumnDefinition Width='*'/>
                         <ColumnDefinition Width='Auto'/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column='0' Text='{Binding Name}' Foreground='{Binding NameInk}' FontSize='13' FontWeight='SemiBold' TextWrapping='NoWrap' TextTrimming='CharacterEllipsis'/>
+                    <TextBlock Grid.Column='0' Text='{Binding Name}' Foreground='{Binding NameInk}' FontSize='13' LineHeight='18' LineStackingStrategy='BlockLineHeight' FontWeight='SemiBold' TextWrapping='NoWrap' TextTrimming='CharacterEllipsis'/>
                     <TextBlock Grid.Column='1' Text='{Binding LatestTime}' FontSize='11' VerticalAlignment='Center' Opacity='0.65' Margin='8,0,0,0' TextWrapping='NoWrap'/>
                 </Grid>
                 <TextBlock Grid.Row='1' Text='{Binding Latest}' Opacity='0.88' FontSize='12' LineHeight='16' LineStackingStrategy='BlockLineHeight' MaxHeight='34' VerticalAlignment='Top' TextWrapping='Wrap' TextTrimming='CharacterEllipsis'/>
