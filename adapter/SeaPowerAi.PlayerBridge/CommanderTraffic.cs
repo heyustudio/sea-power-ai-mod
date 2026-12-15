@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
 using BepInEx.Logging;
 using HarmonyLib;
 using Noesis;
 using Noesis.Interactivity;
 using SeapowerUI.ViewModels;
+using SeaPowerAi.Adapter.Core;
 using SeaPowerAi.Contracts;
 using EventWindow=SeapowerUI.Window;
 
@@ -14,9 +16,31 @@ namespace SeaPowerAi.PlayerBridge;
 
 internal sealed class CommanderTraffic
 {
-    private const int HistoryLimit=64;
-    private static readonly Entry Empty=new Entry("No transmissions received.");
-    private const string ListMarkup=@"<ListBox xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+    private static readonly Entry Empty=new Entry(CommanderFeedStore<CommanderRow,Entry>.EmptyFeedText);
+    private const string RosterMarkup=@"<ListBox xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+        Background='{DynamicResource Brush.Window.BackgroundDark}'
+        HorizontalContentAlignment='Stretch' ScrollViewer.HorizontalScrollBarVisibility='Disabled'
+        ScrollViewer.CanContentScroll='True' VirtualizingPanel.IsVirtualizing='True' VirtualizingPanel.VirtualizationMode='Recycling'>
+        <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate></ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+            <DataTemplate><Border Height='66' Padding='6,5' Background='Transparent' BorderThickness='0,0,0,1' BorderBrush='#28949AA1'><Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height='Auto'/>
+                    <RowDefinition Height='*'/>
+                </Grid.RowDefinitions>
+                <Grid Grid.Row='0' Margin='0,0,0,2'>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width='*'/>
+                        <ColumnDefinition Width='Auto'/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column='0' Text='{Binding Name}' Foreground='{Binding NameInk}' FontSize='13' FontWeight='SemiBold' TextWrapping='NoWrap' TextTrimming='CharacterEllipsis'/>
+                    <TextBlock Grid.Column='1' Text='{Binding LatestTime}' FontSize='11' VerticalAlignment='Center' Opacity='0.65' Margin='8,0,0,0' TextWrapping='NoWrap'/>
+                </Grid>
+                <TextBlock Grid.Row='1' Text='{Binding Latest}' Opacity='0.88' FontSize='12' LineHeight='16' LineStackingStrategy='BlockLineHeight' MaxHeight='34' VerticalAlignment='Top' TextWrapping='Wrap' TextTrimming='CharacterEllipsis'/>
+            </Grid></Border></DataTemplate>
+        </ListBox.ItemTemplate>
+    </ListBox>";
+    private const string FeedMarkup=@"<ListBox xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
         Background='{DynamicResource Brush.Window.BackgroundDark}'
         HorizontalContentAlignment='Stretch' ScrollViewer.HorizontalScrollBarVisibility='Disabled'
         ScrollViewer.CanContentScroll='True' VirtualizingPanel.IsVirtualizing='True' VirtualizingPanel.VirtualizationMode='Recycling'>
@@ -32,16 +56,20 @@ internal sealed class CommanderTraffic
     private readonly Harmony harmony=new Harmony("studio.heyu.seapower.companion.traffic");
     private readonly ManualLogSource log;
     private readonly Func<CommanderPrompt,bool> queuePrompt;
-    private readonly ObservableCollection<Entry> history=new ObservableCollection<Entry>{Empty};
+    private readonly CommanderFeedStore<CommanderRow,Entry> store;
     private readonly Dictionary<int,Brush> inks=new Dictionary<int,Brush>();
     private EventWindow? window;
     private TabControl? tabs;
     private TabItem? tab;
-    private ListBox? list;
+    private ListBox? rosterList;
+    private ListBox? feedList;
     private Grid? composer;
+    private Button? back;
+    private TextBlock? feedLabel;
     private TextBox? input;
     private TextBlock? placeholder;
     private Button? send;
+    private CommanderRow? activeFeed;
     private string draft="";
     private string? promptError;
     private CommanderPromptStatus? promptScope;
@@ -49,6 +77,7 @@ internal sealed class CommanderTraffic
     private long receiptDeadline;
     private bool Sending=>receiptDeadline!=0;
     private bool promptEnabled;
+    private bool syncingView;
     private bool enabled,failed;
 
     public sealed class Entry
@@ -69,9 +98,47 @@ internal sealed class CommanderTraffic
         {Time=time+"   ";Sender=sender;Recipient=recipient;Text=text;SenderInk=senderInk;RecipientInk=recipientInk;}
     }
 
+    public sealed class CommanderRow : ICommanderFeedRow<Entry>,INotifyPropertyChanged
+    {
+        private static readonly PropertyChangedEventArgs LatestChanged=new PropertyChangedEventArgs(nameof(Latest));
+        private static readonly PropertyChangedEventArgs LatestTimeChanged=new PropertyChangedEventArgs(nameof(LatestTime));
+        private static readonly PropertyChangedEventArgs NameInkChanged=new PropertyChangedEventArgs(nameof(NameInk));
+        private readonly Func<int,Brush> resolveInk;
+        private int color;
+        private string latestTime="";
+        private string latest=CommanderFeedStore<CommanderRow,Entry>.EmptyLatestText;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+        public string Name {get;}
+        public Brush NameInk=>resolveInk(color);
+        public string LatestTime=>latestTime;
+        public string Latest=>latest;
+        public ObservableCollection<Entry> Entries {get;}
+
+        internal CommanderRow(string name,int color,Entry empty,Func<int,Brush> resolveInk)
+        {
+            Name=name;this.color=color;this.resolveInk=resolveInk;
+            Entries=new ObservableCollection<Entry>{empty};
+        }
+
+        public void SetLatest(string time,string text)
+        {
+            if(latestTime!=time){latestTime=time;PropertyChanged?.Invoke(this,LatestTimeChanged);}
+            if(latest!=text){latest=text;PropertyChanged?.Invoke(this,LatestChanged);}
+        }
+
+        public void SetColor(int value)
+        {
+            if(color==value)return;
+            color=value;
+            PropertyChanged?.Invoke(this,NameInkChanged);
+        }
+    }
+
     internal CommanderTraffic(ManualLogSource log,Func<CommanderPrompt,bool> queuePrompt)
     {
         this.log=log;this.queuePrompt=queuePrompt;
+        store=new CommanderFeedStore<CommanderRow,Entry>((name,color,empty)=>new CommanderRow(name,color,empty,Ink),Empty);
         // The Event Log can already be open when Commander is enabled from the pause menu.
         try{
             harmony.Patch(AccessTools.DeclaredMethod(typeof(EventWindow),nameof(EventWindow.OnInitialized)),
@@ -111,41 +178,105 @@ internal sealed class CommanderTraffic
     {
         if(tabs==null||failed)return;
         try{
-            var feed=(ListBox)GUI.ParseXaml(ListMarkup);
+            var roster=(ListBox)GUI.ParseXaml(RosterMarkup);
+            var feed=(ListBox)GUI.ParseXaml(FeedMarkup);
             var content=new Grid();
             content.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             content.RowDefinitions.Add(new RowDefinition{Height=new GridLength(1,GridUnitType.Star)});
             content.Children.Add(BuildComposer());
+            Grid.SetRow(roster,1);content.Children.Add(roster);
             Grid.SetRow(feed,1);content.Children.Add(feed);
-            var item=new TabItem{Header="Command Traffic",Content=content};
-            tab=item;list=feed;
+            var item=new TabItem{Header="Commanders",Content=content};
+            tab=item;rosterList=roster;feedList=feed;
+            roster.SelectionChanged+=RosterSelected;
             tabs.SelectionChanged+=TabSelected;
             tabs.Items.Add(item);
+            SyncView();
         }catch(Exception e) when(e is not OutOfMemoryException){Unavailable(e);}
     }
 
     private Grid BuildComposer()
     {
         var row=new Grid{Margin=new Thickness(0,0,0,5)};
+        row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
         row.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
+        back=new Button{Content="<",MinWidth=26,Margin=new Thickness(0,0,5,0),ToolTip="Back to commanders"};
+        back.Click+=BackClicked;
+        row.Children.Add(back);
+        feedLabel=new TextBlock{VerticalAlignment=VerticalAlignment.Center,FontSize=13,FontWeight=FontWeight.SemiBold,
+            TextWrapping=TextWrapping.NoWrap,TextTrimming=TextTrimming.CharacterEllipsis};
+        Grid.SetColumn(feedLabel,1);row.Children.Add(feedLabel);
         input=new TextBox{Text=draft,MaxLength=CommanderPrompt.MaximumTextLength,MaxLines=1,AcceptsReturn=false,TextWrapping=TextWrapping.NoWrap,
             VerticalContentAlignment=VerticalAlignment.Center,ToolTip="Message Theater"};
         Interaction.GetBehaviors(input).Add(new TextInputCaptureBehavior());
-        input.TextChanged+=DraftChanged;input.KeyDown+=PromptKeyDown;row.Children.Add(input);
+        input.TextChanged+=DraftChanged;input.KeyDown+=PromptKeyDown;
+        Grid.SetColumn(input,1);row.Children.Add(input);
         placeholder=new TextBlock{IsHitTestVisible=false,VerticalAlignment=VerticalAlignment.Center,Margin=new Thickness(6,0,0,0),Opacity=.6f};
-        row.Children.Add(placeholder);
+        Grid.SetColumn(placeholder,1);row.Children.Add(placeholder);
         send=new Button{Content="Send",Margin=new Thickness(5,0,0,0)};
-        send.Click+=SendClicked;Grid.SetColumn(send,1);row.Children.Add(send);
+        send.Click+=SendClicked;
+        Grid.SetColumn(send,2);row.Children.Add(send);
         composer=row;UpdateComposer();return row;
     }
 
     private void TabSelected(object sender,SelectionChangedEventArgs e)
     {
-        if(!ReferenceEquals(e.Source,tabs)||list==null)return;
+        if(!ReferenceEquals(e.Source,tabs)||rosterList==null||feedList==null)return;
         bool selected=ReferenceEquals(tabs!.SelectedItem,tab);
-        if(!selected)ReleaseComposerFocus();
-        list.ItemsSource=selected?history:null;
+        if(!selected)ReleaseFocus();
+        SyncView(selected);
+    }
+
+    private void RosterSelected(object sender,SelectionChangedEventArgs e)
+    {
+        if(syncingView||!ReferenceEquals(e.Source,rosterList)||rosterList?.SelectedItem is not CommanderRow row)return;
+        activeFeed=row;
+        UpdateComposer();
+        SyncView();
+    }
+
+    private void BackClicked(object sender,RoutedEventArgs e)=>CloseFeed();
+
+    private void CloseFeed()
+    {
+        if(activeFeed==null)return;
+        if(back?.IsKeyboardFocusWithin==true)back.Keyboard?.ClearFocus();
+        activeFeed=null;
+        UpdateComposer();
+        SyncView();
+    }
+
+    private void SyncView()=>SyncView(tabs!=null&&tab!=null&&ReferenceEquals(tabs.SelectedItem,tab));
+
+    private void SyncView(bool tabSelected)
+    {
+        if(rosterList==null||feedList==null)return;
+        if(!tabSelected){
+            syncingView=true;
+            try{
+                rosterList.ItemsSource=null;
+                feedList.ItemsSource=null;
+            }finally{syncingView=false;}
+            return;
+        }
+        bool inFeed=activeFeed!=null;
+        if(inFeed){
+            if(rosterList.IsKeyboardFocusWithin)rosterList.Keyboard?.ClearFocus();
+            rosterList.Visibility=Visibility.Collapsed;
+            feedList.Visibility=Visibility.Visible;
+            if(!ReferenceEquals(feedList.ItemsSource,activeFeed!.Entries))feedList.ItemsSource=activeFeed.Entries;
+        }else{
+            if(feedList.IsKeyboardFocusWithin)feedList.Keyboard?.ClearFocus();
+            feedList.Visibility=Visibility.Collapsed;
+            feedList.ItemsSource=null;
+            syncingView=true;
+            try{
+                if(!ReferenceEquals(rosterList.ItemsSource,store.Roster))rosterList.ItemsSource=store.Roster;
+                if(rosterList.SelectedIndex!=-1)rosterList.SelectedIndex=-1;
+            }finally{syncingView=false;}
+            rosterList.Visibility=Visibility.Visible;
+        }
     }
 
     private void WindowUnloaded(object sender,RoutedEventArgs e)=>Detach();
@@ -159,12 +290,14 @@ internal sealed class CommanderTraffic
     private void HideTab()
     {
         if(tab==null)return;
-        ReleaseComposerFocus();
+        ReleaseFocus();
+        if(back!=null)back.Click-=BackClicked;
         if(input!=null){input.TextChanged-=DraftChanged;input.KeyDown-=PromptKeyDown;}
         if(send!=null)send.Click-=SendClicked;
+        if(rosterList!=null){rosterList.SelectionChanged-=RosterSelected;rosterList.ItemsSource=null;}
+        if(feedList!=null)feedList.ItemsSource=null;
         tabs!.SelectionChanged-=TabSelected;tabs.Items.Remove(tab);
-        if(list!=null)list.ItemsSource=null;
-        tab=null;list=null;composer=null;input=null;placeholder=null;send=null;
+        tab=null;rosterList=null;feedList=null;composer=null;back=null;feedLabel=null;input=null;placeholder=null;send=null;
     }
 
     internal void Stop()
@@ -176,7 +309,8 @@ internal sealed class CommanderTraffic
     internal void Receive(CommanderReport report)
     {
         if(!enabled||failed)return;
-        AddEntry(new Entry(report,Ink(report.SenderColor),report.RecipientColor is int color?Ink(color):null));
+        var entry=new Entry(report,Ink(report.SenderColor),report.RecipientColor is int color?Ink(color):null);
+        store.AddReport(report,entry);
     }
 
     internal void UpdatePrompt(bool playerAi,CommanderPromptStatus? scope)
@@ -196,20 +330,38 @@ internal sealed class CommanderTraffic
     private void UpdateComposer()
     {
         if(composer==null)return;
+        bool inFeed=activeFeed!=null;
         bool ready=promptEnabled&&promptScope!=null;
-        if(!ready)ReleaseComposerFocus();
-        composer.Visibility=promptEnabled?Visibility.Visible:Visibility.Collapsed;
-        input!.IsEnabled=ready;input.IsReadOnly=Sending;
+        if(!ready)ReleasePromptFocus();
+        composer.Visibility=promptEnabled||inFeed?Visibility.Visible:Visibility.Collapsed;
+        back!.Visibility=inFeed?Visibility.Visible:Visibility.Collapsed;
+        back.ToolTip=inFeed?"Back to commanders ("+activeFeed!.Name+")":"Back to commanders";
+        feedLabel!.Visibility=inFeed&&!promptEnabled?Visibility.Visible:Visibility.Collapsed;
+        if(inFeed&&!promptEnabled){
+            feedLabel.Text=activeFeed!.Name;
+            feedLabel.Foreground=activeFeed.NameInk;
+        }
+        input!.Visibility=promptEnabled?Visibility.Visible:Visibility.Collapsed;
+        input.IsEnabled=ready;input.IsReadOnly=Sending;
         placeholder!.Text=ready?"Order theater commander...":"Waiting for Theater…";
-        placeholder.Visibility=draft.Length==0?Visibility.Visible:Visibility.Collapsed;
-        send!.IsEnabled=ready&&!Sending&&!string.IsNullOrWhiteSpace(draft);
+        placeholder.Visibility=promptEnabled&&draft.Length==0?Visibility.Visible:Visibility.Collapsed;
+        send!.Visibility=promptEnabled?Visibility.Visible:Visibility.Collapsed;
+        send.IsEnabled=ready&&!Sending&&!string.IsNullOrWhiteSpace(draft);
         send.ToolTip=Sending?"Sending…":promptError??"Send (Enter)";
     }
 
-    private void ReleaseComposerFocus()
+    private void ReleasePromptFocus()
     {
         if(input?.IsKeyboardFocusWithin==true)input.Keyboard?.ClearFocus();
         else if(send?.IsKeyboardFocusWithin==true)send.Keyboard?.ClearFocus();
+    }
+
+    private void ReleaseFocus()
+    {
+        ReleasePromptFocus();
+        if(back?.IsKeyboardFocusWithin==true)back.Keyboard?.ClearFocus();
+        if(rosterList?.IsKeyboardFocusWithin==true)rosterList.Keyboard?.ClearFocus();
+        if(feedList?.IsKeyboardFocusWithin==true)feedList.Keyboard?.ClearFocus();
     }
 
     private void PromptKeyDown(object sender,KeyEventArgs e)
@@ -242,40 +394,36 @@ internal sealed class CommanderTraffic
         }
         attempt=null;receiptDeadline=0;promptError=null;
         if(draft.Trim()==prompt.Text){draft="";if(input!=null)input.Text="";}
-        AddEntry(new Entry(status.Time!,"Player","Theater",prompt.Text!,Ink(0x94c6e8),Ink(0xe2e3e5)));
+        var entry=new Entry(status.Time!,"Player",CommanderFeedStore<CommanderRow,Entry>.TheaterName,prompt.Text!,
+            Ink(CommanderFeedStore<CommanderRow,Entry>.PlayerColor),Ink(CommanderFeedStore<CommanderRow,Entry>.TheaterColor));
+        store.AddPlayerPrompt(status.Time!,prompt.Text!,entry);
         UpdateComposer();
     }
 
     private void PromptFailed(string reason)
     {
         receiptDeadline=0;
-        if(promptError!=reason)AddEntry(new Entry(reason));
+        if(promptError!=reason)store.AddTheaterNotice(reason,new Entry(reason));
         promptError=reason;UpdateComposer();
-    }
-
-    private void AddEntry(Entry entry)
-    {
-        if(history.Count==1&&history[0]==Empty)history.RemoveAt(0);
-        else if(history.Count==HistoryLimit)history.RemoveAt(history.Count-1);
-        history.Insert(0,entry);
     }
 
     private Brush Ink(int color)
     {
         if(inks.TryGetValue(color,out var brush))return brush;
         brush=new SolidColorBrush(Color.FromRgb((byte)(color>>16),(byte)(color>>8),(byte)color));
-        if(inks.Count<8)inks.Add(color,brush);
+        if(inks.Count<16)inks.Add(color,brush);
         return brush;
     }
 
     internal void Reset()
     {
         draft="";promptError=null;attempt=null;receiptDeadline=0;promptScope=null;promptEnabled=false;
+        activeFeed=null;
         if(input!=null)input.Text="";
+        store.Reset();
         UpdateComposer();
-        if(history.Count==1&&history[0]==Empty)return;
-        history.Clear();history.Add(Empty);
+        SyncView();
     }
 
-    private void Unavailable(Exception e){failed=true;log.LogWarning("Command Traffic unavailable: "+e.GetType().Name);}
+    private void Unavailable(Exception e){failed=true;log.LogWarning("Commanders tab unavailable: "+e.GetType().Name);}
 }
