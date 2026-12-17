@@ -7,6 +7,7 @@ type Domain=Actor['domain'];
 import type {CinemaShot,MotionKeys} from '../../companion/shared/cinematic.ts';
 import {brakingEye,type BrakeCurve} from './planted-eye.ts';
 import {groupStation,type GroupStation} from './group-framing.ts';
+import {carrierProxy} from './carrier.ts';
 import {isFormationShot,isShipGroup} from '../../companion/shared/cinematic.ts';
 
 export type Move=CinemaShot['move']|'aftermath';
@@ -17,7 +18,7 @@ export type Curves={step:number;poses:Partial<Record<Move,number[][][]>>;pans:Pa
 export type Tuning={side:number;distance:number;zoom:number;elevation:number;shake:boolean};
 const size:Record<Domain,number>={surface:126,aircraft:15,helicopter:20,submarine:74,land:68,missile:4.5,torpedo:5,bomb:3,unknown:8};
 // Rendering proxies are not the actual hulls. Give full-size flight decks honest scale.
-const shipLength=(actor:Actor)=>/\bCVN?-\d+\b/.test(actor.label)?300:/\bLH[AD]-\d+\b/.test(actor.label)?250:126;
+const shipLength=(actor:Actor)=>/\bLH[AD]-\d+\b/.test(actor.label)?250:actor.carrier||/\bCVN?-\d+\b/.test(actor.label)?300:126;
 const meshes:Partial<Record<Domain,string>>={surface:'Watercraft.Frigate',aircraft:'FixedWing.A-7',helicopter:'Rotorcraft.UH-60',submarine:'Watercraft.Project 877',missile:'Core.Missile',torpedo:'Core.Torpedo'};
 const profiles:Partial<Record<Domain,Profile>>={surface:'surface',aircraft:'air',submarine:'sub',helicopter:'helo',land:'fixed'};
 const rad=Math.PI/180,NM=1852;
@@ -45,6 +46,7 @@ export class Stage{
   private renderer:T.WebGLRenderer;private world=new T.Scene();private camera=new T.PerspectiveCamera(50,1,.1,200000);
   private group?:{scene:Scene;key:string;station?:GroupStation};
   private sea:T.Mesh;private paths:T.LineSegments;private curve:Curves;private fleet=new Map<string,T.Mesh>();
+  private carrier=carrierProxy(size.surface);private deck=new T.MeshStandardMaterial({vertexColors:true,roughness:.75});
   private readonly impactMarker=new T.Mesh(new T.SphereGeometry(5,12,8),new T.MeshBasicMaterial({color:0xffbb60,wireframe:true,depthTest:false}));
   private geo=new Map<Domain,T.BufferGeometry>();private loaded=new Set<Domain>();private actors=new T.MeshStandardMaterial({color:0xaebdc4,roughness:.75});private estimate=new T.MeshStandardMaterial({color:0xdba572});
   private redraw:()=>void;
@@ -77,16 +79,17 @@ export class Stage{
     const mount=target.domain==='aircraft'||target.domain==='helicopter'&&move==='air-maneuver'?this.curve.airMounts?.[move]?.[keys.path]:undefined;
     const attitude=mount?airframe(scene,target,frame.time,frame.rate):undefined;
     const seen=new Set<string>();for(const a of frame.actors){const p=local(a,target);if(p.length()>90000)continue;seen.add(a.id);let mesh=this.fleet.get(a.id);
-      if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}mesh.geometry=this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');
+      if(!mesh){mesh=new T.Mesh();this.world.add(mesh);this.fleet.set(a.id,mesh);}
+      mesh.geometry=a.carrier?this.carrier:this.geo.get(a.domain)!;mesh.material=a.estimated?this.estimate:a.carrier?this.deck:this.actors;mesh.position.copy(p);mesh.rotation.set((a.climb??0)*rad,-(a.heading??0)*rad,0,'YXZ');
       if(attitude&&a.id===target.id)mesh.quaternion.copy(attitude);
-      mesh.scale.setScalar(group&&a.domain==='surface'?shipLength(a)/size.surface:1);}
+      mesh.scale.setScalar(a.domain==='surface'?shipLength(a)/size.surface:1);}
     for(const [id,mesh] of this.fleet)if(!seen.has(id)){this.world.remove(mesh);this.fleet.delete(id);}
     // Reconstruct the outgoing flight frame at detachment, including when scrubbing
     // directly to aftermath. Mesh positions remain at the playhead.
     const pictured=target,handoff=start,hit=flight?frame.cut?.impact:undefined;
     this.impactMarker.visible=!!hit&&frame.time>=hit.at;
     if(hit&&this.impactMarker.visible)this.impactMarker.position.copy(local(hit.point,pictured));
-    if(flight){partnerId=flight.move==='torpedo-chase'?flight.secondary:flight.other;
+    if(flight){partnerId=flight.move==='torpedo-chase'||flight.move==='air-impact-target'||flight.move==='air-impact-flyby'||flight.move==='air-mount-aft'||flight.move==='air-mount-tail-fwd'?flight.secondary:flight.other;
       // On an exact sample boundary the preceding segment supplies the outgoing flight angle.
       target=sampleActor(scene,handoff,flight.subject,true)??anchor;
       anchor=sampleActor(scene,flight.time,flight.subject)??target;t=start-flight.time;start=flight.time;
@@ -101,7 +104,7 @@ export class Stage{
         const height=anchor.height??0,actors=[anchor,...peers.map(id=>sampleActor(scene,start,id)).filter((a):a is Actor=>a?.domain===domain&&(!air||(a.height??0)>=10))];
         this.group={key,scene,station:anchor.domain===domain&&(!air||height>=10)?groupStation(actors.map(a=>({centre:local(a,anchor).add(new T.Vector3(0,-height,0)),heading:a.heading??anchor.heading??0,length:air?size.aircraft:shipLength(a),air})),air?'flight':move==='ship-line'?'line':'ships',fov,aspect,side*knobs.side,keys.path,air?12-height:-Infinity):undefined};}
       station=this.group.station;if(!station)move=group?'bow-escort':air&&target.domain==='aircraft'?'air-wide':'tracking';}
-    const len=group?shipLength(target):size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
+    const len=target.domain==='surface'?shipLength(target):size[target.domain],base=len*1.28,pivot=target.domain==='surface'?len*.05:target.domain==='land'?len*.09:0;
     const deckFollow=move==='departure-right'||move==='departure-quarter'||move==='landing-deck';
     if((deckFollow||this.curve.runwayChases.includes(move))&&target.domain!=='aircraft')move='tracking';
     const runway=this.curve.runwayChases.includes(move);
@@ -129,7 +132,7 @@ export class Stage{
     const motionSample=(motionT<motionLead?motionT:motionLead+(motionT-motionLead)%motionPeriod)/step;
     const poseAt=(m:Move)=>{const takes=this.curve.poses[m];if(!takes)return;const rows=takes[take];
       const i=Math.floor(motionSample),p=rows[i].map((v,k)=>T.MathUtils.lerp(v,rows[Math.min(rows.length-1,i+1)][k],motionSample-i));if(!runway)p[1]+=keys.lift;p[2]*=keys.range;return p;};
-    if((move==='bow-escort'&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
+    if(((move==='bow-escort'||move==='carrier-bow'||move==='carrier-stern')&&target.domain!=='surface')||(move==='wingman'&&(target.domain!=='aircraft'||!(target.height!=null&&target.height>0))))
       move=target.domain==='aircraft'?'air-profile':target.domain==='submarine'?'sub-bow':target.domain==='surface'?'bow':'orbit';
     if(move==='overhead'||move==='underside'){
       const pose=poseAt(move)!;const eye=focus.y+base*pose[2]*knobs.distance*Math.sin(pose[1]*rad)+knobs.elevation;
@@ -150,6 +153,7 @@ export class Stage{
     }
     const fixedBearing=this.curve.holdBearing.includes(move);
     let bearing=fixedBearing?(anchor.heading??0):head,bombTilt=0,bombLength=17;
+    if(move==='air-impact-target'&&cutOffset&&Math.hypot(cutOffset.x,cutOffset.z)>1)bearing=Math.atan2(cutOffset.x,-cutOffset.z)/rad;
     if(move==='bomb-glide'){
       const drop=flight??frame.cut,recorded=drop?.reason==='bomb-drop'&&drop.subject===target.id;
       const launcher=recorded&&drop.other?sampleActor(scene,start,drop.other):undefined;
@@ -193,6 +197,16 @@ export class Stage{
       focus.y=(target.height??0)+len*subDetail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(subDetail.aim));
     }else if(detail){this.camera.position.y=Math.max(4,(anchor.height??0)+len*detail.Height+knobs.elevation);
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
+    }else if(move==='air-impact-flyby'){
+      const h=anchor.heading??head,speed=Math.abs(startKnots)*rate;
+      // Plant from the estimate at acquisition. The eventual crossing can happen elsewhere.
+      const cut=flight??frame.cut;
+      const lead=T.MathUtils.clamp(cut?.subject===anchor.id&&cut.time===start?cut.flybyLead??3:3,1.5,4.5);
+      const ahead=T.MathUtils.clamp((speed/3600)*lead,.08,.85);
+      const across=T.MathUtils.clamp(Math.max(105,len*5.2)/NM,.055,.095);
+      const missileSide=cutOffset&&cutOffset.dot(forward(h+90))<0?-1:1;
+      this.camera.position.copy(local(anchor,target)).addScaledVector(forward(h),ahead*NM).addScaledVector(forward(h+90),missileSide*across*NM*knobs.distance);
+      this.camera.position.y=Math.max(45.7,(anchor.height??0)-16.8)+knobs.elevation;
     }else if(pass&&placement){let [ahead,across,lead]=placement;const h=anchor.heading??0;
       if(submergedAtCut){const r=Math.hypot(ahead,across),cap=80*subDepthScale(anchor.height??0)/NM;if(r>cap&&r>0){const k=cap/r;ahead*=k;across*=k;lead*=k;}
         const minAcross=Math.max(36,len*.42)/NM;if(Math.abs(across)<minAcross)across=(across<0?-1:1)*minAcross;}
@@ -218,7 +232,7 @@ export class Stage{
           const lowX=climb>0?chase.x*1.13*this.camera.aspect*scale:0;
           loopLowPitch=-Math.asin(T.MathUtils.clamp(Math.sin(climb)*Math.hypot(1,lowX),-1,1))/rad-Math.atan(chase.y*1.13*scale)/rad;
           distance=Math.min(distance,chase.maxLengths*len*keys.range);
-         }else if(move==='weapon-pass'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='torpedo-chase'||move==='torpedo-profile')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
+         }else if(move==='weapon-pass'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='weapon-ride'||move==='torpedo-chase'||move==='torpedo-profile')pitch=T.MathUtils.clamp(pitch-(target.climb??0),-70,70);
          if(move==='bomb-glide'){distance=bombLength*pose[2];pitch=Math.max(pitch,bombTilt);}
          if(move==='tracking'&&partner?.domain==='aircraft'&&target.domain==='aircraft'&&cutOffset){
            const d=cutOffset;if(d.length()>=15&&d.length()<=650){yaw=head+wrap(Math.atan2(d.x,-d.z)/rad-(anchor.heading??0))+sign*12;pitch=3;distance=len*3.5;}}
@@ -232,7 +246,7 @@ export class Stage{
         if(move==='helo-lift'&&partner)yaw=(partner.heading??head)+sign*pose[0];
          if(move==='weapon-lookback'&&partner&&cutOffset){const ray=cutOffset.clone();ray.y+=size[partner.domain]*(partner.domain==='surface'?.05:0);
           const flat=Math.hypot(ray.x,ray.z);yaw=(flat>len?Math.atan2(ray.x,-ray.z)/rad:(anchor.heading??head)+180)+sign*pose[0];
-           const atCut=-Math.atan2(ray.y,flat)/rad;
+           const atCut=T.MathUtils.clamp(-Math.atan2(ray.y,flat)/rad,-58,65);
            pitch=T.MathUtils.clamp((anchor.domain==='missile'&&(anchor.height??0)<0?T.MathUtils.clamp(atCut,6,45):atCut)+pose[1],-84,84);}
          if(move==='pair'&&cutOffset){const span=cutOffset.length();if(span<base*this.curve.pairReach)distance=Math.max(distance,this.curve.pairStandoff*span);}}
       else if(move==='wreck'){yaw=(anchor.heading??0)+180+sign*(62+7*take);pitch=5+take;distance=len*(1.55+.15*take)*keys.range;}
@@ -245,7 +259,7 @@ export class Stage{
        if(subUnderwater)distance=Math.min(distance,len*this.curve.waterView.subRangeLengths,this.curve.waterView.subMaxRange*subDepthScale((planted?anchor.height:target.height)??0));
       const origin=planted?local(anchor,target).add(new T.Vector3(0,pivot,0)):focus;
        const submergedWeapon=(target.domain==='torpedo'&&(move==='torpedo-chase'||move==='torpedo-profile'||move==='outcome-wide')||target.domain==='missile')&&target.height!==undefined&&target.height<0;
-       if(target.domain==='missile'&&!submergedWeapon&&(move==='weapon-chase'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='weapon-profile'||move==='weapon-lookback')){
+       if(target.domain==='missile'&&!submergedWeapon&&(move==='weapon-chase'||move==='weapon-chase-tele'||move==='weapon-chase-reveal'||move==='weapon-ride'||move==='weapon-profile'||move==='weapon-lookback')){
         const rise=this.curve.actionChase.waterClearance-origin.y-knobs.elevation;distance=Math.max(distance,Math.SQRT2*rise);
         const minPitch=Math.asin(T.MathUtils.clamp(rise/distance,-1,1))/rad;
           pitch=Math.min(70,pitch+Math.max(0,minPitch-Math.min(pitch,loopLowPitch??pitch)));}
@@ -256,6 +270,7 @@ export class Stage{
          pitch=submerged?Math.min(pitch,limit):Math.max(pitch,limit);
        }
       this.camera.position.copy(origin).addScaledVector(forward(yaw),-distance*Math.cos(pitch*rad));this.camera.position.y+=distance*Math.sin(pitch*rad)+knobs.elevation;
+      if(move==='carrier-bow'||move==='carrier-stern')focus.y+=.07*len-pivot;
       if(target.domain!=='submarine'&&target.domain!=='torpedo'&&!submergedWeapon)this.camera.position.y=Math.max(1,this.camera.position.y);
       if(move==='wide'&&target.domain==='submarine'&&subUnderwater)focus.addScaledVector(forward(head),len*.14);
       if(refuel&&receiverOffset&&move!=='tracking')focus.addScaledVector(receiverOffset,.38);
@@ -275,15 +290,17 @@ export class Stage{
       if(move==='torpedo-chase'&&cutOffset)axis.addScaledVector(cutOffset.clone().normalize(),this.curve.torpedoLead);
       if(move==='air-evasion'&&cutOffset&&partner?.domain==='missile'&&this.curve.evasionLead)axis.addScaledVector(cutOffset.clone().normalize(),sampleCurve(this.curve.evasionLead));
       axis.applyQuaternion(this.camera.quaternion.clone().invert());const z=Math.max(.1,1-axis.z);
-      const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.34*tan,.34*tan),-1);
+      const verticalLimit=(move==='air-drop-release'?.62:.34)*tan;
+      const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-verticalLimit,verticalLimit),-1);
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}
       else this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));
       this.camera.rotateZ(-cant*rad);}
     if(flight){const shift=local(target,pictured);shift.y=0;this.camera.position.add(shift);
       const lastFix=hit?.point??frame.cut?.lastFix;
       const previousTime=Math.max(flight.time,handoff-.2),previous=sampleActor(scene,previousTime,flight.subject);
-      if(previous&&handoff>previousTime){const travel=local(target,previous);travel.y=(target.height??0)-(previous.height??0);
-        this.camera.position.copy(brakingEye(this.camera.position,travel.divideScalar(handoff-previousTime),frame.time-handoff,this.curve.brake,lastFix&&local(lastFix,pictured)));}
+      if(move!=='air-impact-flyby'&&previous&&handoff>previousTime){const travel=local(target,previous);travel.y=(target.height??0)-(previous.height??0);
+        const vel=travel.divideScalar(handoff-previousTime).multiplyScalar(move==='weapon-ride'?.30:1);
+        this.camera.position.copy(brakingEye(this.camera.position,vel,frame.time-handoff,this.curve.brake,move==='weapon-ride'?undefined:lastFix&&local(lastFix,pictured)));}
       target=pictured;move='outcome-wide';}
     const sub=this.camera.position.y<0;const material=this.sea.material as T.ShaderMaterial;material.uniforms.time.value=frame.sim%1000;
     material.uniforms.phase.value.set(target.lon*111195*Math.cos(target.lat*rad),-target.lat*111195);
@@ -293,6 +310,6 @@ export class Stage{
     for(let j=frame.index;j>=0&&frame.index-j<40;j--){const f=scene.frames[j];const x=f.actors.find(a=>a.id===target.id);if(!x||!prev||frame.sim-f.sim>180)break;
       const p=local(prev,target),q=local(x,target);vertices.setXYZ(count++,p.x,p.y+.6,p.z);vertices.setXYZ(count++,q.x,q.y+.6,q.z);prev=x;}
     this.paths.visible=count>0;vertices.needsUpdate=true;this.paths.geometry.setDrawRange(0,count);
-    this.renderer.render(this.world,this.camera);return {move,fov:this.camera.fov,model:this.loaded.has(target.domain)?meshes[target.domain]!:'geometric proxy',group:station?.count,mounted:!!mountView};
+    this.renderer.render(this.world,this.camera);return {move,fov:this.camera.fov,model:target.carrier?'carrier proxy':this.loaded.has(target.domain)?meshes[target.domain]!:'geometric proxy',group:station?.count,mounted:!!mountView};
   }
 }

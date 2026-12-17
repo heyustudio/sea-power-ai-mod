@@ -6,7 +6,7 @@ using System.Text.Json;
 using SeaPowerAi.Adapter.Core;
 
 // Bake the pure production functions at build time. No copy of the lens/pivot curves in JS.
-var moves="wide wake bow tracking trail orbit push waterline pair ship-formation ship-line flight-quarter refuel-quarter refuel-aft sub-silhouette sub-launch sub-bow sub-stern sub-quarter backlit wreck pass launch-wide launch-quarter launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort wingman weapon-chase weapon-chase-tele weapon-chase-reveal torpedo-chase torpedo-profile weapon-pass departure-right departure-quarter approach-left landing-deck air-portrait air-release air-landing air-evasion air-mount-under air-mount-aft air-profile air-launch-wide air-wide air-maneuver air-mount-cockpit aftermath".Split(' ');
+var moves="wide wake bow tracking trail orbit push waterline pair ship-formation ship-line flight-quarter refuel-quarter refuel-aft sub-silhouette sub-launch sub-bow sub-stern sub-quarter backlit wreck pass launch-wide launch-quarter launch-close firing-quarter release-oblique bomb-glide outcome-wide weapon-profile weapon-lookback helo-lift sail-by fly-by hull-close deck-rake overhead underside bow-escort carrier-bow carrier-stern wingman weapon-chase weapon-chase-tele weapon-chase-reveal weapon-ride torpedo-chase torpedo-profile weapon-pass departure-right departure-quarter approach-left landing-deck air-portrait air-release air-drop-release air-impact-target air-impact-flyby air-landing air-evasion air-mount-under air-mount-aft air-mount-tail-fwd air-profile air-launch-wide air-wide air-maneuver air-mount-cockpit aftermath".Split(' ');
 var tracking=moves.Where(CinemaFraming.IsFollowComposition);
 float[] Sample(Func<float,float> f)=>Enumerable.Range(0,151).Select(i=>MathF.Round(f(i*.2f),4)).ToArray();
 var lenses=moves.ToDictionary(m=>m,m=>Sample(CinemaFraming.Lens.For(m).At));
@@ -19,7 +19,7 @@ var launchDetails=moves.Where(CinemaFraming.IsLaunchDetail).ToDictionary(m=>m,m=
     bool quarter=m=="launch-quarter";var p=CinemaFraming.LaunchDetail(quarter,0,take);
     return new {p.Across,p.Ahead,p.Rise,headroom=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).Headroom),mix=Sample(t=>CinemaFraming.LaunchDetail(quarter,t,take).HullMix)};}).ToArray());
 var passes=new Dictionary<string,object>();
-var pans=moves.Where(m=>m is not ("aftermath" or "fly-by")).ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
+var pans=moves.Where(m=>m is not ("aftermath" or "fly-by" or "air-impact-flyby")).ToDictionary(m=>m,m=>Enumerable.Range(0,CinemaFraming.MotionVariants).Select(take=>
     new[]{1,-1}.Select(side=>Enumerable.Range(0,5*(m=="weapon-chase"?CinemaFraming.MotionPeriod:18)+1).Select(i=>{var p=CinemaFraming.ScreenPan(m,i*.2f,side,take);
         return new[]{MathF.Round(p.X,5),MathF.Round(p.Y,5),MathF.Round(p.Along,5),MathF.Round(p.Cant,4)};}).ToArray()).ToArray()).ToArray());
 foreach(bool air in new[]{false,true}){

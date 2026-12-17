@@ -58,11 +58,12 @@ internal sealed class CinemaEyeMotion
         rp.setGlobalPosition(eye,true);
     }
 
-    internal CinemaBrake Brake(GeoPosition eye,GeoPosition? stopShortOf=null){
+    internal CinemaBrake Brake(GeoPosition eye,GeoPosition? stopShortOf=null,float velocityScale=1f){
         if(eye.IsInvalid()||Time.unscaledTime-at>FreshSeconds)return default;
-        var speed=velocity.magnitude;
+        var v=velocity*velocityScale;
+        var speed=v.magnitude;
         if(!(speed>Utils.heightInMeterToUnity(.1f))||float.IsInfinity(speed))return default;
-        var from=eye.ToUnity();var direction=velocity/speed;
+        var from=eye.ToUnity();var direction=v/speed;
         var distance=Math.Min(Utils.heightInMeterToUnity(CinemaFraming.BrakeMaxMetres),speed*CinemaFraming.BrakeSeconds*.5f);
         if(stopShortOf is GeoPosition mark&&!mark.IsInvalid()){
             var toMark=mark.ToUnity()-from;var ahead=Vector3.Dot(toMark,direction);
@@ -75,7 +76,7 @@ internal sealed class CinemaEyeMotion
         if(!float.IsNaN(floor)&&!float.IsInfinity(floor)&&floor!=-10000f&&end.y<floor){
             if(from.y<=floor||direction.y>=0)return default;
             distance=Math.Min(distance,.85f*(floor-from.y)/direction.y);}
-        return new CinemaBrake(velocity,2*distance/speed);
+        return new CinemaBrake(v,2*distance/speed);
     }
 }
 

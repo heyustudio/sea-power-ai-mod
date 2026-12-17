@@ -5,6 +5,25 @@ type Seen=Move|'aftermath';
 export const departures=['departure-right','pass','air-mount-aft','departure-quarter'] as const;
 export const arrivals=['air-landing','pass','approach-left','fly-by'] as const;
 export const airLaunches=['air-profile','air-launch-wide','air-profile','air-release','air-maneuver'] as const;
+export function carrierAngle(recent:readonly Move[],seed:number,deck:boolean,dark:boolean,wallKnots:number|undefined):Move{
+  // Alternate deck-axis portraits with transverse views. Deck activity needs a view of the deck.
+  const last=recent[0];
+  if(!recent.length)return 'carrier-bow';
+  const choices:Move[]=['deck-rake','carrier-bow','carrier-stern'];
+  if(!dark)choices.push('overhead');
+  if(!deck){
+    choices.push('hull-close','bow-escort');
+    if(!dark&&wallKnots!==undefined&&wallKnots>=4){
+      choices.push('wake');if(wallKnots<=260)choices.push('sail-by');
+    }
+  }
+  const axial=(m:Move)=>m==='carrier-bow'||m==='carrier-stern'||m==='bow-escort'||m==='ship-line';
+  const score=(m:Move)=>{
+    const i=recent.indexOf(m);
+    return (i<0?0:10-i)+(axial(last)&&axial(m)?2:0)+motionSeed(seed,m)/4294967296;
+  };
+  return choices.reduce((best,m)=>score(m)<score(best)?m:best);
+}
 const roster:Record<Profile,Move[]>={surface:['hull-close','bow-escort','deck-rake','overhead','sail-by','bow'],air:['air-profile','fly-by','air-wide','air-portrait','overhead','wingman','underside'],helo:['air-profile','air-portrait'],sub:['sub-quarter','sub-bow','sub-stern','sub-silhouette','sail-by'],fixed:['orbit','push']};
 export function elevationFits(move:'overhead'|'underside',profile:Profile|undefined,heightM?:number){
   if(move==='overhead')return profile==='surface'||profile==='air';
@@ -49,7 +68,7 @@ export function framing(reason:FilmBeat,profile:Profile|undefined,wallKnots:numb
   else if((air||helo)&&reason==='launch'){
     const move=airLaunches[take%airLaunches.length];return helo&&move==='air-maneuver'?'air-release':move;
   }
-  else if(reason==='launch'&&ship)choices=partner?['launch-quarter','launch-close']:['bow','deck-rake','launch-wide'];
+  else if(reason==='launch'&&ship)choices=partner?['launch-quarter','launch-close','launch-wide']:['bow','deck-rake','launch-wide'];
   else if(reason==='launch'&&history[0]==='launch-wide')choices=air?['overhead','launch-wide']:['wide'];
   else if(reason==='deck'&&ship)choices=['deck-rake','wide'];
   else if(reason==='buoy'||reason==='takeoff'){

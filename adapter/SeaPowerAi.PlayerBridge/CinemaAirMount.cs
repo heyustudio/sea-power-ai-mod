@@ -37,7 +37,7 @@ internal sealed class CinemaAirMount
                 }else if(move=="air-mount-under"){
                     float maxY=bottom-CinemaFraming.NearClipVerticalClearance(nearClip,fov,pose.Pitch,false);
                     if(maxY<baseY)baseY=maxY;
-                }else if(move=="air-mount-cockpit"){
+                }else if(move=="air-mount-cockpit"||move=="air-mount-tail-fwd"){
                     float minY=spineTop+CinemaFraming.NearClipVerticalClearance(nearClip,fov,pose.Pitch,true);
                     if(minY>baseY)baseY=minY;
                 }
@@ -47,7 +47,7 @@ internal sealed class CinemaAirMount
             for(int offset=0;offset<attempts;offset++){
                 point=move switch{
                     "air-mount-under"=>new Vector3(baseX,baseY-length*offset*.055f,baseZ),
-                    "air-mount-cockpit" or "air-mount-aft"=>new Vector3(baseX,baseY+length*offset*.05f,baseZ),
+                    "air-mount-cockpit" or "air-mount-aft" or "air-mount-tail-fwd"=>new Vector3(baseX,baseY+length*offset*.05f,baseZ),
                     _=>new Vector3(baseX+Mathf.Sign(pose.X)*length*offset*.08f,baseY,baseZ)};
                 if(!Clear(actor,centered))continue;
                 nextClearance=0;return true;
