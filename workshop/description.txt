@@ -1,11 +1,54 @@
-Sea Power Commander — Windows x64
+Command your fleet with words, face LLM-powered enemy AI, watch the actions unfold like a movie, and review replays on a map.
 
-Let an AI command either side, watch the cinematic camera, or keep a recording of your mission. The required mod loader is Keel. If this is your first Keel mod, follow the one-time setup on Keel’s Workshop page. Enable Keel and Commander in the Mods menu, then restart Sea Power. No separate companion installer or system Node installation is needed.
+[quote][b]Requires the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459]R.A.T.S. Keel Mod Loader[/url][/b]. For LLM AI features, you need to [b]provide your own API key[/b] or sign in to your provider. This mod is local only and won't collect any data.[/quote]
 
-Open Commander on the main menu. Connect a provider in-game to create your first AI profile; provider sign-in opens in your browser. Turn on Enable Commander from the main menu, at briefing or in the pause menu. Select Player AI, Opponent AI, Cinematic camera and Save snapshots independently. Your settings are saved automatically. The native Play button starts the mission. Use the pause menu to change controls or open the replay library. Leave Enable Commander off to play without capture.
+[h1]Features[/h1]
 
-This item includes a local Node.js host. Opening settings or replays starts it; its browser interface listens on this computer only. It stops with the game. AI sends side-specific game reports and your instructions to your selected model provider, which may charge for use. A compatible local endpoint is also supported. No account is needed for camera or replay. Snapshots off retains the commander transcript when the mission finishes. Tacview recording is controlled separately by Sea Power.
+[b]Tactical AI Commanders[/b]
+[list]
+[*] [b]Command your fleet with words[/b] like "Plan a coordinated strike" and let AI plan and execute.
+[*] [b]LLM-powered enemy AI[/b] that responds to its sensor picture by reasoning, not scripting.
+[*] [b]Delegate your units to AI[/b] at any time, or watch AI vs. AI like a movie.
+[*] Customize with different models and instructions like aggressive, cautious, etc.
+[*] Works with major cloud AI providers (Bring your own keys from OpenAI, Claude, Gemini, GitHub Copilot, OpenRouter, DeepSeek, and more) as well as local LLMs (Ollama, LM Studio, llama.cpp).
+[/list]
 
-Supported game baseline: 0.9.3 / build 261116. Restart after Workshop updates. Disabling or unsubscribing leaves your local profiles and recordings in %LOCALAPPDATA%\Sea Power Commander.
+[b]Autonomous Cinematic Camera (No AI Account Needed)[/b]
+[list]
+[*] Automatically directs camera shots across cinematic moments such as launches, intercepts, missile runs, and impacts.
+[*] Toggle anytime with [b]F6[/b], covering your side or both sides (enable [i]See both sides[/i] and turn off [i]Hide Unidentified In 3D[/i] in Gameplay options).
+[/list]
 
-Unofficial community mod. NTDS Icons by Peter Ellis Jones (SIL OFL 1.1); Natural Earth public domain chart data. Additional credits and licenses accompany the package.
+[b]Tactical Replays (No AI Account Needed)[/b]
+[list]
+[*] Review completed missions on a tactical map with Player and Opponent fog-of-war views, and the built-in Tacview recordings.
+[*] Read commander message transcripts.
+[/list]
+
+[h1]Quick Start[/h1]
+[olist]
+[*] Subscribe to [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459]R.A.T.S. Keel Mod Loader[/url] and [b]Sea Power Commander[/b], and complete Keel's one-time setup from its Workshop page if this is your first Keel mod.
+[*] Enable [b]Keel[/b] and [b]Sea Power Commander[/b] in [b]Mods[/b] menu and restart the game.
+[*] Switch on [b]Enable Commander[/b] in the panel in the top-right of main menu.
+[*] You can enable [b]Cinematic Camera[/b] or [b]Record tactical replay[/b], no AI required.
+[*] For [b]Player[/b] or [b]Opponent[/b] AI, click [b]Connect a provider…[/b] to sign in, enter an API key, or point to an OpenAI-compatible endpoint, then turn on the side(s) you want.
+[/olist]
+
+[h1]In-Game Controls[/h1]
+[list]
+[*] [b]F6:[/b] Toggle Cinematic Camera.
+[*] [b]Unit menu → Delegate to AI:[/b] Hand units to AI or take back control anytime.
+[*] [b]Event Log → Commanders:[/b] Read commander traffic and send orders.
+[*] [b]Pause menu → Commander:[/b] Toggle commander AI on/off, open live map or replays.
+[/list]
+
+[h1]How Does It Work[/h1]
+Each AI side runs a Theater commander (overall planning agent) that delegates execution to task commanders (subagents). Sea Power itself still handles all sensors, kinematics, hits, and scoring. Commanders only see their own side's reports and contacts.
+
+[h1]Notes[/h1]
+[list]
+[*] [b]Cloud LLM token cost:[/b] Around [b]$2/hr[/b] for GPT-6 Luna (medium) in intensive scenarios for one side. Recommend trying a low-cost model first.
+[*] [b]Mod compatibility:[/b] Compatible with most mods, as Commander doesn't change the game mechanics. (Turn [b]Cinematic Camera[/b] off when playing with [url=https://steamcommunity.com/workshop/filedetails/?id=3835744670]Pilothouse[/url]).
+[*] [b]Privacy & data:[/b] Nothing leaves your computer unless you connect an AI provider, which receives only that game's reports and your instructions (providers may bill for usage). Settings and replays are in [i]%LOCALAPPDATA%\Sea Power Commander[/i].
+[*] [b]Acknowledgements:[/b] NTDS Icons by Peter Ellis Jones (SIL OFL 1.1); Natural Earth public domain chart data. Trailer music by Alex Besss via Pixabay. Additional third-party notices are included in the package.
+[/list]
