@@ -291,7 +291,7 @@ internal sealed class CinemaCamera
         if(lockShot&&OptionsManager.Instance.CameraShakeEnabled){var shake=CinemaFraming.LockBuffet(move,t);offset.X+=shake.X;offset.Y+=shake.Y;}
         var limit=CinemaFraming.CantLimit(move);offset.Cant=Mathf.Clamp(offset.Cant*keys.Cant,-limit,limit);
         // A screen-space pan alone needs neither the native pivot nor the subject's orientation.
-        if(offset.Along==0&&cutFocus.Equals(Vector3.zero)){pan.Set(offset);return;}
+        if(offset.Along==0&&cutFocus.Equals(Vector3.zero)){pan.Set(offset,dropRelease:move=="air-drop-release");return;}
         var rangeToSubject=Vector3.Distance(actor.getUnityPosition()+Vector3.up*actor.getCameraPivotHeight(),cam.getCameraUnityPosition());
         var forwardOverRange=Vector3.zero;
         if(offset.Along!=0){
@@ -299,7 +299,7 @@ internal sealed class CinemaCamera
             forwardOverRange=forward*(panLength/Mathf.Max(.001f,rangeToSubject));
         }
         var pairFocus=move=="torpedo-chase"?cutFocus:move=="air-evasion"?cutFocus*CinemaFraming.EvasionLead(t):cutFocus/Mathf.Max(.00001f,rangeToSubject);
-        pan.Set(offset,forwardOverRange*offset.Along+pairFocus);
+        pan.Set(offset,forwardOverRange*offset.Along+pairFocus,move=="air-drop-release");
     }
     private (float X,float Y,float Along,float Cant) PanAt(float t){
         if(move=="wide"&&subject is Submarine)return default;
@@ -527,7 +527,9 @@ internal sealed class CinemaCamera
             if(filmRound&&(actor is not WeaponBase contactWeapon||!CanFilmRound(contactWeapon,shot.Other)||recipe=="outcome-wide"&&!CinemaOutcomeCamera.StillNear(contactWeapon,source.CurrentSimulationRate)))return false;
         }
         if(actor==null||actor.IsDestroyed||actor.IsDespawned)return false;
-        if(targetTerminal&&actor is not (Aircraft or Helicopter))return false;
+        // The broadcast plot can place several flight members at the same fix. Verify the
+        // proposed anchor once, before selecting it, and never chase a later reassignment.
+        if(targetTerminal&&(actor is not (Aircraft or Helicopter)||!ReferenceEquals(incoming!.CurrentIntendedTargetObject,actor)))return false;
         if(terminal&&!targetTerminal&&(recipe=="torpedo-chase"?actor is not Torpedo:recipe is not ("weapon-chase" or "weapon-chase-reveal" or "weapon-ride")||actor is not Missile))return false;
         if(terminal&&recipe=="weapon-chase-reveal"&&actor is Missile missile&&!outcome.CanReveal(missile,broadcast))recipe="weapon-chase";
         if(targetTerminal&&incoming!=null&&recipe is "air-mount-aft" or "air-mount-tail-fwd"){
@@ -719,6 +721,7 @@ internal sealed class CinemaCamera
     }
     private bool PlantImpactFlyby(CameraManager cam,RenderPosition rp,ObjectBase actor,WeaponBase incoming,float closingLead){
         float knots=actor.getVelocityInKnots();double rate=source.CurrentSimulationRate;
+        if(rate>2)return false;
         if(float.IsNaN(closingLead)||closingLead<=0){
             float gapM=Utils.unityHeightToMeter(Vector3.Distance(incoming.getUnityPosition(),actor.getUnityPosition()));
             float approxClosing=(float)(Math.Abs(incoming.getVelocityInKnots())*.514444*Math.Max(1,rate));

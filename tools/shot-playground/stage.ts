@@ -199,8 +199,9 @@ export class Stage{
       focus.y=(target.height??0)+len*detail.LookHeight;focus.addScaledVector(forward(head),len*sampleCurve(detail.aim));
     }else if(move==='air-impact-flyby'){
       const h=anchor.heading??head,speed=Math.abs(startKnots)*rate;
-      const cutLead=flight?.plantedAt!==undefined?flight.plantedAt-start:frame.cut?.plantedAt!==undefined?frame.cut.plantedAt-start:3;
-      const lead=T.MathUtils.clamp(cutLead,1.5,4.5);
+      // Plant from the estimate at acquisition. The eventual crossing can happen elsewhere.
+      const cut=flight??frame.cut;
+      const lead=T.MathUtils.clamp(cut?.subject===anchor.id&&cut.time===start?cut.flybyLead??3:3,1.5,4.5);
       const ahead=T.MathUtils.clamp((speed/3600)*lead,.08,.85);
       const across=T.MathUtils.clamp(Math.max(105,len*5.2)/NM,.055,.095);
       const missileSide=cutOffset&&cutOffset.dot(forward(h+90))<0?-1:1;
@@ -289,7 +290,8 @@ export class Stage{
       if(move==='torpedo-chase'&&cutOffset)axis.addScaledVector(cutOffset.clone().normalize(),this.curve.torpedoLead);
       if(move==='air-evasion'&&cutOffset&&partner?.domain==='missile'&&this.curve.evasionLead)axis.addScaledVector(cutOffset.clone().normalize(),sampleCurve(this.curve.evasionLead));
       axis.applyQuaternion(this.camera.quaternion.clone().invert());const z=Math.max(.1,1-axis.z);
-      const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-.62*tan,.62*tan),-1);
+      const verticalLimit=(move==='air-drop-release'?.62:.34)*tan;
+      const ray=new T.Vector3(T.MathUtils.clamp(axis.x/z-2*sx*aspect*tan,-.48*aspect*tan,.48*aspect*tan),T.MathUtils.clamp(axis.y/z-2*sy*tan,-verticalLimit,verticalLimit),-1);
       if(fixedBearing){const rotation=new T.Matrix4().lookAt(new T.Vector3(),ray,this.camera.up);this.camera.quaternion.multiply(new T.Quaternion().setFromRotationMatrix(rotation));}
       else this.camera.lookAt(this.camera.position.clone().add(ray.applyQuaternion(this.camera.quaternion)));
       this.camera.rotateZ(-cant*rad);}

@@ -30,5 +30,5 @@ export function motionKeys(salt:number,id:number){
 }
 export type MotionKeys=ReturnType<typeof motionKeys>;
 export type Standby={subject:string;move:Move;reason:FilmBeat;score:number;narrative:string;action:string;secondary?:string;formation?:string[]};
-export type CinemaShot={id:number;subject:string;other?:string;secondary?:string;formation?:string[];move:Move;direction:number;reason:FilmBeat;focus?:boolean;motion?:MotionKeys;lossFix?:{lat:number;lon:number;heightM:number;label:string};narrative?:string;action?:string};
+export type CinemaShot={id:number;subject:string;other?:string;secondary?:string;formation?:string[];move:Move;direction:number;reason:FilmBeat;focus?:boolean;motion?:MotionKeys;flybyLead?:number;lossFix?:{lat:number;lon:number;heightM:number;label:string};narrative?:string;action?:string};
 export type CinemaDisplay=CinemaPreferences & {connected:boolean;subject:string};

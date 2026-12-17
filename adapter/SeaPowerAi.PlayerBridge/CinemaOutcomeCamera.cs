@@ -69,7 +69,7 @@ internal sealed class CinemaOutcomeCamera
         return gap;
     }
     private void Sample(Round r){float dt=clock-r.At;if(r.Sampled&&dt<.025f)return;
-        var partner=r.Weapon.CurrentIntendedTargetObject;var gap=Gap(r.Weapon,partner);
+        var partner=r.TargetWatch&&r==following?r.WatchedTarget:r.Weapon.CurrentIntendedTargetObject;var gap=Gap(r.Weapon,partner);
         bool continuous=r.Sampled&&ReferenceEquals(partner,r.Partner)&&dt<1;
         r.Closing=continuous&&!float.IsInfinity(r.Gap)&&!float.IsInfinity(gap)?(r.Gap-gap)/dt:0;
         float clear=float.NaN;
@@ -103,7 +103,7 @@ internal sealed class CinemaOutcomeCamera
                     Start(current,cam,true,false);
                 }else{
                     Sample(current);
-                    float gap=Gap(current.Weapon,watched);
+                    float gap=current.Gap;
                     if(!float.IsInfinity(gap)){
                         if(current.Closing>0)current.Closest=Math.Min(current.Closest,gap);
                         else if(CinemaOutcomeHold.Passed(gap,current.Closest))Start(current,cam,true,false);
@@ -146,15 +146,18 @@ internal sealed class CinemaOutcomeCamera
             if(!hold.Resolved){var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}hold.End();return;}
         if(following!=null&&ReferenceEquals(following.Weapon,w))Start(following,cam,true,!following.RideIn&&!following.TargetWatch);
     }
-    internal void LostAdmission(){if(planted!=null)hold.End();following=null;}
+    internal void LostAdmission(){if(planted!=null){planted.WatchedTarget=null;hold.End();}following=null;}
     private void Start(Round r,CameraManager cam,bool ended,bool keepView=true){
-        bool rendered=motion.Sampled;
-        var fix=r.TargetWatch&&r.WatchedTarget!=null&&!r.WatchedTarget.IsDespawned?r.WatchedTarget.getGeoPosition():r.Weapon.getGeoPosition();
+        bool rendered=motion.Sampled&&(keepView||r.RideIn||r.TargetWatch);
         var pos=rendered?motion.Fix:Utils.worldPositionFromUnityToLongLat(cam.getCameraUnityPosition(),Globals._currentCenterTile);
+        var anchor=r.TargetWatch?r.WatchedTarget:r.Weapon;
+        // Both objects can disappear in one render tick. Preserve the final view in that case.
+        bool gone=anchor==null||anchor.IsDespawned;
+        var fix=gone?pos:anchor!.getGeoPosition();
         if(fix.IsInvalid()||pos.IsInvalid())return;
         view=rendered?motion.Rotation:CameraManager.Main.transform.rotation;
         eye=pos;aim=fix;entryFov=rendered?motion.Fov:cam.CameraFOV;
-        continueEye=rendered&&(keepView||r.RideIn||r.TargetWatch);fixedView=keepView;
+        continueEye=rendered;fixedView=keepView||gone;
         // Steep diving/pop-up attacks can put the target near or below the bottom of the frozen frame.
         // Keep the world-fixed braking eye, but smoothly pan onto the single round into impact.
         if(keepView&&!ended&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned){

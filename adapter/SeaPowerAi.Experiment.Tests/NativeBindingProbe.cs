@@ -126,9 +126,8 @@ public static class NativeBindingProbe
             if(optionsManager.GetProperty("HideUnidentifiedIn3D",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.GetGetMethod()==null)
                 throw new MissingMemberException("OptionsManager","get_HideUnidentifiedIn3D");
             var ammoParams=game.GetType("SeaPower.AmmunitionParameters",true)!;
-            foreach(var fieldName in new[]{"_dropDuration","_inFlightEffectStartTime"})
-                if(ammoParams.GetField(fieldName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType!=typeof(float))
-                    throw new MissingFieldException("AmmunitionParameters",fieldName);
+            if(ammoParams.GetField("_dropDuration",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public)?.FieldType!=typeof(float))
+                throw new MissingFieldException("AmmunitionParameters","_dropDuration");
             phase="player_unit_control_menu_hooks";
             var objVm=game.GetType("SeapowerUI.ViewModels.ObjectBaseViewModel",true)!;
             if(objVm.GetMethod("GetContextMenuItems",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)

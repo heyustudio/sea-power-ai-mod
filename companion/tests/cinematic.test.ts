@@ -1365,6 +1365,23 @@ test('ship missile launches restore weapon-lookback and launch-wide rotation wit
   }
 });
 
+test('a second ship follow cannot bypass the lookback cooldown through the legacy insert draw',()=>{
+  let pairs=0;
+  for(let i=0;i<80;i++){
+    const s=frame(),e=new FilmEditor();s.session_id=`ship-repeat-${i}`;
+    e.applied(e.observe(s,0)!.id,0);
+    const follow=(t:number,id:string)=>{
+      const launch=e.detail('ship','missile-release',id,t)!;e.applied(launch.id,t,'launch-quarter');
+      s.own_weapons_in_flight=[{shot_id:id,launcher_id:'ship',weapon_domain:'missile',weapon_type:'ASM'}];
+      return e.observe(s,t+2.5);
+    };
+    const first=follow(5,'shot-11');if(first?.move!=='weapon-lookback')continue;
+    e.applied(first.id,7.5);
+    const second=follow(20,'shot-12');if(!second)continue;
+    assert.equal(second.move,'weapon-profile');pairs++;
+  }
+  assert.ok(pairs>0);
+});
 test('air-target terminal shots rotate across ride-in, target follow, close crossing, aspect-matched GoPro, and impact flyby',()=>{
   const blue=(seq:number,sim:number,weapons:any[],contacts:any[])=>({
     session_id:'air-impacts',scene_generation:1,snapshot_sequence:seq,simulation_s:sim,simulation_rate:1,
@@ -1409,4 +1426,10 @@ test('air-target terminal shots rotate across ride-in, target follow, close cros
   const holdTarget=tailEditor.detail('shot-950','terminal-ready','actor-1',12)!;
   assert.deepEqual([holdTarget.subject,holdTarget.secondary,holdTarget.move],['opp:actor-9','shot-950','air-mount-aft'],
     'an already-on-air warning target holds into impact with tail-aspect air-mount-aft GoPro instead of cutting away');
+  const stale=new FilmEditor();
+  stale.applied(stale.observe(blue(1,0,[],[airTrack()]),0,undefined,red(1,0,90))!.id,0);
+  stale.observe(blue(2,10,[wTail],[airTrack()]),10,undefined,red(2,10,90));
+  const prior=stale.detail('opp:actor-9','pressure','shot-950',10.5)!;stale.applied(prior.id,10.5);
+  stale.observe(blue(3,11,[wTail],[]),11,undefined,red(3,11,90));
+  assert.equal(stale.detail('shot-950','terminal-ready','actor-1',12)?.subject,'shot-950','a lost plot association cannot pin the previous aircraft');
 });
