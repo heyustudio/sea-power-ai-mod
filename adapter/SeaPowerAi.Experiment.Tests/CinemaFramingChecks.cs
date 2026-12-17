@@ -144,6 +144,20 @@ internal static class CinemaFramingChecks
         foreach(var member in trio)Check(CinemaGroupFraming.StillFramed(member,groupShot.Eye,groupShot.Aim,CinemaGroupFraming.Style.Ships,16/9f),"Each selected hull stays inside the formation frame");
         var column=new[]{Ship(0,0,250),Ship(90,-2943),Ship(150,-5750)};
         Check(CinemaGroupFraming.TryFrame(column,3,CinemaGroupFraming.Style.ShipLine,16/9f,1,1,out var lineShot)&&lineShot.Count==2&&lineShot.Eye.Y<groupShot.Eye.Y&&lineShot.Eye.Z>0,"The long lens looks from the leader's end of an aligned column");
+        var convoy=new[]{Ship(0,0),Ship(-70,-2946)};
+        foreach(int side in new[]{-1,1})for(int take=0;take<4;take++){
+            Check(CinemaGroupFraming.TryFrame(convoy,2,CinemaGroupFraming.Style.ShipLine,16/9f,side,take,out var view)&&
+                view.Eye.Z>0&&view.Eye.Y>=8&&view.Eye.Z<4*convoy[0].Length,
+                "A long column keeps the lead bow close above the waterline");
+            foreach(var member in convoy)Check(CinemaGroupFraming.StillFramed(member,view.Eye,view.Aim,CinemaGroupFraming.Style.ShipLine,16/9f),"Column silhouettes fit at acquisition");
+            var nose=CinemaFraming.Tracking("carrier-bow",16,side,take);var stern=CinemaFraming.Tracking("carrier-stern",16,side,take);
+            Check(side*nose.Yaw>178&&side*stern.Yaw<25&&stern.Pitch>nose.Pitch&&nose.Pitch>0&&
+                CinemaFraming.UsesSubjectLength("carrier-bow")&&CinemaFraming.UsesSubjectLength("carrier-stern")&&
+                CinemaFraming.Lens.For("carrier-bow").At(16)<CinemaFraming.Lens.For("carrier-stern").At(16),
+                "Carrier portraits alternate a low head-on lens and a wider elevated aft quarter");
+        }
+        Check(CinemaGroupFraming.TryFrame(new[]{Ship(0,0),Ship(400,-1500)},2,CinemaGroupFraming.Style.Ships,16/9f,1,2,out var diagonal)&&
+            CinemaGroupFraming.Point.Distance(diagonal.Eye,default)<400,"A diagonal pair composes in depth instead of opposite corners");
         Check(!CinemaGroupFraming.TryFrame(new[]{Ship(0,0),Ship(8000,-9000)},2,CinemaGroupFraming.Style.Ships,16/9f,1,0,out _),"Do not widen to fit scattered ships that would turn into specks");
         CinemaGroupFraming.Hull Jet(float x,float y,float z)=>new CinemaGroupFraming.Hull(new CinemaGroupFraming.Point(x,y,z),0,17,true);
         var echelon=new[]{Jet(0,0,0),Jet(186,-5,-92),Jet(371,-10,-187)};
@@ -275,8 +289,9 @@ internal static class CinemaFramingChecks
         // Ship formations respect leader native Follow max zoom across all path takes (e.g. Nimitz + escort at 2.4 km).
         var carrierPair=new[]{Ship(0,0,333),Ship(540,2330,133)};
         Check(CinemaGroupFraming.TryFrame(carrierPair,2,CinemaGroupFraming.Style.Ships,16/9f,1,2,out var unbounded)&&
-            CinemaGroupFraming.Point.Distance(unbounded.Eye,carrierPair[0].Centre)>3600f,
-            "Unbounded far-side take exceeds the carrier's native Follow max range");
+            CinemaGroupFraming.Point.Distance(unbounded.Eye,carrierPair[0].Centre)<1000f&&
+            !CinemaGroupFraming.TryFrame(carrierPair,2,CinemaGroupFraming.Style.Ships,16/9f,1,2,out _,maxLeaderRange:300f),
+            "A carrier stays prominent even with unrestricted zoom, and rejects an unreachable eye");
         foreach(int take in new[]{0,1,2,3}){
             Check(CinemaGroupFraming.TryFrame(carrierPair,2,CinemaGroupFraming.Style.Ships,16/9f,1,take,out var bounded,maxLeaderRange:3600f)&&
                 CinemaGroupFraming.Point.Distance(bounded.Eye,carrierPair[0].Centre)<=3600.01f,
@@ -308,6 +323,32 @@ internal static class CinemaFramingChecks
             CinemaFraming.Tracking("sub-quarter",0,1,0).Pitch>15&&CinemaFraming.Tracking("sub-quarter",0,1,2).Pitch<0&&
             CinemaFraming.Lens.For("sub-quarter").At(0)>=50&&CinemaFraming.Lens.For("torpedo-profile").Stabilized,
             "Submarine angles span looming low bow, tight astern propeller, elevated/low full-hull quarters, and stabilized torpedo wake profile");
+        // Single-shot air drop-release opens smoothly from a tight pylon view to an elevated upper-third frame that holds drop-and-ignite stores.
+        var dropLens=CinemaFraming.Lens.For("air-drop-release");
+        Check(CinemaFraming.IsAirFollow("air-drop-release")&&CinemaFraming.UsesSubjectLength("air-drop-release")&&
+            dropLens.Stabilized&&dropLens.At(0)==34&&dropLens.At(3.5f)==50&&dropLens.At(12)==50,
+            "Air drop-release eases once from a tight 34-degree release lens to 50 degrees and holds stabilized");
+        for(int take=0;take<CinemaFraming.MotionVariants;take++){
+            var start=CinemaFraming.Tracking("air-drop-release",0,1,take);var settled=CinemaFraming.Tracking("air-drop-release",3.5f,1,take);
+            var panStart=CinemaFraming.ScreenPan("air-drop-release",0,1,take);var panEnd=CinemaFraming.ScreenPan("air-drop-release",3.5f,1,take);
+            double widthEnd=2*settled.Distance*Math.Tan(dropLens.At(3.5f)*Math.PI/360)*16/9;
+            Check(start.Pitch>=16&&settled.Pitch>=30&&settled.Pitch-start.Pitch<=15&&settled.Distance>start.Distance&&
+                panStart.Y>=.12f&&panEnd.Y>=.28f&&2*panEnd.Y<=.62f&&1/widthEnd>.15,
+                $"Air drop-release take {take} elevates and opens to frame dropping stores while keeping the aircraft readable");
+        }
+        // Air-target impact varieties: close air detach, ride-in, target quarter, forward tail GoPro, and planted wide impact flyby.
+        Check(CinemaOutcomeHold.AirNear(220,1200,.22f)&&!CinemaOutcomeHold.AirNear(400,1200,.22f)&&CinemaOutcomeHold.AirNear(85,200,.22f),
+            "Air-target missile crossings detach close (90-260 m) instead of a kilometre away");
+        Check(CinemaFraming.IsWeaponChase("weapon-ride")&&CinemaFraming.UsesSubjectLength("weapon-ride")&&CinemaFraming.Lens.For("weapon-ride").At(0)==34,
+            "Missile ride-in stays close and stabilized on the missile");
+        Check(CinemaFraming.IsAirFollow("air-impact-target")&&CinemaFraming.HoldsBearing("air-impact-target")&&CinemaFraming.Lens.For("air-impact-target").At(0)==42,
+            "Target-anchored impact view holds the initial threat corridor bearing on a stabilized 42-degree lens");
+        var tailFwd=CinemaFraming.AirMount("air-mount-tail-fwd",1,0);var tailFwdMirror=CinemaFraming.AirMount("air-mount-tail-fwd",-1,0);
+        Check(CinemaFraming.IsAirMount("air-mount-tail-fwd")&&tailFwd.Y>.38f&&tailFwd.Z<-.4f&&tailFwd.X==-tailFwdMirror.X&&tailFwd.Yaw==-tailFwdMirror.Yaw&&CinemaFraming.Lens.For("air-mount-tail-fwd").At(0)==78,
+            "Forward tail GoPro perches above the aft spine looking forward with a mirrored wide lens");
+        Check(CinemaFraming.ImpactFlyby(450,1,3.0f,1,out var impFly,17)&&impFly.Ahead>.2f&&impFly.Across>=.055f&&impFly.Across<=.095f&&
+            CinemaFraming.Lens.For("air-impact-flyby").At(0)==16&&!CinemaFraming.ImpactFlyby(450,1,6.0f,1,out _,17),
+            "Planted impact flyby uses a close abeam tripod inside the 1.4-4.8 s lead window");
         Console.WriteLine("Cinema framing checks passed: pass geometry and projected framing, bounded shake, lens pulls and subject-specific tracking (offline).");
     }
 }

@@ -11,8 +11,8 @@ internal sealed class CinemaOutcomeCamera
 {
     private sealed class Round {
         internal WeaponBase Weapon=null!;internal string Id="",Launcher="";
-        internal ObjectBase? Partner;internal float Gap=float.PositiveInfinity,At,Closing,Closest,GroundClearance=float.NaN,GroundClosing;
-        internal bool Offered,TerminalOffered,Sampled,Terminal;
+        internal ObjectBase? Partner,WatchedTarget;internal float Gap=float.PositiveInfinity,At,Closing,Closest,GroundClearance=float.NaN,GroundClosing;
+        internal bool Offered,TerminalOffered,Sampled,Terminal,RideIn,TargetWatch;
     }
     private readonly Round?[] slots=new Round?[64];private int next;
     private Round? following,planted;
@@ -34,7 +34,7 @@ internal sealed class CinemaOutcomeCamera
     private static bool IsAntiMissile(WeaponBase w,ObjectBase? partner)=>w is Missile&&partner is WeaponBase;
     internal void Released(WeaponBase w){for(int i=0;i<slots.Length;i++)if(slots[i]!=null&&ReferenceEquals(slots[i]!.Weapon,w)){
         if(slots[i]==following)following=null;if(slots[i]==planted)hold.End();slots[i]=null;}}
-    internal void Remember(WeaponBase w,string id,string launcher,bool onAir,bool terminal=false){
+    internal void Remember(WeaponBase w,string id,string launcher,bool onAir,bool terminal=false,bool rideIn=false,ObjectBase? watchedTarget=null){
         Round? r=null;foreach(var slot in slots)if(slot!=null&&ReferenceEquals(w,slot.Weapon)&&slot.Id==id){r=slot;break;}
         if(r==null){
             int free=-1,nonSurface=-1;
@@ -50,7 +50,7 @@ internal sealed class CinemaOutcomeCamera
             }
             r=new Round{Weapon=w,Id=id,Launcher=launcher};slots[pick]=r;next=(pick+1)%slots.Length;
         }
-        if(onAir){following=r;r.Terminal=terminal;r.Closest=float.PositiveInfinity;}
+        if(onAir){following=r;r.Terminal=terminal;r.RideIn=rideIn;r.TargetWatch=watchedTarget!=null;r.WatchedTarget=watchedTarget;r.Closest=float.PositiveInfinity;}
     }
     internal void Leave(){following=planted=null;hold.Clear();brake=default;needsPlant=false;continueEye=false;}
     internal void Reset(){Leave();Array.Clear(slots,0,slots.Length);next=0;nextReview=clock=0;}
@@ -83,23 +83,46 @@ internal sealed class CinemaOutcomeCamera
     private static bool Near(Round r,float lead)=>CinemaOutcomeHold.GroundCrossingWithin(r.Gap,r.GroundClearance,r.GroundClosing,lead)||(r.Weapon is Torpedo or Bomb
         ? CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,lead)
         : CinemaOutcomeHold.Near(r.Gap,r.Closing,lead));
+    internal float ClosingSeconds(WeaponBase weapon){
+        foreach(var r in slots)if(r!=null&&ReferenceEquals(r.Weapon,weapon)&&r.Sampled&&clock-r.At<=.5f&&r.Closing>1f&&!float.IsInfinity(r.Gap))
+            return r.Gap/r.Closing;
+        return float.NaN;
+    }
     internal bool CanReveal(Missile missile,bool broadcast=false){
         if(!CinemaNativeCues.Locked(missile,broadcast))return false;
         foreach(var r in slots)if(r!=null&&ReferenceEquals(r.Weapon,missile)&&r.Sampled&&clock-r.At<=.35f&&
             r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned&&ReferenceEquals(r.Partner,missile.CurrentIntendedTargetObject))
-            return CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,8)&&!CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,4.5f);
+            return CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,8)&&!CinemaOutcomeHold.ClosingWithin(r.Gap,r.Closing,3.2f);
         return false;
     }
     internal void Review(float dt,CameraManager cam,Action<string,string,string> cue){clock+=dt;
-        if(!hold.Active&&following is Round current&&Valid(current.Weapon)){
-            var prior=current.Partner;Sample(current);
-            // A visible miss can turn away without ever entering the planted camera's short window.
-            if(current.Terminal){
-                if(!ReferenceEquals(prior,current.Partner))current.Closest=float.PositiveInfinity;
-                if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
-                    if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
-                    else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true);}}
-            if(!hold.Active&&ReadyInWater(current.Weapon)&&Near(current,current.Weapon is Bomb?.35f:.8f))Start(current,cam,false);}
+        if(!hold.Active&&following is Round current){
+            if(current.TargetWatch){
+                var watched=current.WatchedTarget;
+                if(watched==null||watched.IsDestroyed||watched.IsDespawned||!Valid(current.Weapon)){
+                    Start(current,cam,true,false);
+                }else{
+                    Sample(current);
+                    float gap=Gap(current.Weapon,watched);
+                    if(!float.IsInfinity(gap)){
+                        if(current.Closing>0)current.Closest=Math.Min(current.Closest,gap);
+                        else if(CinemaOutcomeHold.Passed(gap,current.Closest))Start(current,cam,true,false);
+                    }
+                }
+            }else if(Valid(current.Weapon)){
+                var prior=current.Partner;Sample(current);
+                // A visible miss can turn away without ever entering the planted camera's short window.
+                if(current.Terminal){
+                    if(!ReferenceEquals(prior,current.Partner))current.Closest=float.PositiveInfinity;
+                    if(current.Partner!=null&&!current.Partner.IsDestroyed&&!current.Partner.IsDespawned&&!float.IsInfinity(current.Gap)){
+                        if(current.Closing>0)current.Closest=Math.Min(current.Closest,current.Gap);
+                        else if(CinemaOutcomeHold.Passed(current.Gap,current.Closest))Start(current,cam,true,!current.RideIn);}}
+                bool nearAir=current.Weapon is Missile&&current.Partner is (Aircraft or Helicopter)
+                    ? CinemaOutcomeHold.AirNear(current.Gap,current.Closing,.22f)
+                    : Near(current,current.Weapon is Bomb?.35f:.8f);
+                if(!hold.Active&&!current.RideIn&&ReadyInWater(current.Weapon)&&nearAir)Start(current,cam,false);
+            }
+        }
         if(clock<nextReview)return;nextReview=clock+.16f;
         bool hasInboundAsm=following!=null&&Valid(following.Weapon)&&following.Weapon is Missile&&IsAntiSurface(following.Weapon,following.Partner)||
             hold.Active&&planted!=null&&planted.Weapon is Missile&&IsAntiSurface(planted.Weapon,planted.Partner);
@@ -121,17 +144,17 @@ internal sealed class CinemaOutcomeCamera
     internal void Ending(WeaponBase w,CameraManager cam){
         if(planted!=null&&ReferenceEquals(planted.Weapon,w)){
             if(!hold.Resolved){var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}hold.End();return;}
-        if(following!=null&&ReferenceEquals(following.Weapon,w))Start(following,cam,true);
+        if(following!=null&&ReferenceEquals(following.Weapon,w))Start(following,cam,true,!following.RideIn&&!following.TargetWatch);
     }
     internal void LostAdmission(){if(planted!=null)hold.End();following=null;}
     private void Start(Round r,CameraManager cam,bool ended,bool keepView=true){
-        bool rendered=keepView&&motion.Sampled;
-        var fix=r.Weapon.getGeoPosition();
+        bool rendered=motion.Sampled;
+        var fix=r.TargetWatch&&r.WatchedTarget!=null&&!r.WatchedTarget.IsDespawned?r.WatchedTarget.getGeoPosition():r.Weapon.getGeoPosition();
         var pos=rendered?motion.Fix:Utils.worldPositionFromUnityToLongLat(cam.getCameraUnityPosition(),Globals._currentCenterTile);
         if(fix.IsInvalid()||pos.IsInvalid())return;
         view=rendered?motion.Rotation:CameraManager.Main.transform.rotation;
         eye=pos;aim=fix;entryFov=rendered?motion.Fov:cam.CameraFOV;
-        continueEye=rendered;fixedView=keepView;
+        continueEye=rendered&&(keepView||r.RideIn||r.TargetWatch);fixedView=keepView;
         // Steep diving/pop-up attacks can put the target near or below the bottom of the frozen frame.
         // Keep the world-fixed braking eye, but smoothly pan onto the single round into impact.
         if(keepView&&!ended&&r.Partner!=null&&!r.Partner.IsDestroyed&&!r.Partner.IsDespawned){
@@ -168,11 +191,13 @@ internal sealed class CinemaOutcomeCamera
     internal void Render(CameraManager cam,RenderPosition rp,CinemaLens lens,CinemaPan pan,float dt,Action<bool> report){
         if(!hold.Active||planted==null)return;
         if(needsPlant){
-            if(continueEye&&motion.Sampled){
+            if(continueEye&&motion.Sampled&&cam.CurrentMode!=CameraManager.Mode.Flyby){
                 GeoPosition? stopShortOf=null;
-                if(hold.Resolved)stopShortOf=aim;
-                else if(planted.Partner!=null&&!planted.Partner.IsDestroyed&&!planted.Partner.IsDespawned)stopShortOf=planted.Partner.getGeoPosition();
-                brake=motion.Brake(eye,stopShortOf);
+                if(!planted.RideIn){
+                    if(hold.Resolved)stopShortOf=aim;
+                    else if(planted.Partner!=null&&!planted.Partner.IsDestroyed&&!planted.Partner.IsDespawned)stopShortOf=planted.Partner.getGeoPosition();
+                }
+                brake=motion.Brake(eye,stopShortOf,planted.RideIn?.30f:1f);
                 if(brake.Active)Description=fixedView?"Free · easing into fixed view":"Free · easing into impact track";}
             rp.deselectObjectAndDetachCamera();CinemaEyeMotion.PlaceFree(cam,rp,eye);
             if(fixedView||continueEye)pan.BeginFixedView(cam,view);
@@ -180,9 +205,12 @@ internal sealed class CinemaOutcomeCamera
         brake.Advance(rp,dt);
         var w=planted.Weapon;float gap=planted.Gap;
         if(!hold.Resolved){if(Valid(w)){
-            gap=Gap(w,planted.Partner);
-            if(!fixedView){var fix=w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}
+            gap=Gap(w,planted.TargetWatch?planted.WatchedTarget:planted.Partner);
+            if(!fixedView){var fix=planted.TargetWatch&&planted.WatchedTarget!=null&&!planted.WatchedTarget.IsDespawned?planted.WatchedTarget.getGeoPosition():w.getGeoPosition();if(!fix.IsInvalid())aim=fix;}
         }else hold.End();}
+        else if(planted.TargetWatch&&planted.WatchedTarget!=null&&!planted.WatchedTarget.IsDespawned){
+            var fix=planted.WatchedTarget.getGeoPosition();if(!fix.IsInvalid())aim=fix;
+        }
         // A level continuing shot keeps its outgoing orientation. Diving attacks and separate
         // side returns pan smoothly from their world-fixed eye onto the single round.
         if(fixedView)pan.HoldView(view);

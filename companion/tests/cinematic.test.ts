@@ -175,6 +175,23 @@ test('surface openings prefer readable own formation members, or stay on the lea
     assert.deepEqual(shot.formation,layout==='compact'?['near','third']:layout==='dispersed'?undefined:['near']);
   }
 });
+test('carrier portraits remember the last four acquired views per ship across intervening cuts',()=>{
+  const s=frame(),e=new FilmEditor(),cv=s.own_units[0];
+  cv.speed_knots=22;cv.tactical_state={flight_deck:{deck_kind:'carrier'}};
+  s.own_units.push({...cv,actor_id:'second'});
+  const first=e.observe(s,0)!;assert.equal(first.move,'carrier-bow');e.applied(first.id,0);
+  const recent:string[]=[first.move];
+  for(let i=1;i<=12;i++){
+    const other=e.focus('second',i*50)!;if(i===1)assert.equal(other.move,'carrier-bow');e.applied(other.id,i*50);
+    const next=e.focus('ship',i*50+2)!;
+    assert.ok(!recent.slice(-4).includes(next.move),`unexpected repeat: ${recent} → ${next.move}`);
+    e.applied(next.id,i*50+2);recent.push(next.move);
+  }
+  assert.ok(recent.includes('carrier-stern'));
+  cv.tactical_state={...cv.tactical_state,formation_id:'fleet',is_leader:true,heading_deg:0};
+  s.own_units.push({kind:1,actor_id:'escort',position:{latitude_deg:.98,longitude_deg:2},tactical_state:{formation_id:'fleet'}});
+  assert.equal(new FilmEditor().observe(s,0)?.move,'ship-line');
+});
 test('flight-quarter selects co-moving wingmates on a roster beat without replacing urgent action',()=>{
   const s=frame(),e=new FilmEditor();s.session_id='flight-case-0';
   const jet=(actor_id:string,lon:number,heading_deg=90,group='flight')=>({actor_id,kind:3,speed_knots:320,position:{latitude_deg:1,longitude_deg:lon},tactical_state:{formation_id:group,heading_deg,height_m:2100}});
@@ -1278,4 +1295,118 @@ test('player-scope cinematic ignores opposing snapshot ticks instead of double-i
     await new Promise(r=>setImmediate(r));
     assert.equal(observes,1,'player snapshot still schedules observe()');
   }finally{await cinema.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('air-dropped missiles stay in a single air-drop-release shot through ignition and protect against early warnings',()=>{
+  const s=frame(),e=new FilmEditor();s.simulation_s=0;
+  s.own_units[1]={...s.own_units[1],speed_knots:440,tactical_state:{height_m:6000,heading_deg:90}};
+  e.applied(e.observe(s,0)!.id,0);
+  const paths:number[]=[];
+  for(let i=0;i<6;i++){
+    const now=5+i*20;s.simulation_s=now;e.collect(()=>e.observe(s,now));
+    const shot=e.detail('air','drop-missile-release',`shot-${800+i}`,now+.1)!;
+    assert.deepEqual([shot.subject,shot.reason,shot.move],['air','launch','air-drop-release']);
+    e.applied(shot.id,now+.1);paths.push(shot.motion!.path);
+    assert.equal(e.sceneDeadline,now+7.1,'air-drop-release holds for 7s');
+    // Stays in 1 shot on the aircraft rather than switching midway to weapon-follow.
+    s.own_weapons_in_flight=[{shot_id:`shot-${800+i}`,launcher_id:'air',weapon_domain:'missile',weapon_type:'ASM',position:{latitude_deg:1,longitude_deg:2},height_m:5950}];
+    assert.equal(e.observe(s,now+3.2),undefined,'does not switch midway onto the dropping missile');
+    // Protected against premature warning cuts through drop + ignition (5.2s), but allows warnings afterwards.
+    assert.equal(e.detail('ship','pressure','',now+3.5),undefined,'warning waits past drop-and-ignite window');
+    const warn=e.expire(now+5.35);
+    assert.equal(warn?.reason,'warning','warning can cut once ignition window finishes');
+    if(warn)e.applied(warn.id,now+5.35);
+    s.own_weapons_in_flight=[];
+  }
+  assert.ok(new Set(paths).size>=3,'drop releases cycle across distinct high-quarter angles');
+  // Legacy recordings without drop-missile-release cues still classify known drop-ASM weapon_launched events.
+  const legacy=new FilmEditor(),ls=frame();ls.simulation_s=0;
+  legacy.applied(legacy.observe(ls,0)!.id,0);
+  ls.simulation_s=5;ls.battlefield_events=[{sequence:1,simulation_s:5,kind:'weapon_launched',launcher_id:'air',shot_id:'shot-901',weapon_name:'AGM-84D'}];
+  const legShot=legacy.observe(ls,5)!;
+  assert.deepEqual([legShot.subject,legShot.reason,legShot.move],['air','launch','air-drop-release']);
+});
+
+test('ship missile launches restore weapon-lookback and launch-wide rotation without blocking terminal or close-in SAMs',()=>{
+  // 1. Ship missile launches include launch-wide alongside launch-quarter and launch-close.
+  assert.equal(framing('launch','surface',20,true,0,['launch-close','launch-quarter']),'launch-wide');
+  // 2. Confirmed ship missile launches rotate into weapon-lookback (even right after launch-close) and weapon-profile (7s) without blocking terminal.
+  const followMoves=new Set<string>();
+  let lookbackAfterClose=false;
+  for(let i=0;i<64;i++){
+    const s=frame(),e=new FilmEditor();s.session_id=`ship-lookback-${i}`;s.contacts=[contact()];
+    e.applied(e.observe(s,0)!.id,0);
+    const launch=e.detail('ship','missile-release','shot-701',10)!;
+    e.applied(launch.id,10);
+    s.own_weapons_in_flight=[{shot_id:'shot-701',launcher_id:'ship',weapon_domain:'missile',weapon_type:'ASM',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.8},height_m:50}];
+    assert.equal(e.observe(s,11.5),undefined,'holds ship launch before 2.2s follow window');
+    const follow=e.observe(s,12.5);
+    if(!follow)continue;
+    assert.deepEqual([follow.subject,follow.reason,follow.other],['shot-701','weapon-follow','ship']);
+    assert.ok(follow.move==='weapon-lookback'||follow.move==='weapon-profile');
+    followMoves.add(follow.move);
+    if(launch.move==='launch-close'&&follow.move==='weapon-lookback')lookbackAfterClose=true;
+    e.applied(follow.id,12.5);
+    assert.equal(e.sceneDeadline,12.5+(follow.move==='weapon-lookback'?5:7),'lookback holds 5s, weapon-profile holds 7s');
+    const terminal=e.detail('shot-701','terminal-ready','ship',40)!;
+    assert.deepEqual([terminal.subject,terminal.reason,terminal.move],['shot-701','weapon-terminal','weapon-chase']);
+  }
+  assert.deepEqual(followMoves,new Set(['weapon-lookback','weapon-profile']));
+  assert.ok(lookbackAfterClose,'launch-close no longer blocks weapon-lookback on the missile it just fired');
+  // 3. A short-range SAM closing within 12s skips weapon-follow and waits for weapon-terminal.
+  for(let i=0;i<16;i++){
+    const s=frame(),e=new FilmEditor();s.session_id=`short-sam-${i}`;s.contacts=[contact()];
+    e.applied(e.observe(s,0)!.id,0);
+    const w={shot_id:'shot-710',launcher_id:'ship',weapon_domain:'missile',weapon_type:'SAM',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.10},height_m:20};
+    const launch=e.detail('ship','missile-release',w.shot_id,4)!;e.applied(launch.id,4);
+    s.own_weapons_in_flight=[w];e.observe(s,5);
+    w.position.longitude_deg=3.09;assert.equal(e.observe(s,6),undefined);
+    w.position.longitude_deg=3.08;assert.equal(e.observe(s,7),undefined,'closing within 12s skips weapon-follow');
+  }
+});
+
+test('air-target terminal shots rotate across ride-in, target follow, close crossing, aspect-matched GoPro, and impact flyby',()=>{
+  const blue=(seq:number,sim:number,weapons:any[],contacts:any[])=>({
+    session_id:'air-impacts',scene_generation:1,snapshot_sequence:seq,simulation_s:sim,simulation_rate:1,
+    own_units:[{actor_id:'actor-1',kind:3,speed_knots:520,position:{latitude_deg:1,longitude_deg:2},tactical_state:{height_m:8000,heading_deg:90}}],
+    contacts,own_weapons_in_flight:weapons,battlefield_events:[]
+  });
+  const red=(seq:number,sim:number,heading:number,lat=1,lon=2.12)=>({
+    session_id:'air-impacts',scene_generation:1,snapshot_sequence:seq,simulation_s:sim,simulation_rate:1,
+    own_units:[{actor_id:'actor-9',kind:3,speed_knots:500,position:{latitude_deg:lat,longitude_deg:lon},tactical_state:{height_m:8000,heading_deg:heading}}],
+    contacts:[],own_weapons_in_flight:[],battlefield_events:[]
+  });
+  const airTrack=(lon=2.12)=>({track_id:'track-air',affiliation:3,location_kind:1,position_estimate:{latitude_deg:1,longitude_deg:lon},
+    details:{identification:3,track_state:1,reported_type:'aircraft',reported_height_ft:26000}});
+  const e=new FilmEditor();
+  e.applied(e.observe(blue(1,0,[],[airTrack()]),0,undefined,red(1,0,270))!.id,0);
+  const moves:string[]=[];
+  // Cycle 5 consecutive broadcast air-target terminals (head-on target heading 270 facing incoming missile from west).
+  for(let i=0;i<5;i++){
+    const now=10+i*40,sid=`shot-${910+i}`;
+    const w={shot_id:sid,launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'AR AAM',target_track_id:'track-air',position:{latitude_deg:1,longitude_deg:2.08},height_m:8000};
+    e.observe(blue(2+i*2,now,[w],[airTrack()]),now,undefined,red(2+i*2,now,270));
+    const term=e.detail(sid,'terminal-ready','actor-1',now+1)!;
+    assert.equal(term.reason,'weapon-terminal');
+    moves.push(term.move);
+    if(term.move==='air-impact-target'||term.move==='air-mount-tail-fwd'||term.move==='air-impact-flyby'){
+      assert.deepEqual([term.subject,term.secondary],['opp:actor-9',sid],'target-anchored terminal pins the target aircraft with the missile as secondary');
+    }else assert.equal(term.subject,sid);
+    e.applied(term.id,now+1);
+    e.witness(term.id,term.subject,now+4,false);
+    e.witness(term.id,term.subject,now+7.5,true);
+    // Repeated terminal-ready for the same covered missile must not re-fire even when subject was the target aircraft.
+    assert.equal(e.detail(sid,'terminal-ready','actor-1',now+8),undefined);
+  }
+  assert.deepEqual(moves,['weapon-ride','air-impact-target','weapon-chase','air-mount-tail-fwd','air-impact-flyby']);
+  // Tail-chase aspect (target heading 90 flying away from west missile) selects dorsal air-mount-aft GoPro and holds an on-air warning target.
+  const tailEditor=new FilmEditor();
+  tailEditor.applied(tailEditor.observe(blue(1,0,[],[airTrack()]),0,undefined,red(1,0,90))!.id,0);
+  const wTail={shot_id:'shot-950',launcher_id:'actor-1',weapon_domain:'missile',weapon_type:'IR AAM',target_track_id:'track-air',position:{latitude_deg:1,longitude_deg:2.08},height_m:8000};
+  tailEditor.observe(blue(2,10,[wTail],[airTrack()]),10,undefined,red(2,10,90));
+  const warn=tailEditor.detail('opp:actor-9','pressure','shot-950',10.5)!;
+  assert.equal(warn.subject,'opp:actor-9');tailEditor.applied(warn.id,10.5);
+  const holdTarget=tailEditor.detail('shot-950','terminal-ready','actor-1',12)!;
+  assert.deepEqual([holdTarget.subject,holdTarget.secondary,holdTarget.move],['opp:actor-9','shot-950','air-mount-aft'],
+    'an already-on-air warning target holds into impact with tail-aspect air-mount-aft GoPro instead of cutting away');
 });

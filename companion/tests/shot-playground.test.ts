@@ -22,6 +22,22 @@ test('formation framing keeps three compact hulls, compresses a column, and reje
   assert.equal(low.count,2);assert.ok(low.eye.y<high.eye.y);assert.ok(low.eye.z<0);
   assert.equal(groupStation([trio[0],hull(8000,9000)],'ships',18,16/9,1,0),undefined);
 });
+test('ship views keep a large foreground bow and avoid separating a diagonal pair across the frame',()=>{
+  const hull=(x:number,z:number)=>({centre:new Vector3(x,0,z),heading:0,length:126});
+  for(const side of [1,-1])for(const style of ['line','ships'] as const){
+    const line=style==='line',fov=line?6:18;
+    const pair=[hull(0,0),line?hull(-70,2946):hull(400,1500)];
+    const view=groupStation(pair,style,fov,16/9,side,2)!;
+    const camera=new PerspectiveCamera(fov,16/9,1,10000);
+    camera.position.copy(view.eye);camera.lookAt(view.aim);camera.updateMatrixWorld();
+    const [lead,escort]=pair.map(h=>h.centre.clone().project(camera));
+    if(line){
+      const mast=new Vector3(0,25,0).project(camera);
+      assert.ok((mast.y-lead.y)/2>.55&&mast.y<1&&lead.y> -1);
+      assert.ok((lead.x-escort.x)*side>0,'escort appears beside the bow');
+    }else assert.ok(Math.hypot(lead.x-escort.x,lead.y-escort.y)/2<.65);
+  }
+});
 test('flight-quarter fits a three-jet echelon from the leader end and rejects unrecognizable aircraft',()=>{
   const jet=(x:number,y:number,z:number)=>({centre:new Vector3(x,y,z),heading:0,length:17,air:true});
   const echelon=[jet(0,0,0),jet(186,-5,92),jet(371,-10,187)];

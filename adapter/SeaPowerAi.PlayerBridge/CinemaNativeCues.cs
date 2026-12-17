@@ -80,6 +80,7 @@ internal sealed class CinemaNativeCues
         if(ammo._type is Ammunition.Type.Bomb or Ammunition.Type.Cluster)return "bomb";
         return w is Missile?"missile":null;
     }
+    internal static bool IsDropMissile(WeaponBase w)=>w is Missile&&w._ap is {} ammo&&(ammo._dropDuration>=.8f||ammo._dropDuration>.2f&&ammo._inFlightEffectStartTime>=1.5f);
     private static void HullDestroyed(ObjectBase __instance,bool __0){try{if(__0&&__instance is Vessel v&&!v.IsDestroyed)Here()?.camera.HullEvent(v,"hull-loss");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private static void HullSinking(ObjectBase ____baseObject,bool ____isSinking){try{if(!____isSinking&&____baseObject is Vessel v)Here()?.camera.HullEvent(v,"sinking");}catch(Exception e) when(!(e is OutOfMemoryException)) {}}
     private string? Owned(object? candidate)=>candidate is ObjectBase o&&o!=null?camera.ResolveActorId(o):null;
@@ -121,7 +122,10 @@ internal sealed class CinemaNativeCues
     private string? Filmable(ObjectBase o)=>o==null?null:Owned(o)??source.CinemaTrackId(o.GetMapVehicle(Globals._playerTaskforce));
     private static void WeaponReleased(object __1){try{if(Here() is not {} p||__1 is not WeaponBase w||w==null||!launched(w)||w._launchPlatform is not ObjectBase platform||platform==null)return;
         bool admitted=p.camera.AdmittedTaskforce(platform._taskforce);
-        if(w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce!=platform._taskforce&&p.Owned(victim) is string receiver)p.camera.Detail("pressure",receiver);
+        if(w.CurrentIntendedTargetObject is ObjectBase victim&&victim._taskforce!=platform._taskforce&&p.Owned(victim) is string receiver){
+            float rangeM=Utils.unityHeightToMeter(Vector3.Distance(platform.getUnityPosition(),victim.getUnityPosition()));
+            if(rangeM<=(victim is Aircraft or Helicopter?15000f:12000f))p.camera.Detail("pressure",receiver);
+        }
         if(p.Filmable(platform) is not string id)return;
         if(Store(w) is string kind){var release=p.camera.RecordDeparture(w,platform,id,kind);
             if(!admitted&&p.awaitingPlot.Count<32)p.awaitingPlot.Add((w,release,id,Time.unscaledTime));}

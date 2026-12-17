@@ -5,7 +5,7 @@ import {ContactMotionHistory,estimatedContactMotions} from '../../companion/shar
 import {filmStore,holdThroughCrossing,type CinemaShot,type Standby} from '../../companion/shared/cinematic.ts';
 import type {Domain} from '../../companion/shared/ntds.ts';
 
-export type Actor={id:string;label:string;domain:Domain|'bomb';estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number};
+export type Actor={id:string;label:string;domain:Domain|'bomb';estimated:boolean;lat:number;lon:number;height?:number;heading?:number;knots?:number;climb?:number;carrier?:boolean};
 export type Frame={time:number;sim:number;rate:number;actors:Actor[]};
 type Impact={at:number;fromTime:number;from:Actor;point:Actor;target:Actor};
 type DropStart={from:Actor;first:Actor;at:number};
@@ -77,11 +77,12 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
     if(previous?.rate)advance(time);
     const eligible=new Set(s.contacts.filter((c:Row)=>c.affiliation===3&&c.details?.identification===3&&c.details?.track_state===1).map((c:Row)=>c.track_id));
     const destroyed=new Set(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state==='destroyed').map((u:Row)=>u.actor_id));
+    const carriers=new Set(s.own_units.filter((u:Row)=>u.kind===1&&u.tactical_state?.flight_deck?.deck_kind==='carrier').map((u:Row)=>u.actor_id));
     const actors:Actor[]=[];const bombs=new Set((s.own_weapons_in_flight??[]).filter((w:Row)=>filmStore(w.weapon_domain,w.weapon_type)==='bomb').map((w:Row)=>w.shot_id));
     motionHistory.observe(s);const motions=estimatedContactMotions(motionHistory,s);
     for(const p of snapshotPlot(s,motions)){
       if(!p.position||Math.abs(p.position[0])>180||Math.abs(p.position[1])>90||destroyed.has(p.id)||p.kind==='Contact'&&!eligible.has(p.id))continue;
-      const h=finite(p.details?.heightFt);actors.push({id:p.id,label:p.label,domain:bombs.has(p.id)?'bomb':p.domain,estimated:p.kind==='Contact',lat:p.position[1],lon:p.position[0],
+      const h=finite(p.details?.heightFt);actors.push({id:p.id,label:p.label,domain:bombs.has(p.id)?'bomb':p.domain,estimated:p.kind==='Contact',lat:p.position[1],lon:p.position[0],...(carriers.has(p.id)?{carrier:true}:{}),
         height:h===undefined?undefined:h*.3048,heading:finite(p.heading)??finite(p.details?.courseDeg),knots:finite(p.details?.speedKnots)});
     }
     const frame={actors,time,sim:s.simulation_s,rate};if(scene.frames.at(-1)?.time===time)scene.frames.pop();scene.frames.push(frame);
@@ -93,7 +94,10 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
       // not mean the bomb has ended, and no position means there is no hold to show.
       if(time-crossing.time>1.5){approach=undefined;record(editor.lostWeapon(crossing.id,crossing.subject,Math.max(time,clock)),Math.max(time,clock));}
     }else if(crossing&&crossing.settledAt===undefined){const cut=crossing,a=actors.find(a=>a.id===cut.subject);
-      const w=(s.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===cut.subject);
+      const targetAnchored=cut.reason==='weapon-terminal'&&!!cut.secondary&&!cut.subject.startsWith('shot-')&&(cut.secondary.startsWith('shot-')||cut.move==='air-impact-target'||cut.move==='air-impact-flyby'||cut.move==='air-mount-aft'||cut.move==='air-mount-tail-fwd');
+      const weaponId=targetAnchored?cut.secondary!:cut.subject;
+      const wa=actors.find(x=>x.id===weaponId);
+      const w=(s.own_weapons_in_flight??[]).find((w:Row)=>w.shot_id===weaponId);
       if(cut.reason==='bomb-drop'&&a&&!cut.lastFix){
         if(actors.some(a=>a.id===w?.target_track_id))cut.secondary=w.target_track_id;
         if(cut.other&&time>cut.time&&time-cut.time<=1.5){
@@ -101,24 +105,26 @@ export async function loadReel(lines:AsyncIterable<string>,limit=Infinity):Promi
           if(plane)cut.dropStart={at:time,from:{...a,lat:plane.lat,lon:plane.lon,height:plane.height??a.height,heading:plane.heading??a.heading},first:a};}}
       if(a)cut.lastFix=a;
       const contact=w?.target_track_id&&s.contacts.find((c:Row)=>c.track_id===w.target_track_id&&c.details?.track_state===1);
-       const gap=w?reportedWeaponGap(w,contact||undefined):Infinity;let passed=false,near=false;
+      const gap=w?reportedWeaponGap(w,contact||undefined):Infinity;let passed=false,near=false;
       if(approach&&approach.target!==w?.target_track_id){approach.target=w?.target_track_id;approach.bestGap=approach.gap=Infinity;}
       const sample=witness??approach;
       if(sample&&Number.isFinite(gap)){
         passed=gap>sample.bestGap+Math.max(8,sample.bestGap*.16);
         sample.bestGap=Math.min(sample.bestGap,gap);
         if(approach){const closing=delta>0?(approach.gap-gap)/delta:0;
-          const window=cut.reason==='bomb-drop'?.35*closing:cut.move==='torpedo-chase'?.8*closing:Math.min(2500,Math.max(100,.8*closing));
-          near=Number.isFinite(closing)&&closing>0&&gap<=window;approach.gap=gap;}}
+          const rideAllWay=targetAnchored||cut.move==='weapon-ride';
+          const airTarget=contact?.details?.reported_type==='aircraft'||contact?.details?.reported_type==='helicopter';
+          const window=rideAllWay?0:cut.reason==='bomb-drop'?.35*closing:cut.move==='torpedo-chase'?.8*closing:airTarget?Math.min(260,Math.max(90,.22*closing)):Math.min(2500,Math.max(100,.8*closing));
+          near=!rideAllWay&&Number.isFinite(closing)&&closing>0&&gap<=window;approach.gap=gap;}}
       const ended=(s.battlefield_events??[]).find((e:Row)=>e.sequence>sequence&&e.shot_id===cut.action&&['weapon_hit','own_weapon_intercepted'].includes(e.kind));
       const endingSim=finite(ended?.simulation_s);
       const endingTime=endingSim===undefined?time:Math.max(cut.time,time-Math.max(0,s.simulation_s-endingSim)/Math.max(1,previous?.rate||rate));
-      const settled=!a||passed&&cut.reason!=='bomb-drop'||!!ended;
+      const settled=!a||(targetAnchored&&!wa)||passed&&cut.reason!=='bomb-drop'||!!ended;
       if(approach&&(near||settled)){
         cut.plantedAt=endingTime;
         witness={cut,due:time+2.8,bestGap:approach.bestGap};approach=undefined;editor.witness(cut.id,cut.subject,Math.max(time,clock),false);}
       if(witness&&settled){
-        if(ended?.kind==='weapon_hit'&&previous)cut.impact=hitPreview(cut,ended,previous,endingTime);
+        if(!targetAnchored&&ended?.kind==='weapon_hit'&&previous)cut.impact=hitPreview(cut,ended,previous,endingTime);
         cut.settledAt=Math.max(cut.plantedAt??cut.time,endingTime);witness.due=Math.max(cut.settledAt+3.2,Math.max(time,clock)+.001);}}
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=sequence)continue;sequence=e.sequence;
       if(typeof e.kind!=='string'||(e.simulation_s??s.simulation_s)<scene.frames[0].sim)continue;

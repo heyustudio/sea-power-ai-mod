@@ -52,7 +52,7 @@ internal sealed class CinemaPan
                 var aim=worldAimOverRange.Equals(Vector3.zero)?Vector3.zero:tr.InverseTransformDirection(worldAimOverRange);
                 float z=Mathf.Max(.1f,1+aim.z);
                 float x=Mathf.Clamp(aim.x/z-2*offset.X*aspect*tangent,-.48f*aspect*tangent,.48f*aspect*tangent);
-                float y=Mathf.Clamp(aim.y/z-2*offset.Y*tangent,-.34f*tangent,.34f*tangent);
+                float y=Mathf.Clamp(aim.y/z-2*offset.Y*tangent,-.62f*tangent,.62f*tangent);
                 tr.localRotation=tr.localRotation*Quaternion.LookRotation(new Vector3(x,y,1),Vector3.up)*Quaternion.AngleAxis(offset.Cant,Vector3.forward);}
             written=tr.localRotation;writing=c;}
         if(sample&&c==world){sample=false;var p=c.WorldToViewportPoint(centre);
