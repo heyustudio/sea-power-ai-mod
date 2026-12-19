@@ -134,7 +134,7 @@ def publish(root, mode, notes, update_listing=False):
         commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
         dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
         release = run / 'SeaPowerCommander'
-        stage(release, root / 'cache' / (NODE + '.zip'), game, game / 'BepInEx/core')
+        stage(release, root / 'cache' / (NODE + '.zip'), game, game / 'BepInEx/core', include_preview=update_listing)
         request = dict(mode=mode, item=ITEM, notes=notes, commit=commit, dirty=dirty, **inventory(release))
         if update_listing:
             request['description'] = (ROOT / 'workshop/description.txt').read_text(encoding='utf-8').strip()
@@ -161,7 +161,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--dry-run', action='store_true', help='Stage and verify ownership and listing, without submitting (default).')
-    modes.add_argument('--submit', action='store_true', help='Upload the freshly staged release to the existing friends-only item.')
+    modes.add_argument('--submit', action='store_true', help='Upload the build and change notes to the existing friends-only item. '
+                       'The description and cover stay unchanged by default.')
     parser.add_argument('--notes', default='', help='Change notes for this update.')
     parser.add_argument('--update-listing', action='store_true', help='Also replace the listing description and main preview from this checkout.')
     args = parser.parse_args()
