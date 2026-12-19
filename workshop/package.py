@@ -14,7 +14,7 @@ NODE = 'node-v24.22.3-win-x64'
 NODE_ZIP_SHA256 = 'e612af99f626ab415ea225af6bce5c971feb448cb5cae250bb1c3fa50c5f7d9f'
 
 
-def stage(output, node_zip, game_dir, bepinex_dir, *, development=False):
+def stage(output, node_zip, game_dir, bepinex_dir, *, development=False, include_preview=True):
     if output.exists():
         raise SystemExit('Choose a new output directory; an existing package will not be overwritten.')
     if hashlib.sha256(node_zip.read_bytes()).hexdigest() != NODE_ZIP_SHA256:
@@ -42,7 +42,8 @@ def stage(output, node_zip, game_dir, bepinex_dir, *, development=False):
             for assembly in ['PlayerBridge', 'Adapter.Core', 'Contracts', 'Transport']:
                 shutil.copy(ROOT / 'adapter/SeaPowerAi.PlayerBridge/bin/Release/net472' / f'SeaPowerAi.{assembly}.dll', item)
             shutil.copy(ROOT / 'workshop/_info.ini', item)
-            shutil.copy(ROOT / 'workshop/preview.jpg', item)
+            if include_preview:
+                shutil.copy(ROOT / 'workshop/preview.jpg', item)
         shutil.copy(ROOT / 'workshop/NOTICE.txt', item)
         shutil.copy(ROOT / 'node_modules/fflate/LICENSE', item / 'fflate-LICENSE.txt')
         subprocess.run(['node', 'workshop/bundle-host.mjs', str(app)], cwd=ROOT, check=True)
