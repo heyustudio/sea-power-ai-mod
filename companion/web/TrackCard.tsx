@@ -16,7 +16,7 @@ const humanizeActivity=(value:string|undefined)=>{
   const known:Record<string,string>={
     ReturnToBase:'Return to base',ReturningToBase:'Returning to base',BingoFuel:'Bingo fuel',
     PerformingAirOps:'Performing air ops',MovingInFormation:'Moving in formation',
-    AdvancedMissileEvasion:'Missile evasion',Default:'Default',Loitering:'Loitering',Aligning:'Aligning',
+    AdvancedMissileEvasion:'Missile evasion',TorpedoEvasion:'Torpedo evasion',Default:'Default',Loitering:'Loitering',Aligning:'Aligning',
   };
   if(known[value])return known[value];
   return value.replaceAll('_',' ').replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,c=>c.toUpperCase());

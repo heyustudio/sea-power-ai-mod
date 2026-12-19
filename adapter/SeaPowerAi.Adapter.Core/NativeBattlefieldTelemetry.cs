@@ -10,6 +10,8 @@ using Member = SeaPowerAi.Adapter.Core.NativePlayerObservationSource.Member;
 
 namespace SeaPowerAi.Adapter.Core;
 
+public enum NativeThreatAlert { UnderFire, Missile, Torpedo }
+
 /// <summary>Reads the controlled force and stock contact display cues; event hooks pass facts, not log strings.</summary>
 public sealed class NativeBattlefieldTelemetry
 {
@@ -37,12 +39,14 @@ public sealed class NativeBattlefieldTelemetry
     private long sequence;
     public long EventSequence=>sequence;
     private bool eventHookFault;
+    internal OpponentThreatWarnings? OpponentWarnings {get;}
     public Action<BattlefieldEvent>? PresentationCue {private get;set;}
     public Action<string,string>? PresentationIntercept {private get;set;}
 
     public NativeBattlefieldTelemetry(Assembly game,NativePlayerObservationSource source)
     {
         this.source=source;
+        if(source.IsOpposing)OpponentWarnings=new OpponentThreatWarnings(source);
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,side=game.GetType("SeaPower.Taskforce",true)!,vehicle=game.GetType("SeaPower.Vehicle",true)!;
         weapon=game.GetType("SeaPower.WeaponBase",true)!;
         aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
@@ -183,7 +187,8 @@ public sealed class NativeBattlefieldTelemetry
                     else if (state.IsLeader==false) state.OnStation=false;
                 }
             }
-            if (!alignmentActivity.TryRead(actor,target=>Track(target,side),state))
+            // The previous offensive order can still have a target while evasion steers.
+            if (unit.MovementOwner!=MovementOwner.NativeEmergency && !alignmentActivity.TryRead(actor,target=>Track(target,side),state))
             {
                 object? currentOrder=orderValue.Read(order.Read(actor));
                 if (currentOrder!=null) state.ActivityTargetTrackId=Track(orderTarget.Read(currentOrder),side);
@@ -272,18 +277,25 @@ public sealed class NativeBattlefieldTelemetry
 
     public void RecordAircraftLanded(string actorId)=>Add("own_aircraft_landed",null,null,actorId,null);
     public void RecordAircraftTakeoff(string actorId,string deckId)=>Add("own_aircraft_took_off",null,null,actorId,null,deckActorId:deckId);
-    public static string ThreatAlertKind(bool missileInbound,bool targetIsAircraft,bool hasLaunchPlatform,bool launcherIsAirUnit)=>
-        !missileInbound ? "own_unit_under_fire" : targetIsAircraft && hasLaunchPlatform && !launcherIsAirUnit ? "own_unit_sam_inbound" : "own_unit_missile_inbound";
-    public void RecordOwnThreatAlert(object target,bool missileInbound)
+    public static string ThreatAlertKind(NativeThreatAlert alert,bool targetIsAircraft,bool hasLaunchPlatform,bool launcherIsAirUnit)=>alert switch
+    {
+        NativeThreatAlert.UnderFire=>"own_unit_under_fire",
+        NativeThreatAlert.Torpedo=>"own_unit_torpedo_inbound",
+        NativeThreatAlert.Missile when targetIsAircraft && hasLaunchPlatform && !launcherIsAirUnit=>"own_unit_sam_inbound",
+        NativeThreatAlert.Missile=>"own_unit_missile_inbound",
+        _=>throw new ArgumentOutOfRangeException(nameof(alert))
+    };
+    public void RecordOwnThreatAlert(object target,NativeThreatAlert alert)
     {
         if(source.CurrentOwnActorId(target) is string actor && !DestructionReported(target))
         {
-            bool targetIsAircraft=aircraft.IsInstanceOfType(target) && !helicopter.IsInstanceOfType(target);
-            object? launchPlatform=missileInbound && targetIsAircraft && threateningMissile.Read(target) is object missile && !missile.Equals(null) && weapon.IsInstanceOfType(missile)
+            // Match Aircraft.RaiseMissileAlert's voice warning on either side.
+            bool targetIsAircraft=alert==NativeThreatAlert.Missile && aircraft.IsInstanceOfType(target) && !helicopter.IsInstanceOfType(target);
+            object? launchPlatform=targetIsAircraft && threateningMissile.Read(target) is object missile && !missile.Equals(null) && weapon.IsInstanceOfType(missile)
                 ? launcher.Read(missile) : null;
             bool hasLauncher=launchPlatform!=null && !launchPlatform.Equals(null);
             bool launcherIsAir=hasLauncher && isAirUnit.Read(launchPlatform) is true;
-            Add(ThreatAlertKind(missileInbound,targetIsAircraft,hasLauncher,launcherIsAir),null,null,actor,null);
+            Add(ThreatAlertKind(alert,targetIsAircraft,hasLauncher,launcherIsAir),null,null,actor,null);
         }
     }
 

@@ -19,6 +19,8 @@ public sealed class NativeCompanionOrders
         fightersDoNotEngage,surfaceOverride,surfaceValue,optionOverride,optionValue,sprintAndDrift,legacyFightersDoNotEngage,doctrineBoolValue;
     private readonly object airfieldRole,carrierRole,cvsRole,cvlRole,fighterRole,salvoOne,salvoTwo,salvoSaturation;
     private readonly MethodInfo setDepth,airHeight,helicopterHeight,setPosture,toFeet;
+    private readonly Member stateMachine,currentState,statePriority,subDefault,torpedoEvasion,threateningTorpedo,unitDefense,manual,despawned;
+    private readonly MethodInfo setState;
     private readonly NativeAircraftRecovery recovery;
     private readonly NativeFlightDeckQueue deckQueue;
     private static readonly string[] DepthIds={"surface","periscope","shallow","above-layer","below-layer","deep","very-deep"};
@@ -43,6 +45,12 @@ public sealed class NativeCompanionOrders
         airParams=Bind(airplane,"Ap");helicopterParams=Bind(helicopter,"_hp");airHeights=Bind(airParams.ValueType,"_presetAltitudes");helicopterHeights=Bind(helicopterParams.ValueType,"_presetAltitudes");
         airHeight=Method(airplane,"setPresetHeight",typeof(int),typeof(bool));helicopterHeight=Method(helicopter,"setPresetHeight",typeof(int),typeof(bool));
         setDepth=Method(submarine,"setPresetDepth",typeof(int),typeof(bool));
+        var state=game.GetType("IState",true)!;
+        stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");
+        statePriority=Bind(state,"Priority");setState=Method(stateMachine.ValueType,"setState",state);
+        subDefault=Bind(submarine,"state_default");torpedoEvasion=Bind(submarine,"_state_torpedoEvasion");
+        threateningTorpedo=Bind(actor,"ThreatingTorpedo");unitDefense=Bind(game.GetType("SeaPower.Globals",true)!,"_testIsUnitDefenseActive");
+        manual=Bind(actor,"_playerCommandOverride");despawned=Bind(actor,"IsDespawned");
         toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
         cavitationForbidden=Bind(actor,"CavitationForbidden");cavitationValue=Bind(cavitationForbidden.ValueType,"Value");
         weaponStatus=Bind(actor,"_weaponStatus");setPosture=Method(actor,"SetWeaponStatus",weaponStatus.ValueType,typeof(bool));
@@ -129,7 +137,8 @@ public sealed class NativeCompanionOrders
                 }
                 if (submarine.IsInstanceOfType(actor))
                 {
-                    operations.Add("set_depth");operations.Add("silent_running");state.SilentRunning=(bool)cavitationValue.Read(cavitationForbidden.Read(actor))!;
+                    operations.Add("set_depth");operations.Add("silent_running");operations.Add("evade");
+                    state.SilentRunning=(bool)cavitationValue.Read(cavitationForbidden.Read(actor))!;
                     state.VerticalPresets=DepthPresets;
                 }
                 operations.Add("set_doctrine");state.Doctrine=weaponStatus.Read(actor)?.ToString()?.ToLowerInvariant();
@@ -138,7 +147,7 @@ public sealed class NativeCompanionOrders
             if (operations.Count>0) state.NativeActions=operations.ToArray();
         }
     }
-    public static bool Handles(string? id)=>id=="launch-aircraft" || id=="launch-prepared-aircraft" || id=="height-preset" || id=="depth-preset" || id=="silent-running" ||
+    public static bool Handles(string? id)=>id=="launch-aircraft" || id=="launch-prepared-aircraft" || id=="height-preset" || id=="depth-preset" || id=="silent-running" || id=="evade" ||
         id=="return-to-station" || id=="return-to-base" || id=="cancel-rtb" || id=="set-doctrine" || id=="cancel-launch" || id=="force-recover-launch" || id=="sonobuoy-mode";
     public bool Apply(CommandEnvelope command,out string reason)
     {
@@ -178,6 +187,8 @@ public sealed class NativeCompanionOrders
                 if (!submarine.IsInstanceOfType(actor) || (command.SettingValue!="on" && command.SettingValue!="off")) return false;
                 cavitationValue.Write(cavitationForbidden.Read(actor),command.SettingValue=="on");
                 break;
+            case "evade":
+                return TryEvade(actor,command.SettingValue,out reason);
             case "sonobuoy-mode":
                 string? mode=command.SettingValue switch {"above_layer"=>"AboveLayer","below_layer"=>"BelowLayer","intermittent"=>"Intermittent",_=>null};
                 if (mode==null || !InFlight(actor) || !FittedSonobuoys(actor)) return false;
@@ -207,6 +218,37 @@ public sealed class NativeCompanionOrders
         }
         reason="native_setting_order_returned_check_observation";return true;
     }
+
+    private bool TryEvade(object actor,string? request,out string reason)
+    {
+        reason="native_evasion_unavailable";
+        if(!submarine.IsInstanceOfType(actor) || request is not ("start" or "stop") || (bool)despawned.Read(actor)! ||
+            stateMachine.Read(actor) is not object machine || currentState.Read(machine) is not object current ||
+            torpedoEvasion.Read(actor) is not object evasion || subDefault.Read(actor) is not object normal)return false;
+        if((bool)manual.Read(actor)!){reason="human_override";return false;}
+
+        bool active=ReferenceEquals(current,evasion),start=request=="start";
+        if(start==active){reason=active?"native_evasion_already_active":"native_evasion_inactive";return true;}
+        if(start)
+        {
+            // Match the stock entry predicate except for its side gate. onEnter reads this
+            // boat's selection again; the maneuver can outlast that selection, so stop never needs it.
+            if(!(bool)unitDefense.Read()!){reason="native_unit_defense_disabled";return false;}
+            if(threateningTorpedo.Read(actor) is not object threat || threat.Equals(null) ||
+                (bool)destroyed.Read(threat)! || (bool)despawned.Read(threat)!)
+            {reason="native_no_threatening_torpedo";return false;}
+            if((int)statePriority.Read(current)!<=(int)statePriority.Read(evasion)!)
+            {reason="native_evasion_preempted";return false;}
+        }
+
+        // Use the registered state and its native exit transition. Leave waypoints,
+        // wire control and offensive engagements alone on both entry and release.
+        var next=start?evasion:normal;
+        setState.Invoke(machine,new[]{next});
+        if(!ReferenceEquals(currentState.Read(machine),next)){reason="native_evasion_unconfirmed";return false;}
+        reason=start?"native_evasion_started":"native_evasion_stopped";return true;
+    }
+
     private bool IsFighter(object actor)=>parameters.Read(actor) is object p && unitRoles.Read(p) is IList roles && roles.Contains(fighterRole);
     private bool TrySetDoctrine(object actor,CommandEnvelope command)
     {

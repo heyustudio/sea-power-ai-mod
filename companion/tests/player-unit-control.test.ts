@@ -38,8 +38,10 @@ test('player-controlled units stay separate in formation checks, prompts, events
 
   for(const text of [theaterPolicy(false),taskPolicy('Screen','fleet',false)])
     assert.match(text,/commander: "Player"/);
-  for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true)])
-    assert.doesNotMatch(text,/commander: "Player"/);
+  for(const text of [theaterPolicy(true),taskPolicy('Screen','fleet',true),taskPolicy('Attack','strike',true),taskPolicy('Boat','submarine',true)]){
+    assert.doesNotMatch(text,/commander: "Player"|\bhails?\b|radio_identify/i);
+    assert.match(text,/No class ID is required/);
+  }
   assert.equal(receiptLabel({stage:10,reason_code:'player_controlled'}),'Player controlled');
 });
 

@@ -43,7 +43,7 @@ import {ReviewClock} from './review-clock.ts';
 import {admitMessage,outstandingMessages,pendingMessages,ReplacementError,type MessageOptions,type OutgoingMessage} from './message-inbox.ts';
 import {isGroundedAircraft,isTargetFixEvent,isThreatWarning,MissionEvents,reportedObjectiveState,type MissionEvent} from './mission-events.ts';
 import {displayContactMotion} from '../shared/contact-motion.ts';
-import {canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput,plannedRouteLegs} from './native-route.ts';
+import {canEvade,canOrderRefuel,movementActions,waypointToolArgs,nativeWaypointOptions,routeCommand,validatePlanInput,plannedRouteLegs} from './native-route.ts';
 import {resolveProfile,taskRoles,type MatchSettings,type Role,type Settings,type TaskRole} from '../shared/settings.ts';
 import type {Row} from '../shared/replay.ts';
 import {simulationPausedMessage,type LiveSession} from './live.ts';
@@ -285,11 +285,11 @@ const exactEngagementId=reportedId('Exact owned engagement task_id from active_t
 const fittedWeaponId=reportedId('Fitted weapon_id from this unit’s weapons.');
 const positionedTrackId=reportedId('Track id with a current position_estimate.');
 export const markContactToolArgs=obj({track_id:trackId,affiliation:oneOf(knownAffiliations)});
-export const actToolArgs=obj({
+const actArgs=(opposing:boolean)=>obj({
   actor_id:opt(actorId),
   actor_ids:opt(arr(actorId,{minItems:1,maxItems:16,uniqueItems:true,description:'Batch target IDs (supported by set_doctrine; provide actor_id or actor_ids, not both).'})),
   action:union([
-  obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})}),
+  ...(opposing?[]:[obj({op:lit('radio_identify',{description:'Hail from actor_id (any surfaced/airborne unit). Range is LOS + 1.2x radio horizon (~24 nmi ship-to-ship; much farther with altitude). communication_failed means out of range/no LOS, not a refusal. In-range hails can disclose the caller. Read radio_results for outcomes and any immediate plot identification on reply_received.'}),track_ids:arr(trackId,{minItems:1,maxItems:radioBatchLimit,uniqueItems:true})})]),
   obj({op:lit('visual_identify'),track_id:positionedTrackId}),
   obj({op:lit('jam',{description:'Aim offensive ECM (bounded by range, horizon/LOS, and jam cone). Set target to {"track_id":"..."} to track a contact, or coordinates / contact_estimate / area_center for a fixed point. Verify active_jamming in the next observation (observed_emcon can stay on while radars remain off).'}),target:targetRef}),obj({op:lit('cancel_action'),action:oneOf(['visual_identify','jam'])}),
   obj({op:lit('set_unit_speed',{description:'Set speed in knots along the current heading or route (use plan to relocate or withdraw a loitering unit). Aircraft speed is clamped by altitude/performance; submarine speed is capped while silent_running is on.'}),speed_knots:num()}),
@@ -313,6 +313,8 @@ export const actToolArgs=obj({
   obj({op:lit('cease_fire',{description:'Clear this unit’s attack work, including attack waypoints; stop offensive jamming and laser guidance; cancel active visual_identify and return_to_base orders; set Weapons Tight. Use plan to order withdrawal, or act with return_to_base for recovery.'})}),
   obj({op:lit('formation_cease_fire',{description:'Address the leader to stop native formation attacks without recall (preserves weapons posture; independent members may continue).'})}),
 ])});
+export const actToolArgs=actArgs(false);
+const opposingActToolArgs=actArgs(true);
 export const controlWireTorpedoToolArgs=obj({...unitArgs,
   shot_id:opt(reportedId('On-wire torpedo shot_id from own_weapons_in_flight. Optional when actor_id has exactly one active on-wire torpedo.')),
   depth_ft:opt(num({minimum:0,maximum:10000,description:'Optional ordered run/search depth in feet (requires can_control_wire_depth: true).'})),
@@ -458,7 +460,7 @@ function projectPlayerUnit(u:Row,includeDeckStores:boolean,deckMode:DeckReportMo
     ...(compactSonar?{sonar_modes:compactSonar}:{}),
     ...(towedArrays?{towed_arrays:towedArrays}:{}),
     ...towedDecoys,
-    can_radio_identify:rawForActions.can_radio_identify,can_visual_identify:rawForActions.can_visual_identify,can_cancel_action:rawForActions.can_cancel_action,
+    ...(u.radio_identify?{can_radio_identify:rawForActions.can_radio_identify}:{}),can_visual_identify:rawForActions.can_visual_identify,can_cancel_action:rawForActions.can_cancel_action,
     formation:rawForActions.formation,speed_knots:round1(u.speed_knots),command_speed_knots:round1(u.platform_controls?.command_speed_knots),position:roundedPoint(u.position),
     ...storeReport(u),...(air?{can_return_to_base:rawForActions.can_return_to_base,
       ...(rtb?{can_cancel_rtb:rawForActions.can_cancel_rtb}:{}),
@@ -559,7 +561,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const queuedWarnings=new Map<ConversationId,symbol>();
   const terminatedRefusalAnswers=new Set<EntryId>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
-  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,backoff?:{scheduled:boolean;hadTriggers:boolean;getClockGen:()=>number|undefined;getResetGen:()=>number|undefined}){
+  async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,review?:{clockGen:number;resetGen:number}){
     let primary=submitted.id,previous='';
     const meta=()=>({submission:primary,model});
     const recordFailure=(text:string)=>{
@@ -612,18 +614,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       if(terminatedRefusalAnswers.delete(final.answer))return;
       const report=answer?.model?.at(-1);
       const completedCleanly=report?.role==='assistant'&&report.stopReason==='stop';
-      if(c.id!==root.id&&playing(epoch)&&backoff){
-        const placedClockGen=backoff.getClockGen(),placedResetGen=backoff.getResetGen();
-        if(placedClockGen!==undefined&&clock.generation===placedClockGen){
-          const acted=(answer?.model??[]).some(m=>m.role==='assistant'&&m.content.some(b=>!isReadOnlyToolCall(b)));
-          const base=reviewInterval(roleFor(c.id));
-          if(acted)clock.resetNoop(c.id,wallSeconds(),base);
-          else if(backoff.scheduled&&!backoff.hadTriggers&&completedCleanly&&placedResetGen!==undefined&&clock.resetGeneration(c.id)===placedResetGen){
-            clock.recordNoop(c.id,base);
-          }
-        }
-      }
       if(playing(epoch)&&completedCleanly){
+        if(review&&clock.has(c.id)&&clock.generation===review.clockGen&&clock.resetGeneration(c.id)===review.resetGen)
+          clock.recordNoop(c.id,reviewInterval(roleFor(c.id)));
         live.reportCommanderTraffic(session,thread,report.content.filter(b=>b.type==='text').map(b=>b.text).join('\n'));
       }
       const output=(answer?.model??[]).flatMap(m=>m.role==='assistant'?m.content.filter(b=>b.type==='text').map(b=>b.text):[]).join('\n');
@@ -641,14 +634,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const priority=warnings.some(e=>missionEvents.shouldSteerWarning(e,owner))?Symbol():undefined;
     if(priority)queuedWarnings.set(c.id,priority);
     const release=()=>{if(priority&&queuedWarnings.get(c.id)===priority)queuedWarnings.delete(c.id);};
-    let placedClockGen:number|undefined,placedResetGen:number|undefined;
+    // Capture before submission: any action or coalesced event during this review invalidates the no-op.
+    const review=c.id!==root.id&&details?.scheduled&&!hadTriggers?{clockGen:clock.generation,resetGen:clock.resetGeneration(c.id)}:undefined;
     const placed=()=>{
       const owner=c.id===root.id?undefined:thread;
       missionEvents.acknowledgeWarnings(warnings,owner);
       missionEvents.acknowledgeHits(hits,owner);
       missionEvents.acknowledgeTargetFixChanges(fixChanges,owner);
       if(c.id!==root.id&&(!details?.scheduled||hadTriggers))clock.resetNoop(c.id,wallSeconds(),reviewInterval(roleFor(c.id)));
-      placedClockGen=clock.generation;placedResetGen=clock.resetGeneration(c.id);
       release();details?.placed?.();
       if(details?.radioText!==undefined&&playing(epoch))live.reportCommanderTraffic(session,sender,details.radioText,thread);
     };
@@ -672,12 +665,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const effectiveReviewInterval=c.id===root.id?config.reviewIntervalSeconds:clock.backoffInterval(c.id,config.reviewIntervalSeconds);
       record('agent_prompt',text,{sender,submission:submitted.id,placement,...delivery,...(message?.senderId==='operator'?{player_message:true}:{}),role:assignedRole,model:config.model,effort:config.effort,
         ...(priority?{priority:'urgent'}:{}),...(details?.scheduled?{review_interval_wall_s:effectiveReviewInterval}:{}),...(details?.triggers?{triggering_events:details.triggers}:{})},thread);
-      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release,{scheduled:details?.scheduled===true,hadTriggers,getClockGen:()=>placedClockGen,getResetGen:()=>placedResetGen});return receipt;
+      void relayReply(c,thread,submitted,config.model,placement,epoch,placed,release,review);return receipt;
     }catch(e){release();settleTurn(c.id);throw e;}
   }
-  function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>){
+  const submarineCommander=(id:ConversationId,all:Assignment[])=>singleCommander&&id===root.id?'Theater':all.find(g=>g.id===id&&g.role==='submarine')?.name;
+  function projectSharedUnit(raw:Row,u:Row,owners:Map<string,string>,subCommander?:string){
     const playerOwned=raw.player_controlled===true;
     const commander=playerOwned?'Player':(owners.get(u.id)??'Theater');
+    if(commander===subCommander&&canEvade(raw))u.available_actions.push('evade');
     const nativeRoute=roundWaypoints(raw.native_route);
     const waypointQueue=roundWaypoints(raw.waypoint_queue);
     return {...u,commander,...(u.flight_deck?{flight_deck:{...u.flight_deck,commander:playerOwned?'Player':'Theater'}}:{}),
@@ -688,11 +683,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       ...(raw.tactical_state?.can_receive_fuel===true?{can_receive_fuel:true}:{}),
       ...(u.navigation_scope||raw.native_route?.length?{native_waypoint_options:nativeWaypointOptions(raw,u)}:{})};
   }
-  function sharedReport(s:Row,all:Assignment[],includeDeckStores=false,deckMode:DeckReportMode|boolean='full'){
+  function sharedReport(id:ConversationId,s:Row,all:Assignment[],includeDeckStores=false,deckMode:DeckReportMode|boolean='full'){
     const report=playerReport(s,c=>live.contactHistory.motion.read(s,c),includeDeckStores,deckMode),owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const subCommander=submarineCommander(id,all);
     const unitEvents=s.battlefield_events?.filter((e:Row)=>['own_unit_hit','own_unit_destroyed','waypoint_arrived','final_waypoint_reached','waypoint_finished_unconfirmed','attack_waypoint_triggered'].includes(e.kind)).map(roundEventTime);
     const unconfirmed=live.unconfirmedOrders();
-    return {...report,own_units:report.own_units.map((u:Row,i:number)=>projectSharedUnit(s.own_units[i],u,owners)),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
+    return {...report,own_units:report.own_units.map((u:Row,i:number)=>projectSharedUnit(s.own_units[i],u,owners,subCommander)),...storeObservations(s),recent_observed_takeoffs:takeoffReports(s),recent_observed_landings:landingReports(s),
       recent_unit_events:unitEvents??null,
       ...(s.battlefield_events_degraded===true?{battlefield_events_degraded:true}:{}),
       ...(singleCommander?{}:{assignments:Object.fromEntries(all.map(g=>[g.name,{role:assignmentRole(g),actors:g.actors,order:g.order}]))}),play_enabled:live.playEnabled,command_rate_limit:live.commandRateLimit,
@@ -732,7 +728,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         else{
           const deckSummary=!worker&&id!==root.id;
           const scoped=Boolean(actor_ids||section);
-          const shared=sharedReport(s,all,section==='deck'&&!deckSummary,deckSummary?'summary':scoped?'full':'compact');
+          const shared=sharedReport(id,s,all,section==='deck'&&!deckSummary,deckSummary?'summary':scoped?'full':'compact');
           if(scoped)packet=reads.start(id,key,s,scopedReport(shared,actor_ids,section));
           else{
             const canonical={...shared,own_units:pruneSameClassFollowers(shared.own_units)};
@@ -758,7 +754,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   };
   function prepareReport(id:ConversationId,s:Row,all:Assignment[],since?:number,report?:Row,worker=false){
     const deckMode:DeckReportMode=!worker&&id!==root.id?'summary':'compact';
-    const full=report??sharedReport(s,all,false,deckMode);
+    const full=report??sharedReport(id,s,all,false,deckMode);
     const {own_units,snapshot_sequence,simulation_s,...shared}=full;
     const projectedUnits=report?own_units:pruneSameClassFollowers(own_units);
     const ownerName=worker?undefined:id===root.id?'Theater':all.find(g=>g.id===id)?.name;
@@ -835,11 +831,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
     }
     const owners=new Map(all.flatMap(g=>g.actors.map(actor=>[actor,g.name] as const)));
+    const subCommander=submarineCommander(recipientId,all);
     const readyDeckIds=new Set(triggers.filter(e=>e.kind==='deck_group_ready'&&typeof e.deck_actor_id==='string').map(e=>e.deck_actor_id as string));
     const cursor=cursors.get(recipientId),scopeKey=readScopeKey(s);
     // Event context keeps flight decks summarized (except decks waking via deck_group_ready) and omits unchanged static schemas already in the conversation's baseline.
     const units=Object.fromEntries(activeUnitList.map(raw=>{
-      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,readyDeckIds.has(raw.actor_id)?'compact':'summary'),owners);
+      const full=projectSharedUnit(raw,projectPlayerUnit(raw,false,readyDeckIds.has(raw.actor_id)?'compact':'summary'),owners,subCommander);
       const base=cursor?.knownUnit(scopeKey,raw.actor_id);
       const leaderBase=typeof base?.same_class_as==='string'?cursor?.knownUnit(scopeKey,base.same_class_as):undefined;
       return [raw.actor_id,compactEventUnit(full,base,leaderBase)];
@@ -1185,7 +1182,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw error;
     }
   }
-  const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation; set_doctrine also accepts top-level actor_ids for up to 16 units). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  const act=defineTool({name:'act',description:'Issue one immediate order to the addressed unit (only formation-scoped set_unit_speed and formation_cease_fire act on a formation; set_doctrine also accepts top-level actor_ids for up to 16 units). Use advertised actions and choices; verify in the next observation. Weapon engagements may take time to align and release.',parameters:live.opposing?opposingActToolArgs:actToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{validateActInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,args.action?.op??'act',{...args.action,...(args.actor_id!==undefined?{actor_id:args.actor_id}:{}),...(args.actor_ids!==undefined?{actor_ids:args.actor_ids}:{})},error);throw error;}
     if(args.actor_ids&&args.action.op==='set_doctrine'){
@@ -1264,6 +1261,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw Error('Unsupported immediate action');
     },op==='radio_identify'?radioResult:undefined);
   }});
+  const evade=defineTool({name:'evade',description:'Start or stop submarine evasion against the current torpedo threat. Sea Power controls steering, speed, depth and noisemakers while observed_activity is TorpedoEvasion. Waypoints stay queued. Evasion ends naturally or on stop; check speed and depth afterward.',
+    parameters:obj({...unitArgs,state:oneOf(['start','stop'])}),replay:'unsafe',execute:(args,api)=>
+      assignedOrder(api.conversationId,'evade',args,(name,linkId)=>live.issueMovement(session,args.actor_id,name,linkId,randomUUID(),{kind:7,setting_id:'evade',setting_value:args.state}))});
   const controlWireTorpedo=defineTool({name:'control_wire_torpedo',description:'Control a submarine’s active on-wire torpedo or MOSS decoy (listed in own_weapons_in_flight with on_wire: true): adjust depth_ft, select speed_knots from wire_speed_options_knots, or set cut_wire: true before flank evasion. Omit shot_id when the unit has only one on-wire weapon.',
     parameters:controlWireTorpedoToolArgs,replay:'unsafe',execute:async(a,api)=>{
       const epoch=live.playEpoch;
@@ -1292,7 +1292,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       });
     }});
   const groupTools=defineExtension({name:'player-group',tools:[act,plan,editFormation,markContact]});registry.install(groupTools);
-  const submarineTools=defineExtension({name:'submarine-control',tools:[controlWireTorpedo]});registry.install(submarineTools);
+  const submarineTools=defineExtension({name:'submarine-control',tools:[evade,controlWireTorpedo]});registry.install(submarineTools);
   const sandbox=singleCommander?undefined:new CodemodeSandbox({timeoutMs:5000,memoryLimitBytes:32*1024*1024});
   const code=sandbox?createCodemodeExtension({sandbox,models:false}):undefined;if(code)registry.install(code);
   const requester=async(id:ConversationId)=>{
@@ -1403,6 +1403,9 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const id=api.conversationId,w=watches.get(id),episode=episodes.get(id);if(!w||!episode)return;clearTimeout(w.late);
       const active=()=>playing(w.epoch)&&live.snapshot?.scene_generation===w.scene&&!w.stop.signal.aborted;
       if(!active()){forgetRequest(id);return;}
+      // Each Pi tool round has its own assistant entry. The final reply usually contains only text.
+      if(id!==root.id&&message.stopReason==='toolUse'&&message.content.some(b=>!isReadOnlyToolCall(b)))
+        clock.resetNoop(id,wallSeconds(),reviewInterval(roleFor(id)));
       const meta={attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)};
       if(message.stopReason!=='error'||!isRetryableAssistantError(message)){
         if((episode.delayed||episode.failures)&&['toolUse','stop','length'].includes(message.stopReason))record('agent_status','Model response resumed',{state:'recovered',...meta},w.name);
@@ -1742,7 +1745,6 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       }
     },ctx);
     publishOwnership(await current());
-    missionEvents.observe(fresh(),live.playEnabled);
     let resumeReview=false;
     function quiesce(){
       clock.reset();pausedOrders.clear();clearRequests();reads.clear();pendingPlayerTaken.clear();pendingPlayerReturned.clear();pendingGroupLosses.clear();resumeReview=true;
@@ -1897,6 +1899,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         const submitted=await harness.submission(item.id,ctx);if(submitted)resumed.push({c,thread:group.name,submitted,placed:item.placed});
       }
     }
+    missionEvents.observe(fresh(),live.playEnabled,openingEpoch===live.playEpoch?live.openingWarningsAfter:undefined);
     const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session||s.session_id!==link)return;const epoch=live.playEpoch;missionEvents.observe(s,live.playEnabled);
       if(!playing(epoch))return;
       if(live.compressionHeld){clock.reset();pausedOrders.clear();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
@@ -1913,6 +1916,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         void relayReply(c,thread,submitted,resolveProfile(settings,roleFor(c.id)).model,placed?'placed':'queued',openingEpoch);
       }
       harness.resume();
+      if(missionEvents.cursor>0)requestTick();
     }
     return {close:async()=>{stopped=true;clearRequests();playRun.cancel();live.off('play_mode',onPlayMode);live.off('snapshot',onSnapshot);live.off('receipt',onReceipt);try{await harness.close(ctx);}finally{await sandbox?.close();}},
       send:(text:string,id:string,options:MessageOptions={})=>withLease(epoch=>deliver(root,'Theater',text,id,'Operator',epoch,{message:{...options,senderId:'operator',mode:options.mode??'steer'}}))};

@@ -24,7 +24,7 @@ namespace SeaPowerAi.Experiment.Tests
             SeaPower.GameTime.missionElapsedTime=30;SeaPower.GameTime.simulationTick=300;SeaPower.GameTime.TimeCompression=1;SeaPower.GameTime.Paused=false;
             SeaPower.GameTime.missionSessionTime=30;
             SeaPower.Globals.AllowControlOfEnemyUnits.Value=false;SeaPower.Globals.useExperimentalAircraftAI=false;
-            SeaPower.Globals.useAdvancedEvasion=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
+            SeaPower.Globals.useAdvancedEvasion=true;SeaPower.Globals._testIsUnitDefenseActive=true;SeaPower.DM._subAIAppliesToPlayer=false;SeaPower.DM_TestTools._aircraftAIWorksForPlayer=true;
             SeaPower.Vehicle.ForbiddenReads=0;SeaPower.Vehicle.ExecutionTargetReads=0;SeaPower.ObjectBase.ForeignPositionReads=0;SeaPower.ObjectBase.ForeignIdentityReads=0;
             SeaPower.Singleton<SeaPower.OptionsManager>.Exists=true;SeaPower.OptionsManager.UseNatoNames=true;SeaPower.IniHandler.CacheVersion=0;
             SeaPower.Singleton<SeaPower.UnitMetadataProvider>.Exists=true;SeaPower.UnitMetadataProvider.Fixture._dataCacheVersion=0;
@@ -89,7 +89,24 @@ namespace SeaPowerAi.Experiment.Tests
                 b.Observation.Contacts[0].PositionEstimate!.LatitudeDegrees==45,"identical track handles stay in their own plotting table");
             Check(r.Observation.PlayerObjectives==null&&r.Observation.MissionBriefing==null&&r.Observation.MissionAreas==null&&r.Observation.MissionReports==null&&
                 Array.Find(r.Profile.NativeSettings,s=>s.Code=="radio_identification")==null,"opponent cannot inherit player mission caches or stock radio capability");
+            var plane=new SeaPower.Aircraft {Owned=false,AllowNonPlayerRead=true,_taskforce=enemy};
+            enemy._taskforceUnits.Add(plane);enemy.PlottingTable.Vehicles.Clear();
+            Check(red.Capture().Observation!.Contacts.Length==0,"the opposing receiver can have an empty plot");
+            var alerts=new OpponentThreatWarnings(red);var missile=new SeaPower.Missile();var torpedo=new SeaPower.Torpedo();
+            Check(!new OpponentThreatWarnings(blue).FirstSelection(own,missile)&&!alerts.FirstSelection(own,missile),
+                "only the opponent's native receivers use the extra warning path");
+            Check(alerts.FirstSelection(ship,torpedo)&&!alerts.FirstSelection(ship,torpedo)&&alerts.FirstSelection(ship,missile)&&
+                alerts.FirstSelection(plane,missile)&&!alerts.FirstSelection(plane,missile)&&alerts.FirstSelection(plane,new SeaPower.Missile()),
+                "native selections need no map track and repeat only for a different receiver or weapon");
+            Check(!alerts.AcceptGunfire(ship,enemy,false,1)&&!alerts.AcceptGunfire(own,human,false,2)&&!alerts.AcceptGunfire(ship,human,true,3),
+                "same-side fire, foreign targets and CIWS against a ship do not consume the under-fire alert");
+            Check(alerts.AcceptGunfire(ship,human,false,5)&&!alerts.AcceptGunfire(plane,human,true,34.99)&&
+                alerts.AcceptGunfire(plane,human,true,35)&&!alerts.AcceptGunfire(ship,human,false,36),
+                "gun and CIWS reports share the opponent's own 30 unscaled second cooldown");
+            enemy._taskforceUnits.Remove(plane);
             ship._taskforce=human;
+            Check(!alerts.FirstSelection(ship,new SeaPower.Torpedo())&&!alerts.AcceptGunfire(ship,human,false,80),
+                "native warnings cannot follow a receiver to the other side");
             Check(red.CinemaActorId(ship)==null&&red.Capture().Observation!.OwnUnits.Length==0,"opponent live admission rejects a transferred unit even before its old roster is repaired");
             SeaPower.Globals._enemyTaskforce=human;
             Check(red.Capture().State==CaptureState.Waiting&&blue.Capture().State==CaptureState.Snapshot,"an invalid enemy side cannot adopt the player plot or halt its capture");
@@ -443,6 +460,7 @@ namespace SeaPower
         public static string currentMissionFilePath {get;set;}="";
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
         public static bool useExperimentalAircraftAI=false,useAdvancedEvasion=true;
+        public static bool _testIsUnitDefenseActive=true;
         public static UnityEngine.Vector2 _currentCenterTile;
         public static object AllObjects=>throw new Exception("global registry must never be scanned");
     }
@@ -535,7 +553,8 @@ namespace SeaPower
         public void DisableAirSearchRadars(bool group) {foreach (var radar in _obp._airSearchRadars) radar.Disable(group);}
         public void EnableSurfaceSearchRadars(bool ui,bool group) {foreach (var radar in _obp._surfaceSearchRadars) radar.Enable(ui,group);}
         public void DisableSurfaceSearchRadars(bool group) {foreach (var radar in _obp._surfaceSearchRadars) radar.Disable(group);}
-        public object ThreatingTorpedo=>throw new Exception("internal threat must not be read");
+        public Func<Torpedo?> ReadTorpedoThreat=static()=>throw new Exception("unexpected torpedo threat read");
+        public Torpedo? ThreatingTorpedo=>ReadTorpedoThreat();
         public bool IsControllable {get;set;}=true;
         public bool HasControl {get;set;}=true;
         public AI? _ai=new AI();
@@ -611,6 +630,9 @@ namespace SeaPower
     public sealed class StringValue {public string? Value {get;set;}}
     public sealed class Submarine : ObjectBase
     {
+        internal readonly SubmarineStates.Default state_default=new();
+        internal readonly SubmarineStates.TorpedoEvasion _state_torpedoEvasion=new();
+        public Submarine(){StateMachine.CurrentState=state_default;}
         public SubmarineParameters SP {get;}=new SubmarineParameters();
         public BoolValue IsSubmerged {get;}=new BoolValue();
         public float? SurfacedMaxSpeedKnots;

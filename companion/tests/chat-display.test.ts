@@ -66,6 +66,15 @@ test('replay labels distinguish the native wire forms of immediate weapon orders
   assert.deepEqual(trace.marks.map(m=>m.label),['Attack track','Engage track','Engage point','Deploy store'].map(label=>`Survey · ${label}`));
 });
 
+test('the live feed and replay distinguish starting and stopping submarine evasion',async()=>{
+  const orders=['start','stop'].map(setting_value=>({kind:7,actor_id:'A',setting_id:'evade',setting_value}));
+  const labels=['Patrol boat · Evade torpedo','Patrol boat · Stop torpedo evasion'];
+  const trace=await indexTrace(new Blob(orders.map(command=>JSON.stringify({command,actor_name:'Patrol boat'})+'\n')));
+  assert.deepEqual(trace.marks.map(m=>m.label),labels);
+  assert.deepEqual(orders.map(c=>activity({...prompt,event:'agent_tool',text:'evade',data:{actor_name:'Patrol boat',requested:{actor_id:'A',state:c.setting_value}}})?.title),labels);
+  assert.equal(commanderReceipt({stage:10,reason_code:'native_no_threatening_torpedo'}).event,'No current torpedo threat');
+});
+
 test('event disclosures use recorded facts and keep unfamiliar input text intact',()=>{
   const event={kind:'objective_changed',name:'Survey harbor',state:'complete',simulation_s:74};
   const display=activity({...prompt,data:{sender:'Game events',triggering_events:[event]}});

@@ -458,6 +458,7 @@ public static class ContractValidation
                     command.SettingValue is not ("local" or "follow_leader" or "synchronized") : command.SettingValue!="start"))) return "invalid_formation_order";
                  if (command.SettingId is "return-to-station" or "cancel-rtb" or "cease-fire" or "force-recover-launch" && command.SettingValue!="start") return "invalid_platform_setting";
                  if (command.SettingId=="return-to-base" && command.SettingValue is not ("start" or "cruise")) return "invalid_platform_setting";
+                 if (command.SettingId=="evade" && command.SettingValue is not ("start" or "stop")) return "invalid_platform_setting";
                  if (command.SettingId=="set-doctrine" && (command.SettingValue is not ("hold" or "tight" or "free_air" or "free_air_surface" or "update") ||
                      (command.SettingValue=="update" && command.SprintAndDrift==null && command.AllowAlignment==null && command.AaSalvoSize==null && command.FightersEngageAshm==null) ||
                      (command.AaSalvoSize!=null && command.AaSalvoSize is not ("one" or "two" or "saturation")))) return "invalid_platform_setting";

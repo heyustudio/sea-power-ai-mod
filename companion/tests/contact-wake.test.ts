@@ -22,6 +22,23 @@ test('friendly hits notify both owners and post-loss alerts do not wake the vict
   assert.deepEqual(relevant('other'),[]);
 });
 
+test('opening warning recovery skips stale, disabled, player-controlled and reattached history',()=>{
+  const alert=(sequence:number,simulation_s:number,actor_id='ship')=>({sequence,simulation_s,actor_id,kind:'own_unit_missile_inbound'});
+  const fresh=alert(4,59);
+  const frame={session_id:'link',scene_generation:1,snapshot_sequence:60,simulation_s:60,contacts:[],
+    own_units:[unit('ship',0),{...unit('manual',1),player_controlled:true}],
+    battlefield_events:[alert(1,15),alert(2,55,'manual'),{...alert(3,58),kind:'own_unit_hit'},fresh]};
+  const pending=(enabled:boolean,after?:number)=>{
+    const events=new MissionEvents();events.observe(frame,enabled,after);
+    events.observe({...frame,snapshot_sequence:61,simulation_s:61},true);
+    return events.pending(0,()=>true,true).immediate;
+  };
+  assert.deepEqual(pending(true,0),[fresh]);
+  assert.deepEqual(pending(true,4),[]);
+  assert.deepEqual(pending(true),[]);
+  assert.deepEqual(pending(false,0),[]);
+});
+
 test('only Theater wakes for generic contact arrivals; a shared missile plot is not a task warning',()=>{
   const events=new MissionEvents(),first={session_id:'link',scene_generation:1,simulation_s:1,
     own_units:[unit('leader',0),unit('wing',0.4),unit('other',3),unit('hawkeye',10)],
@@ -175,7 +192,7 @@ test('looping patrol waypoint arrivals and final waypoints stay deferred while n
   assert.deepEqual(events.pending(cursor,id=>id==='patrol',false,undefined,'CAP').immediate,[other],'another route is not covered by the current patrol');
 });
 
-test('threat warnings coalesce per formation within cooldown while keeping distinct formations and hits immediate',()=>{
+for(const kind of ['own_unit_missile_inbound','own_unit_torpedo_inbound'])test(`${kind} coalesces per formation within cooldown while keeping distinct formations and hits immediate`,()=>{
   const events=new MissionEvents();
   const f1a={...unit('a1',0),tactical_state:{formation_id:'formation-5'}};
   const f1b={...unit('a2',0.01),tactical_state:{formation_id:'formation-5'}};
@@ -185,7 +202,7 @@ test('threat warnings coalesce per formation within cooldown while keeping disti
   events.setOwners({a1:owner,a2:owner,a3:owner,b1:owner});
   const base={session_id:'link',scene_generation:1,simulation_s:1,own_units:[f1a,f1b,f2,independent],contacts:[]};
   events.observe(base,true);
-  const w1={sequence:1,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:100};
+  const w1={sequence:1,kind,actor_id:'a1',simulation_s:100};
   const c0=events.cursor;
   events.observe({...base,simulation_s:100,battlefield_events:[w1]},true);
   const p1=events.pending(c0,()=>true,false,undefined,owner);
@@ -193,17 +210,18 @@ test('threat warnings coalesce per formation within cooldown while keeping disti
   events.acknowledgeWarnings(p1.immediate,owner);
   const c1=events.cursor;
   // Same formation within 45s is deferred; a hit on the same formation and a warning on a second formation stay immediate.
-  const w2={sequence:2,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:120};
+  const w2={sequence:2,kind,actor_id:'a2',simulation_s:120};
   const hit={sequence:3,kind:'own_unit_hit',actor_id:'a1',simulation_s:121};
-  const wOther={sequence:4,kind:'own_unit_missile_inbound',actor_id:'b1',simulation_s:122};
+  const wOther={sequence:4,kind,actor_id:'b1',simulation_s:122};
   const gunfire={sequence:5,kind:'own_unit_under_fire',actor_id:'a2',simulation_s:123};
-  const wIndependent={sequence:6,kind:'own_unit_missile_inbound',actor_id:'a3',simulation_s:124};
-  events.observe({...base,simulation_s:124,battlefield_events:[w2,hit,wOther,gunfire,wIndependent]},true);
-  assert.deepEqual(events.pending(c1,()=>true,false,undefined,owner),{immediate:[hit,wOther,gunfire,wIndependent],deferred:[w2]});
-  events.acknowledgeWarnings([wOther,gunfire,wIndependent],owner);
+  const wIndependent={sequence:6,kind,actor_id:'a3',simulation_s:124};
+  const otherKind={sequence:7,kind:kind==='own_unit_missile_inbound'?'own_unit_torpedo_inbound':'own_unit_missile_inbound',actor_id:'a2',simulation_s:124};
+  events.observe({...base,simulation_s:124,battlefield_events:[w2,hit,wOther,gunfire,wIndependent,otherKind]},true);
+  assert.deepEqual(events.pending(c1,()=>true,false,undefined,owner),{immediate:[hit,wOther,gunfire,wIndependent,otherKind],deferred:[w2]});
+  events.acknowledgeWarnings([wOther,gunfire,wIndependent,otherKind],owner);
   const c2=events.cursor;
   // After 45s cooldown, formation-5 wakes immediately again.
-  const w3={sequence:7,kind:'own_unit_missile_inbound',actor_id:'a2',simulation_s:146};
+  const w3={sequence:8,kind,actor_id:'a2',simulation_s:146};
   events.observe({...base,simulation_s:146,battlefield_events:[w3]},true);
   assert.deepEqual(events.pending(c2,()=>true,false,undefined,owner),{immediate:[w3],deferred:[]});
   events.acknowledgeWarnings([w3],owner);
@@ -211,11 +229,11 @@ test('threat warnings coalesce per formation within cooldown while keeping disti
   events.setOwners({a1:owner,a2:'CAP',a3:owner,b1:owner});
   assert.deepEqual(events.pending(events.cursor,id=>id==='a2',false,undefined,'CAP').immediate,[w2],'a fresh deferred warning can still follow its actor to a new owner');
   // Stale throttled warnings (>= 45s old) are retired on ownership transfer instead of waking the new owner.
-  const w4={sequence:8,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:160};
+  const w4={sequence:9,kind,actor_id:'a1',simulation_s:160};
   events.observe({...base,simulation_s:160,battlefield_events:[w4]},true);
   assert.deepEqual(events.pending(events.cursor-1,id=>id==='a1',false,undefined,owner).immediate,[w4]);
   events.acknowledgeWarnings([w4],owner);
-  const w5={sequence:9,kind:'own_unit_missile_inbound',actor_id:'a1',simulation_s:170};
+  const w5={sequence:10,kind,actor_id:'a1',simulation_s:170};
   events.observe({...base,simulation_s:170,battlefield_events:[w5]},true);
   assert.deepEqual(events.pending(events.cursor-1,id=>id==='a1',false,undefined,owner).deferred,[w5]);
   events.observe({...base,simulation_s:230,battlefield_events:[]},true);
@@ -1309,11 +1327,13 @@ test('hostile torpedoes wake surface ships and submarines via tiered closing_thr
     ['contact_became_relevant','torp-1',[{kind:'closing_threat',tier:'outer',exposed_actor_ids:['ff-1'],vulnerable_actor_ids:['ff-1'],min_distance_nmi:6}]],
   ]);
   assert.equal(outer.sub.immediate[0]?.reasons[0].tier,'outer');
+  assert.equal(events.shouldSteerWarning(outer.sub.immediate[0],'Sub'),false);
   assert.deepEqual(outer.helo.immediate,[],'airborne helicopter ignores torpedo proximity');
 
   // Closing inside 3 nmi escalates immediately to inner tier even within outer cooldown.
   const inner=step(35,[torp('torp-1',2.5)]);
   assert.deepEqual(inner.sag.immediate.map(e=>[e.track_id,e.reasons[0].tier]),[['torp-1','inner']]);
+  assert.equal(events.shouldSteerWarning(inner.sag.immediate[0],'SAG'),false,'a plotted torpedo alone is not a native inbound warning');
 
   // Sibling torpedo arriving in the same octant 10s later is coalesced (deferred), while a later torpedo after 60s wakes immediately.
   const sibling=step(45,[torp('torp-1',2.3),torp('torp-2',2.4)]);

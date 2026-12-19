@@ -14,7 +14,7 @@ internal sealed class NativeBattlefieldHooks
     private const string PatchId="SeaPowerAi.PlayerBridge.Battlefield";
     private static readonly Harmony harmony=new Harmony(PatchId);
     private static readonly List<NativeBattlefieldHooks> active=new List<NativeBattlefieldHooks>(2);
-    private static bool patched,telemetryPatched,triggerPatched,ownHitsFromBlast;
+    private static bool patched,telemetryPatched,triggerPatched,ownHitsFromBlast,playerAlertsPatched,opponentAlertsPatched;
     private readonly NativeBattlefieldTelemetry? telemetry;
     private readonly NativeSurfaceNavigation navigation;
     private readonly NativeSurfaceEngagement? engagement;
@@ -77,9 +77,8 @@ internal sealed class NativeBattlefieldHooks
             ownHitsFromBlast=false;
             try {harmony.Patch(blastHit,transpiler:Callback(nameof(ObserveFirstBlastHit)));}
             catch(Exception error) when (!(error is OutOfMemoryException)) {ownHitsFromBlast=false;}
-            if(!ownHitsFromBlast)telemetry.NoteEventHookFault();
             Hook(launch,nameof(OnLaunch));Hook(hit,nameof(OnHit));
-            HookPlayerThreatAlerts();
+            HookThreatAlerts();
             // Harmony shares __state only between prefix/postfix on the same declaring type.
             // Combine prefix+postfix into one Patch call per method to avoid double IL emission & JIT.
             HookBoth(intercept,nameof(BeforeIntercept),nameof(OnIntercept));
@@ -96,24 +95,31 @@ internal sealed class NativeBattlefieldHooks
             if(landings!=null)foreach(var exit in landings.Exits)HookBoth(exit,nameof(BeforeLandingExit),nameof(AfterLandingExit));
             if(takeoffs!=null)foreach(var exit in takeoffs.Exits)HookBoth(exit,nameof(BeforeTakeoffExit),nameof(AfterTakeoffExit));
         }
-        else if (telemetry!=null && !ownHitsFromBlast) telemetry.NoteEventHookFault();
+        // Either link may have installed these persistent patches before the other attached.
+        if(!ownHitsFromBlast || !(opposing?opponentAlertsPatched:playerAlertsPatched))telemetry?.NoteEventHookFault();
         if (!patched) {patched=true;Hook(popup.Factory,nameof(OnPopup));}
         if (openings==null && !triggerPatched) {triggerPatched=true;Hook(triggerAction,nameof(OnTrigger));}
     }
-    private void HookPlayerThreatAlerts()
+    private void HookThreatAlerts()
     {
-        void Bind(string type,string method,string callback)
+        bool Bind(string type,string method,string? callback=null,string? transpiler=null)
         {
             try
             {
-                Hook(AccessTools.DeclaredMethod(game.GetType(type,true)!,method) ?? throw new MissingMethodException(type,method),callback);
+                var target=AccessTools.DeclaredMethod(game.GetType(type,true)!,method) ?? throw new MissingMethodException(type,method);
+                harmony.Patch(target,postfix:callback==null?null:Callback(callback),transpiler:transpiler==null?null:Callback(transpiler));
+                return true;
             }
-            catch(Exception error) when (!(error is OutOfMemoryException)) {telemetry?.NoteEventHookFault();}
+            catch(Exception error) when (!(error is OutOfMemoryException)) {return false;}
         }
-        // These are the player alert paths, not all gun discharges or internal missile assignments.
-        Bind("SeapowerUI.ViewModels.MainGameViewModel","TryRaisePlayerUnderFireAlert",nameof(OnUnderFireAlert));
+        playerAlertsPatched=Bind("SeapowerUI.ViewModels.MainGameViewModel","TryRaisePlayerUnderFireAlert",nameof(OnUnderFireAlert));
         foreach(var type in new[]{"SeaPower.ObjectBase","SeaPower.Aircraft","SeaPower.Vessel"})
-            Bind(type,"RaiseMissileAlert",nameof(OnMissileAlert));
+            playerAlertsPatched&=Bind(type,"RaiseMissileAlert",nameof(OnMissileAlert));
+        bool torpedoPatched=Bind("SeaPower.ObjectBase","set_ThreatingTorpedo",nameof(OnOpponentThreat),nameof(ObservePlayerTorpedoAlert));
+        playerAlertsPatched&=torpedoPatched;
+        opponentAlertsPatched=Bind("SeaPower.ObjectBase","set_ThreateningMissile",nameof(OnOpponentThreat)) && torpedoPatched;
+        opponentAlertsPatched&=Bind("SeaPower.WeaponSystemGun","fire",transpiler:nameof(ObserveOpponentGunfire));
+        opponentAlertsPatched&=Bind("SeaPower.WeaponSystemCIWS","StartFire",transpiler:nameof(ObserveOpponentGunfire));
     }
     public void Stop()
     {
@@ -158,8 +164,83 @@ internal sealed class NativeBattlefieldHooks
     private static void OnHit(object __0,object __1,object __2)=>Try(h=>h.telemetry?.RecordHit(__0,__1,__2,includeOwnVictim:!ownHitsFromBlast));
     private static void OnFirstBlastHit(object blast,object victim)=>Try(h=>h.telemetry?.RecordOwnBlastHit(blast,victim));
     private static void OnUnderFireAlert(object __0,bool __result)
-    {if(__result)Try(h=>h.telemetry?.RecordOwnThreatAlert(__0,missileInbound:false),playerOnly:true);}
-    private static void OnMissileAlert(object __instance)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(__instance,missileInbound:true),playerOnly:true);
+    {if(__result)Try(h=>h.telemetry?.RecordOwnThreatAlert(__0,NativeThreatAlert.UnderFire),playerOnly:true);}
+    private static void OnMissileAlert(object __instance)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(__instance,NativeThreatAlert.Missile),playerOnly:true);
+    private static void OnTorpedoAlert(object actor)=>Try(h=>h.telemetry?.RecordOwnThreatAlert(actor,NativeThreatAlert.Torpedo),playerOnly:true);
+
+    private static void OnOpponentThreat(SeaPower.ObjectBase __instance,SeaPower.WeaponBase? __0)
+    {
+        if(__0==null)return;
+        foreach(var hooks in active)
+        {
+            if(hooks.telemetry?.OpponentWarnings is not { } warnings)continue;
+            try
+            {
+                if(!warnings.FirstSelection(__instance,__0))continue;
+                // CheckForThreateningMissile also selects dangers to formation mates.
+                // Only the actual target gets RaiseMissileAlert. TorpedoIncoming has no such test.
+                if(__0 is SeaPower.Torpedo)hooks.telemetry.RecordOwnThreatAlert(__instance,NativeThreatAlert.Torpedo);
+                else if(__0 is SeaPower.Missile missile && missile.CurrentTarget==__instance)
+                    hooks.telemetry.RecordOwnThreatAlert(__instance,NativeThreatAlert.Missile);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException){hooks.telemetry.NoteEventHookFault();}
+        }
+    }
+
+    private static void OnOpponentGunfire(SeaPower.ObjectBase receiver,SeaPower.BaseSystem gun)
+    {
+        foreach(var hooks in active)
+        {
+            if(hooks.telemetry?.OpponentWarnings is not { } warnings)continue;
+            try
+            {
+                if(gun._baseObject!=null && receiver.isUnit() &&
+                    warnings.AcceptGunfire(receiver,gun._baseObject._taskforce,gun is SeaPower.WeaponSystemCIWS,SeaPower.GameTime.unscaledTime))
+                    hooks.telemetry.RecordOwnThreatAlert(receiver,NativeThreatAlert.UnderFire);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException){hooks.telemetry.NoteEventHookFault();}
+        }
+    }
+
+    private static IEnumerable<CodeInstruction> ObserveOpponentGunfire(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
+    {
+        // Both firing methods skip ReportUnderFireFrom for non-player targets. At the
+        // discharge site the receiver is already on the stack, past the dry-fire exits.
+        // Duplicate it for observation without changing any stock branch or UI timer.
+        var code=new List<CodeInstruction>(instructions);
+        var actor=typeof(SeaPower.ObjectBase);
+        var player=AccessTools.DeclaredMethod(actor,"get_IsPlayerObject");
+        var eligible=AccessTools.DeclaredMethod(actor,__originalMethod.DeclaringType==typeof(SeaPower.WeaponSystemCIWS)?"get_IsAirUnit":"isUnit");
+        var report=AccessTools.DeclaredMethod(actor,"ReportUnderFireFrom");
+        int site=-1;
+        for(int i=0;i+10<code.Count;i++)
+        {
+            if(!code[i].Calls(player) || !code[i+4].Calls(eligible) || !code[i+10].Calls(report))continue;
+            if(site>=0)throw new InvalidOperationException("ambiguous_gunfire_alert_site");
+            site=i;
+        }
+        if(site<0)throw new InvalidOperationException("missing_gunfire_alert_site");
+        code.InsertRange(site,new[]{new CodeInstruction(OpCodes.Dup),new CodeInstruction(OpCodes.Ldarg_0),
+            new CodeInstruction(OpCodes.Call,AccessTools.DeclaredMethod(typeof(NativeBattlefieldHooks),nameof(OnOpponentGunfire)))});
+        return code;
+    }
+
+    private static IEnumerable<CodeInstruction> ObservePlayerTorpedoAlert(IEnumerable<CodeInstruction> instructions)
+    {
+        // The setter runs on repeats and clears too. Only the stock TorpedoIncoming alert
+        // passes the player and already-reported checks. Forward just the receiving unit.
+        var raise=AccessTools.DeclaredMethod(typeof(SeapowerUI.ViewModels.MainGameViewModel),"RaiseAlert",new[]{typeof(SeaPower.ObjectBase),typeof(string)});
+        int matches=0;
+        foreach(var instruction in instructions)
+        {
+            yield return instruction;
+            if(!instruction.Calls(raise))continue;
+            matches++;
+            yield return new CodeInstruction(OpCodes.Ldarg_0);
+            yield return new CodeInstruction(OpCodes.Call,AccessTools.DeclaredMethod(typeof(NativeBattlefieldHooks),nameof(OnTorpedoAlert)));
+        }
+        if(matches!=1)throw new InvalidOperationException("unexpected_torpedo_alert_shape");
+    }
 
     private static IEnumerable<CodeInstruction> ObserveFirstBlastHit(IEnumerable<CodeInstruction> instructions,MethodBase __originalMethod)
     {

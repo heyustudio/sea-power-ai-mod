@@ -225,8 +225,9 @@ public sealed class SurfaceCommandBroker
                     if (ownedEngagement.SceneGeneration==command.SceneGeneration && ownedEngagement.CanRelease) context.ActorOwnedTaskIds.Add(ownedEngagement.TaskId);
             }
         }
-        if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire")
+        if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId is "cease-fire" or "formation-cease-fire" or "evade")
             context.PlatformCommand=current.Actors.TryGetValue(command.ActorId,out var advertised) &&
+                (command.SettingId!="evade" || controls?.Companion!=null && advertised.Kind==UnitKind.Submarine) &&
                 advertised.TacticalState?.NativeActions is string[] actions && Array.IndexOf(actions,command.SettingId.Replace('-','_'))>=0;
         if (command.Kind==CommandKind.SetPlatformSetting && command.SettingId=="force-recover-launch")
             context.PlatformCommand=context.PlatformCommand && current.Actors.TryGetValue(command.ActorId,out var deck) &&

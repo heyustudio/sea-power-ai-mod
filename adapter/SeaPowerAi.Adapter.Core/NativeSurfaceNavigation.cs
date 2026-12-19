@@ -43,7 +43,7 @@ public sealed partial class NativeSurfaceNavigation
     public const int MaximumCommandActors=2;
     public const int MaximumRootConnections=64;
     private readonly NativePlayerObservationSource source;
-    private readonly Type vessel,submarine,defaultState,vesselLoitering,submarineLoitering,vesselAirOps,headingCommand,actionNodeType,actionListType,waypointType;
+    private readonly Type vessel,submarine,defaultState,vesselLoitering,submarineLoitering,submarineEvasion,vesselAirOps,headingCommand,actionNodeType,actionListType,waypointType;
     private readonly Member controllable,hasControl,formation,manual,stateMachine,currentState,course,courseValue,root,graph,connections,nodeTask,
         graphDestroyed,rootActor,commandPosition,latitude,longitude,status;
     private readonly FieldInfo baseObject,reachable,setEmcon,returnToFormation,completionOrder,completionTarget,presetAttack;
@@ -214,6 +214,7 @@ public sealed partial class NativeSurfaceNavigation
         waypointType=task;
         vessel=game.GetType("SeaPower.Vessel",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;defaultState=game.GetType("VesselStates.Default",true)!;
         vesselLoitering=game.GetType("VesselStates.Loitering",true)!;submarineLoitering=game.GetType("SubmarineStates.Loitering",true)!;
+        submarineEvasion=game.GetType("SubmarineStates.TorpedoEvasion",true)!;
         vesselAirOps=game.GetType("VesselStates.PerformingAirOps",true)!;headingCommand=game.GetType("SeaPower.SetCourse",true)!;
         controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
         stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");
@@ -294,8 +295,7 @@ public sealed partial class NativeSurfaceNavigation
 
     private bool RouteController(object actor,bool platform,Type? state)
     {
-        // Stock waypoints live on _userRoot independently of non-emergency tactical/orbit states.
-        // Keep hard blocks on emergencies, missile/torpedo evasion, recovery, and human override.
+        // The queue on _userRoot can remain intact while a native reaction steers.
         if (state==defaultState) return true;
         if (!platform) return false;
         if (state==vesselLoitering || state==submarineLoitering || state?.Name is "Default" or "MovingInFormation" || platformMovement!.LandMobile(actor)) return true;
@@ -325,11 +325,11 @@ public sealed partial class NativeSurfaceNavigation
 
     private string? RouteAdmissionBlock(object actor,bool platform)
     {
-        // Air ops steer by CourseCommand, independently of the stock waypoint queue.
-        // Their heading hold is cleared by the native state on exit.
+        // Air ops steer by CourseCommand. Submarine evasion drives the rudder directly.
+        // Both can keep waypoints queued, including the next circuit of a patrol loop.
         var state=MovementState(actor);
         bool airOps=platform&&state==vesselAirOps;
-        if(!airOps&&!RouteController(actor,platform,state))return "unmapped_or_competing_controller";
+        if(!airOps&&!(platform&&state==submarineEvasion)&&!RouteController(actor,platform,state))return "unmapped_or_competing_controller";
         if(courseValue.Read(course.Read(actor)) is object currentCourse&&!(airOps&&currentCourse.GetType()==headingCommand))
             return "external_course_command";
         return null;
@@ -606,9 +606,10 @@ public sealed partial class NativeSurfaceNavigation
                     route && platform.Waypoints?.Length>0 && commandPosition.Read(nativeActor)!=null ?
                     "Heading to waypoint" : state?.Name;
             }
-            actor.MovementOwner=human ? MovementOwner.HumanOverride : route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
+            actor.MovementOwner=human ? MovementOwner.HumanOverride : state==submarineEvasion ? MovementOwner.NativeEmergency :
+                route ? MovementOwner.NativeRoute : MovementOwner.Unknown;
             actor.MovementOwnerReasonCode=human ? "human_override" : route ? "surface_default_route_controller" :
-                state==vesselAirOps ? "native_air_operations_steering" : "unmapped_or_competing_controller";
+                state==vesselAirOps ? "native_air_operations_steering" : state==submarineEvasion ? "native_torpedo_evasion_steering" : "unmapped_or_competing_controller";
             bool eligible=blocked==null && actor.FormationControl!=FormationControl.Unknown && !owned.ContainsKey(actor.ActorId) && !nativeRoutes.ContainsKey(actor.ActorId) &&
                 IsPreservableRoute(nativeActor,rootTasks,ownedPlatform);
             actor.Navigation=Capability(eligible);
@@ -839,7 +840,9 @@ public sealed partial class NativeSurfaceNavigation
         if (!result.NativeTaskPresent) {result.ReasonCode="owned_task_absent_not_completion_proof";return result;}
         string nativeStatus=Convert.ToString(status.Read(item.Task),CultureInfo.InvariantCulture) ?? "";
         bool human=(bool)manual.Read(item.Actor)!;
-        result.MovementOwner=human ? MovementOwner.HumanOverride : RouteController(item.Actor,source.CommandsOwnedPlatform(item.Scene),MovementState(item.Actor)) && courseValue.Read(course.Read(item.Actor))==null ? MovementOwner.NativeRoute : MovementOwner.Unknown;
+        var state=MovementState(item.Actor);
+        result.MovementOwner=human ? MovementOwner.HumanOverride : state==submarineEvasion ? MovementOwner.NativeEmergency :
+            RouteController(item.Actor,source.CommandsOwnedPlatform(item.Scene),state) && courseValue.Read(course.Read(item.Actor))==null ? MovementOwner.NativeRoute : MovementOwner.Unknown;
         if (nativeStatus=="Running") {result.State=OwnedTaskState.NativeRunning;result.ReasonCode=result.CommandPositionMatches && result.MovementOwner==MovementOwner.NativeRoute ? "native_running_target_matches" : "native_running_not_actuator_proof";}
         else if (nativeStatus=="Resting") {result.State=OwnedTaskState.Admitted;result.ReasonCode="native_task_waiting";}
         else result.ReasonCode="native_task_terminal_requires_observation";

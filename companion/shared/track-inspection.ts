@@ -158,7 +158,8 @@ export function trackInspection(snapshot:Row,id:string,launchDecks?:ReadonlyMap<
     for(const shot of weaponsInFlight)if(shot.launcher_id===u.actor_id&&shot.target_track_id)addEng(shot.target_track_id,'in_flight');
     const engagements=[...engMap.entries()].map(([trackId,phases])=>({trackId,label:contactName(trackId),phases:[...phases]}));
 
-    const movementOwner=u.movement_owner===5?'Human override':u.movement_owner_reason_code==='native_air_operations_steering'?'Air operations':undefined;
+    const movementOwner=u.movement_owner===5?'Human override':u.movement_owner_reason_code==='native_air_operations_steering'?'Air operations':
+      u.movement_owner_reason_code==='native_torpedo_evasion_steering'?'Torpedo evasion':undefined;
     const landAheadNmi=t.course_terrain?.status==='land_ahead'&&Number.isFinite(t.course_terrain.distance_to_land_on_course_nmi)
       ?t.course_terrain.distance_to_land_on_course_nmi:undefined;
 

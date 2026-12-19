@@ -180,7 +180,7 @@ test('control_wire_torpedo is exposed only to submarine commanders, defaults sho
       wire_speed_index:0,wire_speed_options_knots:[28,40,55],wire_max_speed_knots:40,...extra});
     const frame=(seq:number,weapons:Row[])=>({schema_version:1,session_id:link,scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
       simulation_s:seq,snapshot_sequence:seq,simulation_rate:1,contacts:[],own_weapons_in_flight:weapons,
-      own_units:[{actor_id:sub,kind:2,engage_contact:{availability:2,reason:0},surface_weapons:{known:true,remaining_request_budget:1,entries:[
+      own_units:[{actor_id:sub,kind:2,tactical_state:{native_actions:['evade']},engage_contact:{availability:2,reason:0},surface_weapons:{known:true,remaining_request_budget:1,entries:[
         {weapon_id:'weapon-moss',label:'MOSS',available_rounds:2,weapon_type:'MOSS',target_roles:'ASW',accepts_point:true},
       ]}},{actor_id:ship,kind:1}]});
     await bridge.observation(frame(1,[torp('shot-1')]));live.playEnabled=true;
@@ -223,10 +223,13 @@ test('control_wire_torpedo is exposed only to submarine commanders, defaults sho
       [7,'control-wire-torpedo','start',sub,'shot-2',true]);
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:sub,command_id:c2.command_id,simulation_s:2,stage:8,reason_code:'native_wire_torpedo_ordered_check_observation'});
     await done;
-    assert.ok(seenTools.get('Sub')?.includes('control_wire_torpedo'),'submarine commander receives control_wire_torpedo');
-    assert.ok(!seenTools.get('SAG')?.includes('control_wire_torpedo'),'fleet commander does not pay schema tokens for control_wire_torpedo');
-    assert.ok(!seenTools.get('Theater')?.includes('control_wire_torpedo'),'Theater does not pay schema tokens for control_wire_torpedo');
+    for(const name of ['control_wire_torpedo','evade']){
+      assert.ok(seenTools.get('Sub')?.includes(name),`submarine commander receives ${name}`);
+      assert.ok(!seenTools.get('SAG')?.includes(name),`fleet commander omits ${name}`);
+      assert.ok(!seenTools.get('Theater')?.includes(name),`Theater omits ${name}`);
+    }
     const subActions=live.chat.find(l=>l.thread==='Sub'&&l.text==='read_report')!.data!.result.own_units.find((u:Row)=>u.id===sub).available_actions;
+    assert.ok(subActions.includes('evade'),'submarine commander sees evasion in the boat report');
     assert.ok(subActions.includes('engage'),'MOSS-only sub advertises engage');
     assert.ok(!subActions.includes('attack_track'),'MOSS-only sub does not advertise attack_track');
     assert.equal(refused.length,2);

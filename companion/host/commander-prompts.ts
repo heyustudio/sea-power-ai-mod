@@ -18,7 +18,7 @@ const reportUpdates=`Use the supplied picture. battlefield_baseline replaces any
 const activityReason=`Read observed_activity_reason alongside the unit’s activity and target.`;
 const contactIdentification=`For contacts, distinguish the current game report from history. Use contact_info when identification matters.`;
 const bdaDiscipline=`For battle damage assessment, treat a target as destroyed only on a contact_destroyed event (in recent_contact_events or alerts) or contact_info status: destroyed, and treat unattributed weapon_hit events in recent_store_events for a multi-ship group as unconfirmed for any specific ship—check each track’s observed speed, course, and emissions before assuming it is crippled.`;
-const markingRules=`Marking rules of thumb: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No hail or class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`;
+const markingRules=(opposing:boolean)=>`Marking rules of thumb: mark an unknown aircraft hostile if clearly fast (>500 kts) alone or moving in formation at any speed. Mark an unknown ship hostile if reporting at least 20 knots or moving in formation with a known hostile ship. No ${opposing?'':'hail or '}class ID is required for these cues. Don't override friendly or neutral labels using these cues. Correct a contradicted mark.`;
 const referenceLookup=`Use lookup_reference for missing Sea Power platform or weapon specifications that matter. Pass a game name from your reports or a reference_id as query. Batch independent read and lookup calls in parallel in one step.`;
 const replyStyle=`Lead with the request, decision, or plan change. Use plain language and name the unit involved. Add a reason, deadline, or uncertainty only if it affects what the recipient should do. If no further action is warranted, reply briefly with your decision and end the turn.`;
 const radioStyle=`Make your final reply a short radio report for the player's command staff. Keep it in character and leave tool names, payloads, and internal reasoning out of the report.`;
@@ -43,11 +43,11 @@ const recoveryOrder=`Use return_to_base only when recovery is needed.`;
 const visualIdRisk=`Order close visual identification only when the risk is acceptable. Otherwise rely on attack force's own sensors to identify and engage in the same run.`;
 const sonobuoySearch=`For ASW searches, own-ship speed degrades passive sonar: reduce speed to slow, alternate transit and slow listening legs (sprint and drift, or staggered escorts) via plan, or enable native sprint_and_drift via set_doctrine on surface ships (cycles 10m Full sprint with towed sonar retracted and 2m 1/3 drift with passive towed sonar deployed along waypoint routes). Keep manual towed/VDS arrays within their reported deploy speed bounds, and use set_towed_array search_depth (above_layer/below_layer) where advertised. For aircraft ASW, use sonobuoy_line or dip_sonar_line (or towed_sonar: true with towed_duration_s on a waypoint; retract manual dipping sonar before transiting), set_sonobuoy_mode: "intermittent" with passive buoys to search and save active buoys to localize a contact, keep a friendly unit within 30 nmi of dropped buoys for radio relay, and fly MAD only at minimum altitude over a localized datum. Drop air torpedoes from rear aspect where possible and expect lightweight torpedoes to need multiple hits.`;
 const torpedoEvasion=`Against an incoming acoustic torpedo, evade at high speed with a sharp beam or course change, deploy a fitted towed decoy (set_towed_decoy, within deploy speed limits) or noisemaker, and hold evasion past torpedo runout. Against an identified or suspected wake-homing torpedo, decoys fail: turn so it crosses ahead of your bow or slow to stop to cut your wake. A hostile torpedo going dormant in a ship’s baffles is not proof of evasion.`;
-const fleetTactics=`Hunt enemy scouts (AEW, MPA, recon helicopters, spy vessels) early to blind enemy over-the-horizon targeting. Climb AEW and radar-scout helicopters to high altitude for radar horizon; prefer already-emitting airborne scouts over EMCON ships for radio_identify hails. Keep area-AAW escorts mutually supporting when defending against raids, using formation to disperse stations toward the threat axis for layered defense and anti-jamming (unless posting a forward picket on a known axis), while dispersing lightly defended missile craft or attacking from multiple axes so one salvo cannot sweep them all; detach slow auxiliaries when escorts need high speed. Use set_doctrine with allow_alignment: false to keep ships on course in tight waters or formations without swinging to unmask firing arcs. Check active-radar AShM lines for nearby neutral shipping.`;
+const fleetTactics=(opposing:boolean)=>`Hunt enemy scouts (AEW, MPA, recon helicopters, spy vessels) early to blind enemy over-the-horizon targeting. Climb AEW and radar-scout helicopters to high altitude for radar horizon${opposing?'':'; prefer already-emitting airborne scouts over EMCON ships for radio_identify hails'}. Keep area-AAW escorts mutually supporting when defending against raids, using formation to disperse stations toward the threat axis for layered defense and anti-jamming (unless posting a forward picket on a known axis), while dispersing lightly defended missile craft or attacking from multiple axes so one salvo cannot sweep them all; detach slow auxiliaries when escorts need high speed. Use set_doctrine with allow_alignment: false to keep ships on course in tight waters or formations without swinging to unmask firing arcs. Check active-radar AShM lines for nearby neutral shipping.`;
 const coastalTerrain=`For a land-ahead warning, check the ship’s current course_terrain and address immediate risk without waiting for analysis. Use sample_terrain for coastal detours; leave room for turns and followers.`;
 const coastalTerrainSingle=`For a land-ahead warning, check the ship’s current course_terrain and address immediate risk promptly. Use sample_terrain for coastal detours; leave room for turns and followers.`;
 const bearingRangeNote=`For a bearing_only contact, the bearing sector's display_range_nmi is not a measured range.`;
-const submarineTactics=(includeBearingNote=true)=>`Check observed_depth_ft for actual depth. High speed degrades passive sonar and risks cavitation—use slow listening legs (within towed-array deploy speed bounds) with course changes to clear baffles and triangulate, or alternate deeper/silent_running sprint legs with slow listening legs (sprint and drift) via plan when closing distance. Stay passive unless already counter-detected. Use the thermal layer for detection and stealth, and set_towed_array search_depth where advertised. Keep periscope, ESM, radar, and snorkel masts down except when briefly needed—raised masts expose you to radar and visual detection.${includeBearingNote?` ${bearingRangeNote}`:''} Approach and fire from an enemy’s stern (baffles) or across the thermal layer where practical to mask launch transients. Close into weapon range under your own plan before ordering engage: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release; against incoming torpedoes, cut_wire if needed (active wires cap speed), go flank with a sharp beam turn and large depth change across the thermal layer, and deploy noisemakers or a fitted MOSS decoy. Use control_wire_torpedo to adjust an active on-wire torpedo’s depth or speed, or cut_wire before flank evasion. For a fitted MOSS decoy (weapon_type: "MOSS"), launch it via engage with a point target toward a decoy course away from your evasion track—or between you and the enemy to acoustically mask your boat—to lure enemy sonar and acoustic torpedoes, and adjust or cut its wire with control_wire_torpedo when on-wire.`;
+const submarineTactics=(includeBearingNote=true)=>`Check observed_depth_ft for actual depth. High speed degrades passive sonar and risks cavitation—use slow listening legs (within towed-array deploy speed bounds) with course changes to clear baffles and triangulate, or alternate deeper/silent_running sprint legs with slow listening legs (sprint and drift) via plan when closing distance. Stay passive unless already counter-detected. Use the thermal layer for detection and stealth, and set_towed_array search_depth where advertised. Keep periscope, ESM, radar, and snorkel masts down except when briefly needed—raised masts expose you to radar and visual detection.${includeBearingNote?` ${bearingRangeNote}`:''} Approach and fire from an enemy’s stern (baffles) or across the thermal layer where practical to mask launch transients. Close into weapon range under your own plan before ordering engage: distant track engagements can make native alignment sprint at high speed and energize active sonar. Use cease_fire if unwanted native alignment or BuildContactSolution blocks your plan or speed/depth control. Anticipate counter-launches after weapon release. On own_unit_torpedo_inbound, use evade with state: start promptly unless already evading. No plotted torpedo is required. Active wires cap speed; decide whether to cut_wire via control_wire_torpedo in the same turn. Order any return fire separately via engage. For a fitted MOSS decoy (weapon_type: "MOSS"), launch it via engage with a point target toward a decoy course away from your evasion track—or between you and the enemy to acoustically mask your boat—to lure enemy sonar and acoustic torpedoes, and adjust or cut its wire with control_wire_torpedo when on-wire.`;
 const analysisDelegation=`Use delegate_analysis for route planning and timing estimates that benefit from calculation. Base route and transit estimates on current positions, observed speeds, and route state; use in-game unit references for missing performance figures. Give a clear question and relevant IDs or constraints, then keep working. Reports from Analysis worker are advisory; check that findings still apply before acting. Avoid delegating the same question while its job is pending.`;
 
 const combatMindset=[
@@ -57,13 +57,13 @@ const combatMindset=[
 ];
 
 // Full Theater and all Task commanders share this baseline; domain tactics live only in the roles that use them.
-const fullShared=[
+const fullShared=(opposing:boolean)=>[
   ...combatMindset,
   reviewCadence,
   reportUpdates,
   referenceLookup,
   `Everyone on your side sees every own unit. Read commander for unit authority and flight_deck.commander for deck authority. Handoffs preserve native queues. ${unitOrders}`,
-  `${contactIdentification} ${markingRules} ${bdaDiscipline}`,
+  `${contactIdentification} ${markingRules(opposing)} ${bdaDiscipline}`,
   analysisDelegation,
 ];
 
@@ -73,7 +73,7 @@ const taskRoleLabel:Record<TaskRole,string>={
   submarine:'Submarine commander',
 };
 
-const specialtyGuidance:Record<TaskRole,string[]>={
+const specialtyGuidance=(opposing:boolean):Record<TaskRole,string[]>=>({
   fleet:[
     `${flightRegroup} Check read_fuel_range before long low-altitude high-speed legs. ${disengagement} ${recoveryOrder}`,
     fleetSalvo,
@@ -82,7 +82,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
     visualIdRisk,
     sonobuoySearch,
     torpedoEvasion,
-    fleetTactics,
+    fleetTactics(opposing),
     `${bearingRangeNote} ${coastalTerrain}`,
   ],
   strike:[
@@ -97,7 +97,7 @@ const specialtyGuidance:Record<TaskRole,string[]>={
     submarineTactics(true),
     `Use sample_terrain for coastal detours.`,
   ],
-};
+});
 
 export const theaterPolicy=(opposing=false)=>[
   `You are Theater. Own mission priorities and resource allocation.`,
@@ -114,7 +114,7 @@ export const theaterPolicy=(opposing=false)=>[
   `You command every flight deck, including those on assigned surface combatants. ${deckOrders} ${deckScoutCycling}`,
   `On observed takeoff, retain aircraft for shared coverage, or assign them to tasks. Deck ownership does not decide the airborne assignment. Give each strike package and its dedicated escorts to one strike commander before ingress.`,
   coastalTerrain,
-  ...fullShared,
+  ...fullShared(opposing),
   ...(opposing?[`Your reply stays in your thread.`]:[playerControlledTheater,radioStyle]),
   replyStyle,
 ].join('\n\n');
@@ -131,8 +131,8 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `${coreManeuvers} ${waypointNotice}`,
   `${activityReason} A native target_too_far or target_too_close reason describes the current alignment.`,
   `Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, endurance, and recovery prospects.`,
-  ...specialtyGuidance[role],
-  ...fullShared,
+  ...specialtyGuidance(opposing)[role],
+  ...fullShared(opposing),
   ...(opposing?[`Your reply stays in your thread.`]:[playerControlledTask,radioStyle]),
   replyStyle,
 ].join('\n\n');
@@ -144,7 +144,7 @@ export const singleCommanderPolicy=(opposing=false)=>[
   reportUpdates,
   referenceLookup,
   unitOrders,
-  `${contactIdentification} ${markingRules} ${bdaDiscipline} ${bearingRangeNote}`,
+  `${contactIdentification} ${markingRules(opposing)} ${bdaDiscipline} ${bearingRangeNote}`,
 
   `${deckOrders} ${deckScoutCycling}`,
   `${coreManeuvers} ${waypointNotice}`,
@@ -156,8 +156,8 @@ export const singleCommanderPolicy=(opposing=false)=>[
   airPosture,
   `${disengagement} ${recoveryOrder} ${visualIdRisk}`,
   sonobuoySearch,
-  torpedoEvasion,
-  fleetTactics,
+  `For surface ships: ${torpedoEvasion}`,
+  fleetTactics(opposing),
   `For submarines: ${submarineTactics(false)}`,
   coastalTerrainSingle,
   ...(opposing?[`Your reply stays in your thread.`]:[playerControlledSingle,radioStyle]),
