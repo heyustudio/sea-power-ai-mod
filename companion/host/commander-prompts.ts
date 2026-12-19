@@ -129,7 +129,7 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `Theater commands every flight deck. You may ask Theater for air support if needed.`,
 
   `${coreManeuvers} ${waypointNotice}`,
-  `Expect turns on local events and Theater directives. Idle reviews are infrequent. Plan through the next decision and use wake_on_arrival if you need to reassess at an intermediate waypoint.`,
+  `Expect turns on local events and Theater directives. Plan through the next decision and use wake_on_arrival if you need to reassess at an intermediate waypoint.`,
   `${activityReason} A native target_too_far or target_too_close reason describes the current alignment.`,
   `Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, endurance, and recovery prospects.`,
   ...specialtyGuidance(opposing)[role],
