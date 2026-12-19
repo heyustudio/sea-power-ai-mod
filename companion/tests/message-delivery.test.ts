@@ -97,6 +97,7 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
     if(model.id===defaults.theater.model){
       if(last?.role==='user'&&text==='Delegate.')return call('assign_task_group',{name:'Survey',actors:['A'],order:'Inspect the harbor.'});
       if(last?.role==='user'&&text==='Send.')return call('send_message',{to:'Survey',text:'Inspect the north pier.'});
+      if(last?.role==='user'&&text==='Second.')return call('send_message',{to:'Survey',text:'Finish before dusk.'});
       if(last?.role==='user'&&text==='Revise.'){
         const status=inputs.find(s=>s.startsWith('Your pending outbound messages\n'))!;
         const [item]=JSON.parse(status.split('\n')[1]);replacement=item.submission;
@@ -105,8 +106,8 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
       }
     }else{
       contexts.push(inputs);
-      if(contexts.length===1){started.resolve();await hold.promise;return call('read_report',{});}
-      if(text==='From Theater: Inspect the south pier.'&&last?.role==='user')return call('send_message',{text:'Request a survey boat.'});
+      if(contexts.length===1){started.resolve();await hold.promise;return call('read_report',{actor_ids:['A']});}
+      if(text==='From Theater: Finish before dusk.'&&last?.role==='user')return call('send_message',{text:'Request a survey boat.'});
     }
     return fauxAssistantMessage('Done.');
   }));
@@ -114,17 +115,26 @@ test('Theater sees its pending steer, replaces it at the task boundary, and rece
   async function until(predicate:(l:ChatLine)=>boolean){while(!lines.some(predicate))await once(live,'chat');}
   async function send(text:string){const {submission}=await theater.send(text,text);await until(l=>l.event==='agent_reply'&&l.thread==='Theater'&&l.data?.submission===submission);}
   try{
-    await send('Delegate.');await started.promise;await send('Send.');await send('Revise.');
+    await send('Delegate.');await started.promise;await send('Send.');await send('Revise.');await send('Second.');
     assert.ok(replacement);
     assert.deepEqual(radio,[['Theater','Survey','Order: Inspect the harbor.']]);
     await assert.rejects(theater.send('Impersonate.','bad',{replaces_submission:replacement}),/own pending message/);
+    live.snapshot={...live.snapshot!,simulation_s:21,snapshot_sequence:21,own_units:[{actor_id:'A',speed_knots:19}]};
     hold.resolve();await until(l=>l.event==='agent_tool'&&l.thread==='Survey'&&l.text==='send_message');
-    assert.equal(contexts[1].at(-1),'From Theater: Inspect the south pier.');
+    assert.deepEqual(contexts[1].slice(-2),['From Theater: Inspect the south pier.','From Theater: Finish before dusk.']);
     assert.ok(!contexts.flat().includes('From Theater: Inspect the north pier.'));
-    const receipts=lines.filter(l=>l.text==='send_message');assert.deepEqual(receipts.map(l=>l.data?.mode),['steer','steer','queue']);
-    await until(l=>l.thread==='Theater'&&l.data?.submission===receipts[2].data!.submission&&l.data?.placement==='placed');
-    assert.deepEqual(radio,[['Theater','Survey','Order: Inspect the harbor.'],['Theater','Survey','Inspect the south pier.'],['Survey','Theater','Request a survey boat.']]);
-    await assert.rejects(theater.send('Rewrite the task request.','wrong-sender',{replaces_submission:receipts[2].data!.submission}),/own pending message/);
+    const reports=contexts[1].filter(s=>s.startsWith('Task update\n'));
+    assert.equal(reports.length,1,'coalesced steers share one report');
+    const delta=JSON.parse(reports[0].split('\n')[1]).battlefield_delta;
+    assert.equal(delta.base_snapshot_sequence,12);assert.equal(delta.snapshot_sequence,21);
+    assert.equal(delta.state_changes.patch.units.patch.A.set.speed_knots,19);
+    const receipts=lines.filter(l=>l.text==='send_message');assert.deepEqual(receipts.map(l=>l.data?.mode),['steer','steer','steer','queue']);
+    await until(l=>l.thread==='Theater'&&l.data?.submission===receipts[3].data!.submission&&l.data?.placement==='placed');
+    await until(l=>l.event==='agent_reply'&&l.thread==='Survey');
+    assert.deepEqual(contexts[2].filter(s=>s.startsWith('Task update\n')),reports,'the update stays in context through the next tool round');
+    assert.equal(lines.filter(l=>l.event==='agent_prompt_status'&&l.data?.battlefield_delta).length,1);
+    assert.deepEqual(radio,[['Theater','Survey','Order: Inspect the harbor.'],['Theater','Survey','Inspect the south pier.'],['Theater','Survey','Finish before dusk.'],['Survey','Theater','Request a survey boat.']]);
+    await assert.rejects(theater.send('Rewrite the task request.','wrong-sender',{replaces_submission:receipts[3].data!.submission}),/own pending message/);
   }finally{hold.resolve();await theater.close();await live.close();await rm(dir,{recursive:true,force:true});}
 });
 

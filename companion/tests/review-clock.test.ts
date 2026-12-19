@@ -53,7 +53,7 @@ test('ReviewClock staggers co-created groups, separates opposing phase, and enfo
   assert.equal(blue.slotReady(520,120,5),true);
 });
 
-test('simultaneous opening tasks stagger routine reviews, defer during slow sim, and keep routine timers after scoped event turns',{timeout:10000},async()=>{
+test('idle reviews stagger, defer during slow sim and restart on a scoped task event',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-stagger-')),session='stagger';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Stagger fixture',briefing:'',description:'',session};
   const advance=(t:number,battlefield_events:Row[]=[])=>{
@@ -75,7 +75,7 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     function listen(l:ChatLine){if(l.thread===thread&&l.event==='agent_reply'){clearTimeout(timer);live.off('chat',listen);ok();}}live.on('chat',listen);
   });
   // An unused specialty's interval must not narrow the slots for these three Fleet groups.
-  const settings={...defaults,strike:{...defaults.fleet,reviewIntervalSeconds:1}};
+  const settings={...defaults,fleet:{...defaults.fleet,reviewIntervalSeconds:120},strike:{...defaults.fleet,reviewIntervalSeconds:1}};
   let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
     live.playEnabled=true;
     const opened=Promise.all([nextReply('Theater'),nextReply('Alpha'),nextReply('Bravo'),nextReply('Charlie')]);
@@ -90,14 +90,14 @@ test('simultaneous opening tasks stagger routine reviews, defer during slow sim,
     const alphaReview=nextReply('Alpha');advance(70);await alphaReview;
     assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70]]);
 
-    // A scoped event turn on Bravo at wall=135 does not advance the full report cursor or starve Bravo's scheduled review at wall=140.
+    // Bravo's scoped event at wall=135 restarts its idle interval without consuming a routine slot.
     const bravoEvent=nextReply('Bravo');wall=135;advance(75,[{sequence:1,kind:'own_unit_hit',actor_id:'B',simulation_s:75}]);await bravoEvent;
-    const bravoReview=nextReply('Bravo');wall=145;advance(120);await bravoReview;
-    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Bravo',120]]);
+    wall=145;advance(120);await new Promise<void>(ok=>setImmediate(ok));
+    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70]]);
 
-    // Charlie still fires cleanly after Bravo's slot (145 + 20 = 165).
+    // Charlie keeps its original slot.
     const charlieReview=nextReply('Charlie');wall=165;advance(150);await charlieReview;
-    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Bravo',120],['Charlie',150]]);
+    assert.deepEqual(routinePrompts(),[['Theater',30],['Alpha',70],['Charlie',150]]);
 
     // Both roles are now due; Theater cannot jump an older task deadline on a delayed tick.
     const overdueTask=nextReply('Alpha');wall=1000;advance(230);await overdueTask;
@@ -210,7 +210,7 @@ test('task groups with zero operational units skip scheduled reviews while keepi
 });
 
 test('ReviewClock backs off sub commanders after consecutive no-op reviews and resets immediately on action or event',{timeout:10000},async()=>{
-  // Unit check on ReviewClock backoff curve: 1x -> 1x -> 2x -> 4x (capped at 600s) and reset.
+  // Unit check on ReviewClock backoff curve: 1x -> 1x -> 2x -> 4x and reset.
   const clock=new ReviewClock(0);
   clock.schedule(2,0,120,0,120,2);
   assert.equal(clock.backoffInterval(2,120),120);
@@ -284,12 +284,12 @@ test('ReviewClock backs off sub commanders after consecutive no-op reviews and r
     const r6=nextReply('Omaha');wall=1110;advance(1110);await r6;
     assert.equal(omahaRoutineCount(),5,'scheduled review coinciding with an event does not back off');
 
-    // An event arriving within 30s of the next scheduled review folds the routine review into the event turn (no duplicate 1s-later scheduled review).
+    // A local event just before the idle deadline stays scoped. It restarts the timer.
     const r7=nextReply('Omaha');wall=1215;advance(1215,[{sequence:3,kind:'own_unit_hit',actor_id:'sub-1',simulation_s:1215}]);await r7;
     const promptsAt1215=live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s===1215);
     assert.equal(promptsAt1215.length,1);
-    assert.equal(promptsAt1215[0].text.split('\n')[0],'Scheduled review','imminent scheduled review coalesces into the triggering event turn');
-    assert.equal(JSON.parse(promptsAt1215[0].text.split('\n')[1]).scheduled_review_due,true);
+    assert.equal(promptsAt1215[0].text.split('\n')[0],'Event notice');
+    assert.equal(JSON.parse(promptsAt1215[0].text.split('\n')[1]).scheduled_review_due,false);
     // At wall=1231 (past the old 1230 deadline), no back-to-back scheduled review fires.
     wall=1235;advance(1250);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s>1215).length,0,

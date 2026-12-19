@@ -137,7 +137,8 @@ test('only the exact sender echo is hidden in the combined feed; both records re
   const incoming={event:'agent_prompt',session:'s',thread:'Survey',text:'From Theater: Check the harbor.\nReport back.',simulation_s:3,data:{sender:'Theater',submission:4}};
   const rows=[receipt,{...receipt,data:{...receipt.data,submission:5,message:'New recording'}},{...receipt,session:'other'},
     {...incoming,thread:'Screen',text:'From Theater: Different recipient'},incoming];
-  const blob=new Blob(rows.map(r=>JSON.stringify(r)+'\n')),{marks}=await indexTrace(blob);
+  const update={...incoming,event:'agent_prompt_status',text:'',data:{submission:4,battlefield_delta:{snapshot_sequence:3}}};
+  const blob=new Blob([...rows,update].map(r=>JSON.stringify(r)+'\n')),{marks}=await indexTrace(blob);
   const receipts=marks.filter(m=>m.kind==='agent_tool');
   assert.deepEqual(receipts.map(m=>m.peerText),['Check the harbor.\nReport back.','New recording',undefined]);
   assert.deepEqual(withoutPeerEchoes(rows,row=>row.event,peerMessageKey),rows.slice(1));

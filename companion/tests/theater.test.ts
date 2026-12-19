@@ -187,7 +187,14 @@ test('roster handoffs and order revisions update independently; messages go thro
     }
     await run('Create Survey','Survey');await run('Create Screen','Screen');
     assert.deepEqual(await run('Transfer B','Survey','Screen'),{Survey:{name:'Survey',actors:['A']},Screen:{name:'Screen',actors:['C','B']}});
+    for(const thread of ['Survey','Screen']){
+      const updated=live.chat.findLast(l=>l.thread===thread&&l.event==='agent_prompt')!;
+      const delta=updated.data?.battlefield_delta;
+      assert.equal(delta?.state_changes.patch.units.patch.B.set.commander,'Screen',`${thread} gets the updated ownership on the same snapshot`);
+    }
     assert.deepEqual(await run('Change objective','Screen'),{Screen:{name:'Screen',order:'Escort the convoy to port.'}});
+    const revised=live.chat.findLast(l=>l.thread==='Screen'&&l.event==='agent_prompt')!.data?.battlefield_delta;
+    assert.equal(revised?.state_changes.patch.assignments.patch.Screen.set.order,'Escort the convoy to port.');
     await run('Reject missing order');assert.equal(rejected,true);
     await run('Inspect assignments');
     assert.deepEqual(live.chat.find(l=>l.text==='read_report')?.data?.result.assignments,{
@@ -402,7 +409,7 @@ test('after a failed summarization, local compaction lets the commander recover 
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
-test('Theater gets event-only notices, both roles get scheduled updates, and notices leave the clock and report cursor alone',{timeout:10000},async()=>{
+test('scoped notices preserve report cursors, tasks review after inactivity and Theater keeps its schedule',{timeout:10000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-event-wake-')),session='event-fixture';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Event fixture',briefing:'',description:'',session};
   const missile={sequence:1,kind:'own_unit_missile_inbound',actor_id:'A',simulation_s:35};
@@ -428,7 +435,8 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     const timer=setTimeout(()=>{live.off('chat',listen);fail(Error(`No ${event} from ${thread}`));},3000);
     function listen(l:ChatLine){if(l.thread===thread&&l.event===event){clearTimeout(timer);live.off('chat',listen);ok(l);}}live.on('chat',listen);
   });
-  let wall=0;const theater=await openTheater(live,dir,models,defaults,session,()=>wall);try{
+  const settings={...defaults,fleet:{...defaults.fleet,reviewIntervalSeconds:120}};
+  let wall=0;const theater=await openTheater(live,dir,models,settings,session,()=>wall);try{
     live.playEnabled=true;const opening=next('Theater','agent_reply');advance(30);await Promise.all([opening,started]);
     const urgent=next('Survey','agent_prompt');advance(35,[missile,gunfire]);
     const warning=await urgent;
@@ -454,14 +462,15 @@ test('Theater gets event-only notices, both roles get scheduled updates, and not
     assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),[hit]);
     assert.deepEqual(update.event_context.recent_unit_events,[hit]);
     assert.deepEqual(update.event_context.recent_contact_events,[destroyed]);
-    assert.match(roleInputs.get(defaults.theater.model)??'',/On an event-only turn, intervene only if Theater needs to make a decision/);
+    assert.match(roleInputs.get(defaults.theater.model)??'',/time-sensitive decision a group may miss, wake it with send_message/);
+    assert.match(roleInputs.get(defaults.fleet.model)??'',/use wake_on_arrival if you need to reassess/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/prefer Weapons Free vs Air \(free_air\) where advertised/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
     const arrival={sequence:5,kind:'waypoint_arrived',actor_id:'A',task_id:'route-1',simulation_s:40};
     const promptCount=live.chat.filter(l=>l.event==='agent_prompt').length;
     advance(40,[hit,arrival],2);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,promptCount);
-    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=defaults.fleet.reviewIntervalSeconds;advance(150,[],2);
+    const routine=next('Survey','agent_prompt'),routineReply=next('Survey','agent_reply');wall=settings.fleet.reviewIntervalSeconds;advance(150,[],2);
     const taskTick=await routine;assert.equal(taskTick.data?.sender,'Review clock');await routineReply;
     const [routineHeading,routinePacket]=taskTick.text.split('\n');assert.equal(routineHeading,'Scheduled review');
     assert.equal(JSON.parse(routinePacket).battlefield_delta.base_snapshot_sequence,30);
@@ -1727,7 +1736,7 @@ test('inherited_route_note appears only for the commander currently owning scena
     live.on('chat',onChat);
   });
   let now=0;
-  const theater=await openTheater(live,dir,models,defaults,session,()=>now);
+  const theater=await openTheater(live,dir,models,{...defaults,fleet:{...defaults.fleet,reviewIntervalSeconds:120}},session,()=>now);
   try{
     const opening=Promise.all([nextReply('Theater'),nextReply('Alpha Sub')]);
     live.snapshot={...live.snapshot!,simulation_s:30,snapshot_sequence:++seq};live.emit('snapshot',live.snapshot);

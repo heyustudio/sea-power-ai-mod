@@ -26,6 +26,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
   return <dl class="role-summary crt-screen"><For each={roles}>{role=>{
     const profile=()=>resolveProfile(props.settings,role);
     const cadence=()=>interval(profile().reviewIntervalSeconds);
+    const timing=()=>role==='theater'?`Reviews every ${cadence()} (real-world time)`:`Reviews after ${cadence()} of inactivity (real-world time)`;
     const provider=()=>props.providers.find(p=>p.id===profile().provider);
     const model=()=>provider()?.models.find(m=>m.id===profile().model);
     const status=()=>role!=='theater'&&props.settings.singleCommander?'Off in Single Commander':
@@ -35,7 +36,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
         <dd><strong>{model()?.name??profile().model}</strong>
           <small class="provider-identity"><ProviderBrand id={profile().provider}/>{provider()?.name??profile().provider}</small>
           <Show when={!model()}><small class="inline-error">Model unavailable</small></Show>
-        </dd><dd class="cadence" aria-label={`Reviews every ${cadence()} (real-world time)`} title={`Reviews every ${cadence()} (real-world time)`}>
+        </dd><dd class="cadence" aria-label={timing()} title={timing()}>
           <HugeiconsIcon icon={HistoryIcon} aria-hidden="true"/>{cadence()}
         </dd>
       </>}>{label=><dd class="role-summary-status">{label()}</dd>}</Show>
@@ -43,7 +44,7 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
   }}</For></dl>;
 }
 
-function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
+function ModelFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
   const provider=()=>props.providers.find(p=>p.id===props.value.provider),model=()=>provider()?.models.find(m=>m.id===props.value.model);
   const [minutesText,setMinutesText]=createSignal(formatReviewMinutes(props.value.reviewIntervalSeconds));
   createEffect(()=>{
@@ -69,8 +70,8 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
       <For each={provider()?.models}>{m=><option value={m.id} selected={props.value.model===m.id}>{m.name}</option>}</For></select></label>
     <label>Reasoning effort<select onChange={e=>props.change({effort:e.currentTarget.value})}>
       <Show when={!model()?.efforts.includes(props.value.effort)}><option value={props.value.effort} selected>{props.value.effort} (unavailable)</option></Show><For each={model()?.efforts}>{v=><option value={v} selected={props.value.effort===v}>{v==='default'?'Model default':v}</option>}</For></select></label>
-    <label>Review interval (real-world min)<input type="text" inputMode="decimal" required
-      title="Real-world minutes between routine reviews (not in-game time). Decimals are rounded to the nearest second."
+    <label>{props.role==='theater'?'Review interval':'Idle review interval'} (real-world min)<input type="text" inputMode="decimal" required
+      title={props.role==='theater'?'Real-world minutes between routine reviews. Decimals are rounded to the nearest second.':'Time without an event, message or other task input before a review. Repeated quiet reviews wait longer.'}
       placeholder="e.g. 2 or 0.5" value={minutesText()} onInput={e=>{
         const raw=e.currentTarget.value;
         const parsed=/^\s*(?:\d+(?:\.\d*)?|\.\d+)\s*$/.test(raw)?Number(raw):NaN;
@@ -105,7 +106,7 @@ function ModelFields(props:{value:Profile;providers:ProviderChoice[];change:(p:P
 
 function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
   return <div class="role-columns">
-    <ModelFields value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} singleCommander={props.singleCommander} onSingleCommander={props.onSingleCommander}/>
+    <ModelFields role={props.role} value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} singleCommander={props.singleCommander} onSingleCommander={props.onSingleCommander}/>
     <textarea class="role-instructions" aria-label={`${roleName[props.role]} additional instructions`} placeholder={`Additional ${roleName[props.role].toLowerCase()} instructions`} rows={4} maxLength={4000} value={props.value.instructions} onInput={e=>props.change({instructions:e.currentTarget.value})}/>
   </div>;
 }
@@ -272,10 +273,10 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
           <div class="task-role-heading">
             <h3><CommanderIcon role={activeTask()}/>{`${roleName[activeTask()]} Commander`}</h3>
             <Show when={activeSpecialty()}>{role=><label class="inherit-toggle">
-              <input type="checkbox" checked={taskInherits()} onChange={e=>setInherit(role(),e.currentTarget.checked)}/>Use Fleet model &amp; review interval
+              <input type="checkbox" checked={taskInherits()} onChange={e=>setInherit(role(),e.currentTarget.checked)}/>Use Fleet model &amp; idle review interval
             </label>}</Show>
           </div>
-          <p>{roleDescription[activeTask()]}</p>
+          <p>{roleDescription[activeTask()]} Events and Theater directives can wake this commander sooner.</p>
           <RoleFields role={activeTask()} value={resolveProfile(draft().settings,activeTask())} inherit={taskInherits()}
             providers={props.providers} change={update=>change(activeTask(),update)} addProviders={()=>setAddingProviders(true)}/>
         </Show>
@@ -328,7 +329,7 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
           <summary>Current mission settings{team().singleCommander?' · Single Commander':''}</summary><RoleSummary settings={team()} providers={catalog()}/>
           <For each={activeRoles(team())}>{role=>{
             const raw=()=>team()[role],profile=()=>resolveProfile(team(),role),inherited=()=>isSpecialtyRole(role)&&isInheritedProfile(raw());
-            return <small>{roleName[role]}: {inherited()?'Same model & review interval as Fleet':`${profile().effort} effort`}
+            return <small>{roleName[role]}: {inherited()?'Same model & idle review interval as Fleet':`${profile().effort} effort`}
               <Show when={!inherited()&&profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>
               <Show when={!inherited()&&profile().toolSchema}>{mode=>` · Tool schema: ${schemaLabel[mode()]}`}</Show>
               {` · ${profile().instructions||'No additional instructions'}`}</small>;

@@ -34,7 +34,7 @@ export type ProviderChoice={id:string;name:string;configured:boolean;saved?:bool
 export type AzureConfig={url:string;deploymentMap:string;apiVersion:string;hasKey:boolean;hasEnvironmentEndpoint:boolean};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',reviewIntervalSeconds:300,instructions:''},
-  fleet:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',reviewIntervalSeconds:120,instructions:''},
+  fleet:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',reviewIntervalSeconds:600,instructions:''},
   strike:{inheritFleet:true,instructions:''},
   submarine:{inheritFleet:true,instructions:''},
 };

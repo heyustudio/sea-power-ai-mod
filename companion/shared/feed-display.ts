@@ -45,6 +45,7 @@ export function reviewActivity(row:Row):{title:string;context?:string;events?:Ro
   const sender=row.data?.sender;
   if(sender==='Recovery')return {title:'Recovery review'};
   const events=Array.isArray(row.data?.triggering_events)?row.data.triggering_events as Row[]:[];
+  if(row.data?.review_kind==='idle')return {title:'Idle review',events};
   const scheduled=row.data?.review_interval_wall_s!=null||row.data?.review_interval_sim_s!=null||['Mission clock','Review clock'].includes(sender);
   if(!events.length&&!scheduled&&sender!=='Game events')return;
   return {title:scheduled?'Scheduled review':'Game events',context:events.length?`${events.length} ${events.length===1?'event':'events'}`:undefined,events};
