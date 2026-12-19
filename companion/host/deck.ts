@@ -1,11 +1,14 @@
-import {lit,num,obj,union,type Static} from '@earendil-works/pi-schema';
+import {bool,lit,num,obj,opt,union,type Static} from '@earendil-works/pi-schema';
+import {stripRichText} from '../shared/mission-briefing.ts';
 import type {Row} from '../shared/replay.ts';
 import {reportedId,unitArgs} from './tool-inputs.ts';
 
 export const wireLaunchLimit=16;
 export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('launch'),aircraft_id:reportedId('Aircraft ID from flight_deck.standby_aircraft.'),
-    loadout_id:reportedId('Available loadout ID for the selected standby aircraft (call read_report with section: "deck" and the deck actor_id for loadout_ids and stores).'),count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1,description:'Launch count within the aircraft and selected loadout max_launch_count.'})}),
+    loadout_id:reportedId('Available loadout ID for the selected standby aircraft (call read_report with section: "deck" and the deck actor_id for loadout_ids and stores).'),
+    count:num({minimum:1,maximum:wireLaunchLimit,multipleOf:1,description:'Launch count within the aircraft and selected loadout max_launch_count.'}),
+    hold:opt(bool({description:'Prepare now and hold for authorize_launch when ready. Defaults to false (launch when ready).'}))}),
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
   obj({op:lit('cancel_launch',{description:'Cancel aircraft still waiting to spawn using an exact launch_id from flight_deck.owned_pending.'}),
     launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
@@ -63,6 +66,8 @@ export function deckReport(unit:Row,includeStores=false,mode:DeckReportMode|bool
   const activeStock=unit.tactical_state.aircraft?.filter((a:Row)=>a.count>0);
   const ownedPending=deck.owned_pending?.map((p:Row)=>({launch_id:p.launch_id,aircraft_id:p.aircraft_id,loadout_id:p.loadout_id,count:p.count,cancel_requested:p.cancel_requested}))??null;
   const pendingGroups=deck.pending_groups?.map((g:Row)=>({launch_id:g.launch_id,name:g.name,count:g.count,loadout_name:g.loadout_name,phase:g.phase,launch_allowed:g.launch_allowed,
+    ...(g.ground_crew!=null?{ground_crew:g.ground_crew}:{}),...(g.eta_s!=null?{eta_s:g.eta_s}:{}),
+    ...(deckMode==='full'&&g.info?{info:stripRichText(g.info)}:{}),
     ...(includeStores?{stores:g.stores??null}:{})}))??null;
   if(deckMode==='compact'){
     const compactStandby=activeStock?.length?activeStock.map((a:Row)=>({aircraft_id:a.aircraft_id,name:a.name,count:a.count,

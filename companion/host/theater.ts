@@ -721,7 +721,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return pendingMessages(harness,id,recipients,context);
   }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section lists flight decks with stores per aircraft. A complete unscoped read resets your cursor. Accepted orders take minutes; do not re-read in the same turn to poll. Continue report_page with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
+  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section includes preparation status and stores per aircraft. A complete unscoped read resets your cursor. Accepted orders take minutes; do not re-read in the same turn to poll. Continue report_page with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
     execute:(args,api)=>{validateReportInput(args);const {actor_ids,section,page_token}=args;return withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){packet=reads.next(id,key,page_token);}
@@ -978,11 +978,12 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const messageDesc='Message the recipient only when they need to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—the recipient already sees the shared plot and events. Check your pending messages before repeating a request or directive.';
   const messageFields={
-    text:str({pattern:'\\S',description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
+    text:str({minLength:1,description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
     replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'Optional: submission ID of your still-queued message to the same recipient to replace; if already placed, this is delivered as a new message.'}))};
   const executeMessage=({to:requestedTo,text,mode,replaces_submission}:{to?:string;text:string;mode?:'queue'|'steer';replaces_submission?:number},api:{conversationId:ConversationId;taskId:unknown})=>{
     const to=api.conversationId===root.id?(requestedTo??''):'Theater';
     const epoch=live.playEpoch;return withLease(async leaseEpoch=>{
+    if(!text.trim())throw Error('Provide nonblank message text');
     const {name,all}=await scope(api.conversationId);
     const target=to==='Theater'?root.id:all.find(a=>a.name===to)?.id;
     if(!target||target===api.conversationId)throw Error('Unknown or self recipient');
@@ -997,7 +998,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     if(error instanceof ReplacementError)return result({status:error.status,reason:error.message,replaces_submission});
     throw error;
   });};
-  const theaterMessage=defineTool({name:'send_message',description:messageDesc,parameters:obj({to:str({pattern:'\\S',description:'Exact task group name from assignments.'}),...messageFields}),replay:'unsafe',execute:executeMessage});
+  const theaterMessage=defineTool({name:'send_message',description:messageDesc,parameters:obj({to:str({minLength:1,description:'Exact task group name from assignments.'}),...messageFields}),replay:'unsafe',execute:executeMessage});
   const taskMessage=defineTool({name:'send_message',description:'Message Theater only when it needs to act, decide, or adjust a commitment. Never message just to relay shared plot updates, contact or loss notices, unavailable tracks, or an acknowledgment with no action—Theater already sees the shared plot and events. Check your pending messages before repeating a request.',parameters:obj(messageFields),replay:'unsafe',execute:executeMessage});
   const liveActorIds=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.tactical_state?.damage_state!=='destroyed').map((u:Row)=>u.actor_id));
   const plan=defineTool({name:'plan',description:'Queue or revise a unit’s native route. Omit optional leg fields to keep current settings unchanged. On leg start: speed and altitude_ft/vertical apply while transiting to leg.point. On arrival at leg.point: emcon, sensors (air_radar/surface_radar/active_sonar/towed_sonar), posture, attack, and finish trigger only after reaching leg.point—use act for immediate weapon, sensor, posture, or recovery orders from the unit’s current position. Inherited "scenario"/"native" legs in waypoint_queue carry their own leg-start and arrival transitions that override earlier act tweaks; replace them with plan when you want your own profile to persist. For an attack waypoint, place leg.point at the launch position and set attack: {"target": {"track_id":"..."} or point, "weapon_id":"...", "rounds":...} on the same leg. On a land refusal, use native_receipt.route_land_intersection to plan a detour.',parameters:waypointToolArgs,replay:'unsafe',execute:async(a,api)=>{const epoch=live.playEpoch;try{validatePlanInput(a);}catch(error){await recordRefusal(api.conversationId,epoch,'plan',a,error);throw error;}return assignedOrder(api.conversationId,'plan',a,(name,linkId)=>{
@@ -1481,7 +1482,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const taskTools=defineExtension({name:'task-control',tools:[giveBack,taskMessage]});if(!singleCommander)registry.install(taskTools);
   const taskExtensions=delegation?[readTools,groupTools,taskTools,delegation,contextRecovery,briefingAttachments,requestHealth]:[readTools,groupTools,taskTools,contextRecovery,briefingAttachments,requestHealth];
   const extensionsForTask=(r:TaskRole)=>r==='submarine'?[...taskExtensions,submarineTools]:taskExtensions;
-  const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({pattern:'\\S'}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({pattern:'\\S'}))}),replay:'unsafe',execute:async(args,api)=>{
+  const assign=defineTool({name:'assign_task_group',description:'Create a task group with a full roster and one short order. For an existing group, actors replaces the full roster; order replaces the objective and limits. Omitted fields stay as they are. Added units transfer; removed units return to Theater. An empty roster ends the group. Existing native orders continue.',parameters:obj({name:str({minLength:1}),role:opt(oneOf(taskRoles,{description:'Commander specialty, fixed at creation. When omitted for a new group, defaults to submarine for an all-submarine roster or fleet otherwise.'})),actors:opt(arr(actorId,{uniqueItems:true})),order:opt(str({minLength:1}))}),replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{
       if(api.conversationId!==root.id||args.name==='Theater'||args.name==='Player'||!args.name.trim())throw Error('Invalid assignment');
@@ -1544,13 +1545,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw error;
     }
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft; authorize_launch releases a ready, held group; cancel_launch cancels aircraft still waiting to spawn (launch_id from owned_pending); force_recover Force Recovers one eligible grounded aircraft blocking the deck (aircraft_actor_id from force_recoverable_aircraft). Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. launch queues standby aircraft; authorize_launch releases a ready, held group. In pending_groups, eta_s estimates simulation seconds left to prepare with the current ground_crew. Runway waits can follow. launch_task_count counts only aircraft spawned for launch, so zero is normal during preparation. cancel_launch discards preparation for aircraft still waiting to spawn (launch_id from owned_pending). force_recover requests Force Recover for one eligible grounded aircraft blocking the deck (aircraft_actor_id from force_recoverable_aircraft); verify clearance by later motion or takeoff.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{validateFlightDeckInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'flight_deck',{...args.action,actor_id:args.actor_id},error);throw error;}
     const {actor_id,action:a}=args;
     return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id},(name,linkId)=>{
       switch(a.op){
-        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,linkId);
+        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,linkId,a.hold);
         case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,linkId);
         case 'cancel_launch':return live.cancelPendingLaunch(session,actor_id,a.launch_id,name,linkId);
         case 'force_recover':return live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,linkId);

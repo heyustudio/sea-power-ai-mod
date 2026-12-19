@@ -40,6 +40,16 @@ function check<T>(schema:Schema<T>,accepted:unknown[],rejected:(unknown|[unknown
   }
 }
 
+test('whole-string grammar decoders can emit complete reported IDs and multiword names',()=>{
+  // Model a decoder that treats JSON Schema pattern as a whole-string grammar.
+  const grammar=<T>(schema:Schema<T>):Schema<T>=>JSON.parse(JSON.stringify(schema),(key,v)=>key==='pattern'?`^(?:${v})$`:v);
+  const plan={actor_id:'actor-19',legs:[{point,attack:{target:{track_id:'track-12'},weapon_id:'weapon-1'}}]};
+  check(grammar(waypointToolArgs),[plan],[{...plan,actor_id:' '},{...plan,actor_id:'x'.repeat(129)}]);
+  check(grammar(reportToolArgs),[{actor_ids:['actor-19','actor-20']},{page_token:'page-123'}],[{page_token:'x'.repeat(65)}]);
+  check(grammar(flightDeckToolArgs),[{actor_id:'actor-1',action:{op:'authorize_launch',launch_id:'launch-21'}}],[]);
+  check(grammar(referenceToolArgs),[{query:'Survey aircraft'}],[{query:'  '}],validateReferenceInput);
+});
+
 test('plan validates routes and movementActions validates immediate movement orders cleanly',()=>{
   check(waypointToolArgs,[
     {...unit,legs:[{point}]},
@@ -156,8 +166,9 @@ test('aircraft waypoints use altitude_ft while submarines keep vertical depth ba
 
 test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
   const launch={op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
-  check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}}],
-    [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}}],validateFlightDeckInput);
+  check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}},{...unit,action:{...launch,count:2,hold:true}}],
+    [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}},
+      {...unit,action:{...launch,count:1,hold:'later'}},{...unit,action:{op:'authorize_launch',launch_id:'launch-2',hold:true}}],validateFlightDeckInput);
   check(flightDeckToolArgs,[{...unit,action:{op:'cancel_launch',launch_id:'pending'}},{...unit,action:{op:'force_recover',aircraft_actor_id:'grounded'}}],[
     [{...unit,action:{op:'cancel_launch'}},/launch_id: missing/],
     [{...unit,action:{op:'force_recover'}},/aircraft_actor_id: missing/],

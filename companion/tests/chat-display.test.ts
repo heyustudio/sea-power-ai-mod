@@ -4,7 +4,7 @@ import {promptAddress,replyAddress,sentMessageAddress,structuredPrompt,type Chat
 import {activity,collapseActivity,eventFact,messagePreview,reviewText} from '../web/chat-display.ts';
 import {commanderNameColor,taskFeedColor} from '../shared/commander-colors.ts';
 import {indexTrace} from '../shared/replay.ts';
-import {activityCounts,commanderReceipt,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
+import {activityCounts,commanderReceipt,orderAction,receiptLabel,reportedReceipt} from '../shared/feed-display.ts';
 
 const prompt:ChatLine={event:'agent_prompt',thread:'Theater',session:'fixture',simulation_s:74,text:'Check the current report.\n{"scheduled_review_due":false}'};
 
@@ -46,6 +46,10 @@ test('only automatic inputs and tools are collapsed; operator and peer messages 
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'read_report'}),{title:'Theater · Read report',context:undefined});
   assert.equal(activity({...prompt,event:'agent_tool',text:'flight_deck',data:{actor_name:'Carrier',requested:{actor_id:'ship-1',op:'authorize_launch'}}})?.title,
     'Carrier · Authorize prepared launch');
+  assert.deepEqual(activity({...prompt,event:'agent_tool',text:'flight_deck',data:{actor_name:'Carrier',requested:{op:'launch',hold:true},
+    native_receipt:{stage:8,reason_code:'native_aircraft_preparation_queued_for_hold'}}}),
+    {title:'Carrier · Prepare and hold aircraft',context:'Preparation queued; launch held'});
+  assert.equal(orderAction({kind:7,setting_id:'launch-aircraft',setting_value:'hold'}),'Prepare and hold aircraft');
   assert.deepEqual(activity({...prompt,event:'agent_tool',text:'act',data:{actor_name:'Lockwood',requested:{actor_id:'ship-1',op:'visual_identify'},
     native_receipt:{stage:8,reason_code:'native_setting_order_returned_check_observation'}}}),
   {title:'Lockwood · Request visual identification',context:'Setting sent'});

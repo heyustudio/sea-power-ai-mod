@@ -194,12 +194,14 @@ Use `read_report` with `section: "deck"` and the deck's `actor_id` in `actor_ids
 
 | `op` | Additional fields |
 | --- | --- |
-| `launch` | `aircraft_id`, `loadout_id`, and `count` (1–16, within both the aircraft and selected loadout `max_launch_count`). Use `flight_deck.standby_aircraft`. |
-| `authorize_launch` | `launch_id` of a ready, held group in `flight_deck.pending_groups`. |
-| `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. |
+| `launch` | Choose `aircraft_id`, `loadout_id`, and `count` (1–16, within both `max_launch_count` limits) from `flight_deck.standby_aircraft`. The group launches when ready by default. Set `hold: true` to prepare it for a later release. |
+| `authorize_launch` | Release the existing `launch_id` with `phase: "ready"` and `launch_allowed: false` in `flight_deck.pending_groups`. Theater receives `deck_group_ready` when a held group becomes available. |
+| `cancel_launch` | Use `launch_id` from `flight_deck.owned_pending` to cancel aircraft still pending spawn. Requeuing starts preparation over. |
 | `force_recover` | Use `aircraft_actor_id` from `flight_deck.force_recoverable_aircraft` to Force Recover one eligible grounded aircraft already in the launch workflow. |
 
-`pending_groups[].count` is the number still waiting to spawn; `launch_task_count` counts aircraft already in the launch workflow. After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `act` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
+Follow preparation by `launch_id` in `pending_groups`. Each group's `count` is the number still waiting to spawn. `ground_crew` gives the current crew allocation. While preparing, `eta_s` estimates simulation seconds to finish preparation at the current rate. It can change as crews move between groups and is omitted when timing is unknown. The deck read includes native status text in `info` when available. Long waits are normal. `launch_task_count` counts aircraft already spawned into the launch sequence, so it can stay at zero throughout preparation.
+
+After a Force Recover request, check the deck and other aircraft for clearance or renewed movement. Takeoff is a separate observation. For recovery of airborne aircraft, the aircraft commander uses `act` with `op: "return_to_base"`; `landing_in_progress` reports an active landing sequence. A confirmed landing goes to both Theater and the aircraft commander. Check current standby availability before relaunching.
 
 ## Assignment tools
 

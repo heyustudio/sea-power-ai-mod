@@ -4,7 +4,8 @@ import {Cancel01Icon} from '@hugeicons/core-free-icons';
 import {symbolLabel} from '../shared/ntds.ts';
 import type {Plot} from '../shared/replay.ts';
 import type {TrackInspection} from '../shared/track-inspection.ts';
-import type {UnitInventory} from '../shared/unit-inventory.ts';
+import type {DeckGroup,UnitInventory} from '../shared/unit-inventory.ts';
+import {simClock} from '../shared/mission-clock.ts';
 import {IconButton} from './IconButton.tsx';
 import {jammingBadge} from './track-overlays.ts';
 import {FactList,formatNumber,formatPoint,humanize,RouteSteps,TrackGlyph,type FactRow} from './card-parts.tsx';
@@ -24,6 +25,12 @@ const domains={aircraft:'Aircraft',helicopter:'Helicopter',surface:'Surface ship
 const phaseLabels:Record<string,string>={queued:'Queued',mount:'Firing',in_flight:'In flight',aligning:'Aligning'};
 const angleDiff=(a:number,b:number)=>Math.abs(((a-b)%360+540)%360-180);
 
+function deckStatus(g:DeckGroup){
+  return [g.loadout,humanize(g.phase),g.launchAllowed===false?'Launch held':undefined,
+    g.groundCrew!=null?`Ground crew: ${g.groundCrew}`:undefined,
+    g.prepSeconds!=null?`~${simClock(g.prepSeconds)} prep left`:undefined].filter(Boolean).join(' · ');
+}
+
 function InventoryDetails(props:{inventory:UnitInventory}){
   return <details class="track-inventory crt-screen"><summary>Weapons &amp; flight deck</summary>
     <Show when={props.inventory.weapons}>{weapons=><section>
@@ -36,7 +43,7 @@ function InventoryDetails(props:{inventory:UnitInventory}){
     </section>}</Show>
     <Show when={props.inventory.deck}>{deck=><section>
       <h3>Flight deck</h3><small>{deck().pending} pending · {deck().launchTasks} launch tasks{deck().recovering?' · Recovery in progress':''}</small>
-      <ul><Index each={deck().groups}>{g=><li><div>{g().name}<small>{[g().loadout,humanize(g().phase)].filter(Boolean).join(' · ')}</small></div><span>×{g().count}</span></li>}</Index></ul>
+      <ul><Index each={deck().groups}>{g=><li><div>{g().name}<small>{deckStatus(g())}</small></div><span>×{g().count}</span></li>}</Index></ul>
     </section>}</Show>
   </details>;
 }

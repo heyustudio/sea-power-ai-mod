@@ -462,7 +462,8 @@ public static class ContractValidation
                      (command.SettingValue=="update" && command.SprintAndDrift==null && command.AllowAlignment==null && command.AaSalvoSize==null && command.FightersEngageAshm==null) ||
                      (command.AaSalvoSize!=null && command.AaSalvoSize is not ("one" or "two" or "saturation")))) return "invalid_platform_setting";
                 if (command.SettingId=="sonobuoy-mode" && command.SettingValue is not ("above_layer" or "below_layer" or "intermittent")) return "invalid_platform_setting";
-                if (launchAircraft && (!Token(command.AircraftId) || !Token(command.LoadoutId) || command.AircraftCount is null || command.AircraftCount<1 || command.AircraftCount>16)) return "invalid_aircraft_launch";
+                if (launchAircraft && (command.SettingValue is not ("start" or "hold") || !Token(command.AircraftId) || !Token(command.LoadoutId) ||
+                    command.AircraftCount is null or <1 or >16)) return "invalid_aircraft_launch";
                 if (wireTorpedo && (command.SettingValue!="start" || !Token(command.ShotId) ||
                     (command.WireDepthFeet==null && command.WireSpeedIndex==null && command.CutWire!=true) ||
                     (command.WireDepthFeet!=null && (!Finite(command.WireDepthFeet.Value) || command.WireDepthFeet<0 || command.WireDepthFeet>10000)) ||
@@ -677,6 +678,11 @@ public static class ContractValidation
                         if(fit==null || fit.MaxLaunchCount is int max && (max is <1 or >16 || max>type.Count ||
                             type.MaxLaunchCount==null || max>type.MaxLaunchCount || fit.Available!=true))return "invalid_loadout_launch_count";
                 }
+            if (unit.TacticalState?.FlightDeck?.PendingGroups is {} groups)
+                foreach (var group in groups)
+                    if (group==null || group.GroundCrew<0 || (group.Info!=null && !DisplayText(group.Info)) ||
+                        (group.PreparationEtaSeconds is int eta && (eta<0 || group.Phase!="preparing" || group.GroundCrew is not >0)))
+                        return "invalid_deck_preparation";
             if (unit.TacticalState?.AircraftUnchanged==true && unit.TacticalState.Aircraft!=null) return "invalid_aircraft_unchanged";
             if (unit.TacticalState?.VerticalPresetsUnchanged==true && unit.TacticalState.VerticalPresets!=null) return "invalid_vertical_presets_unchanged";
             if (unit.TacticalState?.CriticalEffects is string[] effects && (effects.Length>4 ||

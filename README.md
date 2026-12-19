@@ -26,6 +26,8 @@ Open **Commander** from the main menu, scenario selection, a mission or campaign
 
 During a mission, open **Event Log → Commanders** to browse **All commanders**, **Theater**, and each task commander with their latest message, and select a row to open its feed (**<** returns to the list). With **Player commander** on, enter a message above the list and press **Enter** or click **Send** to reach your Theater commander. Commander colors match the live and replay feeds. From the pause menu, choose **Commander → Open live game** to follow the live map and message the active commander for either side in the companion browser’s **Play** tab. Select and launch missions in Sea Power itself.
 
+For a timed launch, ask Theater to prepare aircraft and hold them for a later order. Select the carrier or airfield on the companion map and expand **Weapons & flight deck** to see held flights, assigned ground crews and estimated preparation time when available. Aircraft may still need to wait for a clear deck or runway after preparation.
+
 ## Review a recording
 
 Choose **Commander → Open replays** outside a running mission, even with capture off. Closing the browser tab leaves the companion running; exiting Sea Power stops it. **Record tactical replay** keeps the side-specific map for replay. With it off, a completed mission keeps its transcript. Sea Power’s own Tacview recording is controlled separately in its settings.

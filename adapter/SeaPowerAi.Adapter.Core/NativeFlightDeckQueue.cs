@@ -21,6 +21,8 @@ public sealed class NativeFlightDeckQueue
         inoperable,inoperableValue,deckDestroyed,aircraftCount,
         squadrons,squadronCount,callsigns,vehicleIndex,squadronIndex,loadoutIndex,requestedCount,pendingVehicleIndex,pendingSquadronIndex;
     private readonly Member? currentAmmo,accountableAmmo;
+    private readonly Member taskInfo,taskDuration,assignedGroundCrew,optionsInstance,timingsMode,multipliers,readyUpEnabled;
+    private readonly object instantMode;
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canForceRecover,tryForceRecover;
     private readonly Func<object,object,int,bool> canLaunch;
@@ -53,6 +55,13 @@ public sealed class NativeFlightDeckQueue
         pendingType=game.GetType("SeaPower.PendingLaunchTask",true)!;launchType=game.GetType("SeaPower.LaunchTask",true)!;
         var deckTask=game.GetType("SeaPower.FlightDeckTask",true)!;
         taskVehicle=Bind(deckTask,"Vehicle");taskCommands=Bind(deckTask,"Commands");
+        // The Info getter also expands cargo and looks up patrol zones. Read just the deck's status text.
+        taskInfo=Bind(deckTask,"info");taskDuration=Bind(deckTask,"_duration");assignedGroundCrew=Bind(pendingType,"AssignedGroundCrew");
+        var options=game.GetType("SeaPower.OptionsManager",true)!;
+        optionsInstance=Bind(game.GetType("SeaPower.Singleton`1",true)!.MakeGenericType(options),"_instance");
+        timingsMode=Bind(options,"FlightDeckTimingsMode");instantMode=Enum.Parse(timingsMode.ValueType,"Cheater");
+        multipliers=Bind(game.GetType("SeaPower.Globals",true)!,"_multipliers");
+        readyUpEnabled=Bind(game.GetType("SeaPower.DM_TestTools",true)!,"_allowAircraftReadyUpTime");
         uid=Bind(pendingType,"_uid");launchAllowed=Bind(pendingType,"launchAllowed");cancelled=Bind(pendingType,"_isCancelled");
         vehicleType=Bind(pendingType,"VehicleType");fitIndex=Bind(pendingType,"_loadoutIndex");launchCount=Bind(pendingType,"LaunchCount");
         pendingVehicleIndex=Bind(pendingType,"_vehicleIndex");pendingSquadronIndex=Bind(pendingType,"_squadronIndex");
@@ -126,7 +135,15 @@ public sealed class NativeFlightDeckQueue
         return result;
     }
 
-    private PendingAircraftGroup? Describe(object task,string id)
+    private double PreparationRate()
+    {
+        if (readyUpEnabled.Read() is not true || optionsInstance.Read() is not object options ||
+            timingsMode.Read(options) is not object mode || mode.Equals(instantMode) || multipliers.Read() is not IDictionary rates ||
+            rates[mode] is not float rate || !(rate>0) || float.IsInfinity(rate)) return 0;
+        return rate;
+    }
+
+    private PendingAircraftGroup? Describe(object task,string id,double preparationRate)
     {
         if (vehicleType.Read(task) is not object type ||
             aircraftFile.Read(type) is not string file || !ValidId(file) ||
@@ -134,8 +151,22 @@ public sealed class NativeFlightDeckQueue
             loadouts.Read(type) is not IList fits || fitIndex.Read(task) is not int index || index<0 || index>=fits.Count || fits[index] is not object fit ||
             loadoutName.Read(fit) is not string title || !ContractValidation.DisplayText(title) ||
             launchCount.Read(task) is not int count || count<1) return null;
-        return new PendingAircraftGroup {LaunchId=id,AircraftId=file,Name=name,LoadoutId="loadout-"+index,LoadoutName=title,
-            Count=count,Phase=Phase(task),LaunchAllowed=(bool)launchAllowed.Read(task)!,Stores=Stores(fit)};
+        string? info=(taskInfo.Read(task) as string)?.Replace('\r',' ').Replace('\n',' ').Replace('\t',' ').Trim();
+        var group=new PendingAircraftGroup {LaunchId=id,AircraftId=file,Name=name,LoadoutId="loadout-"+index,LoadoutName=title,
+            Count=count,Phase=Phase(task),LaunchAllowed=(bool)launchAllowed.Read(task)!,Stores=Stores(fit),
+            Info=ContractValidation.DisplayText(info)?info:null};
+        if (group.Phase is "preparing" or "awaiting_ground_crew")
+        {
+            int crew=Math.Max(0,(int)assignedGroundCrew.Read(task)!);
+            group.GroundCrew=crew;
+            // HandleReadyUpTask consumes remaining work at this rate per crew per simulation second.
+            if (group.Phase=="preparing" && crew>0 && preparationRate>0 && taskDuration.Read(task) is float work && work>=0)
+            {
+                double seconds=Math.Ceiling(work/(preparationRate*crew));
+                if (seconds<=int.MaxValue) group.PreparationEtaSeconds=(int)seconds;
+            }
+        }
+        return group;
     }
 
     public AircraftInventory[] Standby(object deck)
@@ -245,8 +276,8 @@ public sealed class NativeFlightDeckQueue
                 if (!canLaunch(deck,fit,count)) return false;
                 object args=Activator.CreateInstance(parametersType)!;
                 vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
-                // Same resolved overload and default ready-up value as the stock explicit launch button.
-                object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,(object)true,float.NaN});
+                // Stock Launch and Ready use the same overload and differ only in initial launch permission.
+                object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,command.SettingValue=="start",float.NaN});
                 return task!=null && pendingType.IsInstanceOfType(task) && Id(task)!=null;
             }
             return false;
@@ -260,6 +291,7 @@ public sealed class NativeFlightDeckQueue
         if (Queue(deck) is not IList queue || tasksToRemove.Read(deck) is not IList removing) return null;
         var result=new FlightDeckStatus {LandingInProgress=(bool)landing.Read(deck)!,
             Inoperable=IsInoperable(deck),DisabledByMission=IsDisabledByMission(deck),LaunchesDisabled=IsLaunchesDisabled(deck)};
+        double preparationRate=queue.Count>0 && !result.Inoperable && !result.DisabledByMission ? PreparationRate() : 0;
         int pendingCount=0;
         var groups=new List<PendingAircraftGroup>();
         var active=new List<PendingAircraftLaunch>();
@@ -273,7 +305,7 @@ public sealed class NativeFlightDeckQueue
                 if ((bool)cancelled.Read(task)! || Id(task) is not string id) continue;
                 bool retiring=removing.Contains(task);
                 if (!retiring&&(int)launchCount.Read(task)!<=0) continue;
-                var group=groups.Count<64?Describe(task,id):null;
+                var group=groups.Count<64?Describe(task,id,preparationRate):null;
                 if(group!=null)groups.Add(group);
                 // Cancellation needs the pending task's identity, even when its fit cannot be described.
                 if(active.Count<64&&(retiring||HasAbortOperands(deck,task)))active.Add(new PendingAircraftLaunch {LaunchId=id,AircraftId=group?.AircraftId,

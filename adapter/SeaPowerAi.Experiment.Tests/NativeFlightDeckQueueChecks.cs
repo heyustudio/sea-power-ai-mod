@@ -22,7 +22,7 @@ namespace SeaPowerAi.Experiment.Tests
             deck._vehiclesOnBoard.Add(plane);
             var planeIndex=deck._vehiclesOnBoard.IndexOf(plane);
             var prepared=new SeaPower.PendingLaunchTask(plane,2,"HandleAwaitSpawnTask"){_vehicleIndex=planeIndex};
-            var preparing=new SeaPower.PendingLaunchTask(plane,1,"HandleReadyUpTask"){_vehicleIndex=planeIndex};
+            var preparing=new SeaPower.PendingLaunchTask(plane,2,"HandleReadyUpTask"){_vehicleIndex=planeIndex};
             deck.FlightDeckTasks.Add(prepared);deck.FlightDeckTasks.Add(preparing);
             var queue=new NativeFlightDeckQueue(Assembly.GetExecutingAssembly(),typeof(SeaPower.DeckQueueFixture),typeof(SeaPower.VehicleTypeOnBoard),
                 typeof(SeaPower.Loadout),typeof(SeaPower.Squadron),typeof(SeaPower.LaunchTaskParameters));
@@ -50,11 +50,35 @@ namespace SeaPowerAi.Experiment.Tests
             Check(groups.Length==2 && groups[0].LaunchId=="launch-1" && groups[1].LaunchId=="launch-2" &&
                 groups[0].Phase=="ready" && groups[0].LoadoutName=="ASW" && groups[0].Count==2 && !groups[0].LaunchAllowed,
                 "prepared group exposes short sequential launch_id and preloaded fit separately from launch authorization");
+            var options=new SeaPower.OptionsManager {FlightDeckTimingsMode=SeaPower.FlightDeckTimingsMode.Arcade};
+            SeaPower.Singleton<SeaPower.OptionsManager>._instance=options;
+            preparing.AssignedGroundCrew=2;preparing._duration=1201;preparing.info="Preparing\n2 aircraft";
+            var status=ContractJson.Decode<FlightDeckStatus>(ContractJson.Encode(queue.Observe(deck,1,"actor-1")!));
+            Check(status.LaunchTaskCount==0 && status.PendingGroups is [{PreparationEtaSeconds:null},
+                {Phase:"preparing",PreparationEtaSeconds:301,GroundCrew:2,Info:"Preparing 2 aircraft"}],
+                "zero spawned launches can coexist with active preparation; time uses the current mode and crews");
+            PendingAircraftGroup Progress()=>queue.Observe(deck,1,"actor-1")!.PendingGroups![1];
+            options.FlightDeckTimingsMode=SeaPower.FlightDeckTimingsMode.Realistic;
+            preparing.AssignedGroundCrew=1;preparing._duration=900;
+            Check(Progress().PreparationEtaSeconds==900,"preparation estimate tracks current timing and assignment");
+            preparing._stateMachine.CurrentStateName="HandleAwaitGroundCrewTask";
+            preparing.AssignedGroundCrew=0;preparing.info=new string('x',129);
+            var waiting=ContractJson.Decode<PendingAircraftGroup>(ContractJson.Encode(Progress()));
+            Check(waiting is {Phase:"awaiting_ground_crew",GroundCrew:0,PreparationEtaSeconds:null,Info:null},
+                "zero assigned crews survive the wire; waiting time stays unknown and invalid status text is omitted");
+            preparing._stateMachine.CurrentStateName="HandleReadyUpTask";
+            Check(Progress().PreparationEtaSeconds==null,"preparation without an assigned crew has no ETA");
+            preparing.AssignedGroundCrew=1;deck.Inoperable.Value=true;
+            Check(Progress().PreparationEtaSeconds==null,"halted preparation has no ETA");
+            deck.Inoperable.Value=false;preparing._duration=float.NaN;
+            Check(Progress().PreparationEtaSeconds==null,"nonfinite work has no ETA");
+            preparing._duration=900;SeaPower.Singleton<SeaPower.OptionsManager>._instance=null;
+            Check(Progress().PreparationEtaSeconds==null,"missing game timing stays unknown");
             deck.LaunchesDisabled=true;Check(!queue.LaunchPrepared(deck,groups[0].LaunchId),"disabled deck cannot launch");deck.LaunchesDisabled=false;
             Check(!queue.LaunchPrepared(other,groups[0].LaunchId) && !queue.LaunchPrepared(deck,groups[1].LaunchId),"foreign or unready task rejected");
             Check(queue.LaunchPrepared(deck,groups[0].LaunchId) && !queue.LaunchPrepared(deck,groups[0].LaunchId) &&
                 prepared.launchAllowed && deck.FlightDeckTasks.Count==2,"authorize exact ready group once without creating a task");
-            var command=new CommandEnvelope {ActorId="actor-1",SceneGeneration=1,AircraftId="plane",LoadoutId="loadout-0",AircraftCount=1};
+            var command=new CommandEnvelope {ActorId="actor-1",SceneGeneration=1,AircraftId="plane",LoadoutId="loadout-0",AircraftCount=1,SettingValue="start"};
             deck.MaxLaunchByLoadout[plane.Loadouts[0]]=0;
             Check(!queue.Launch(deck,command)&&deck.FlightDeckTasks.Count==2,"stock eligibility is checked again after the loadout report");
             deck.MaxLaunchByLoadout.Clear();
@@ -88,7 +112,9 @@ namespace SeaPowerAi.Experiment.Tests
             Check(missing.PendingGroups!.Length==0&&missing.OwnedPending[1].LoadoutId==null&&queue.Cancel(deck,command),
                 "a missing label does not hide an exact cancellable pending task");
             plane.Loadouts[0].DisplayName=savedLabel;
-            Check(queue.Launch(deck,command),"stock launch path returns exact pending task");
+            command.SettingValue="start";
+            Check(queue.Launch(deck,command) && deck.FlightDeckTasks[^1] is SeaPower.PendingLaunchTask {launchAllowed:true},
+                "stock launch grants automatic launch permission");
             var report=queue.Observe(deck,1,"actor-1")!;
             var created=Array.Find(report.OwnedPending,p=>p.LaunchId!=groups[0].LaunchId&&p.LaunchId!=groups[1].LaunchId)!;
             command.SettingValue=created.LaunchId;
@@ -246,6 +272,24 @@ namespace SeaPowerAi.Experiment.Tests
                 "mission-disabled carrier deck sets disabled_by_mission and withdraws launch_aircraft");
             otherNativeDeck.DisabledByMission=false;
 
+            cmd.ActorId=otherDeck.ActorId;cmd.SourceSnapshotSequence=Capture(1019).SnapshotSequence;
+            cmd.CommandId="invalid-launch";cmd.SettingId="launch-aircraft";cmd.SettingValue="other";
+            cmd.AircraftId="f14";cmd.LoadoutId="loadout-0";cmd.AircraftCount=2;
+            Check(broker.Submit(ContractJson.Encode(cmd),1020).Stage==FeedbackStage.Rejected,"unknown launch modes are rejected");
+            cmd.CommandId="prepare-and-hold";cmd.SettingValue="hold";
+            ExpectCompletion(ContractJson.Encode(cmd),1021,"native_aircraft_preparation_queued_for_hold");
+            var held=(SeaPower.PendingLaunchTask)otherNativeDeck.FlightDeckTasks[^1];
+            var pending=Capture(1023).OwnUnits[2].TacticalState!.FlightDeck!.PendingGroups![0];
+            Check(!held.launchAllowed && pending is {Count:2,Phase:"preparing",LaunchAllowed:false},"Ready starts preparation with launch held");
+            held._stateMachine.CurrentStateName="HandleAwaitSpawnTask";held.Commands.Add(new object());
+            var ready=Capture(1024);
+            Check(ready.OwnUnits[2].TacticalState!.FlightDeck!.PendingGroups![0] is {Phase:"ready",LaunchAllowed:false} group &&
+                group.LaunchId==pending.LaunchId,"held launch retains its ID through preparation");
+            cmd.CommandId="release-held";cmd.SettingId="launch-prepared-aircraft";cmd.SettingValue=pending.LaunchId;
+            cmd.SourceSnapshotSequence=ready.SnapshotSequence;cmd.AircraftId=null;cmd.LoadoutId=null;cmd.AircraftCount=null;
+            ExpectCompletion(ContractJson.Encode(cmd),1025,"native_prepared_launch_authorized_not_airborne");
+            Check(held.launchAllowed && otherNativeDeck.FlightDeckTasks.Count==2,"release authorizes the existing group alongside the unrelated launch");
+
             // Verify Standby() cache hits and invalidation across ammo, stock, disabled, and Inoperable flags.
             var cachedDeck=new SeaPower.CachedDeckQueueFixture();
             var cachedJet=new SeaPower.VehicleTypeOnBoard("f14","F-14A",4);
@@ -281,6 +325,7 @@ namespace SeaPower
         public int _loadoutIndex,_vehicleIndex,_squadronIndex;
         public VehicleTypeOnBoard VehicleType {get;}
         public int LaunchCount {get;set;}
+        public int AssignedGroundCrew {get;set;}
         public DeckPhaseFixture _stateMachine;
         public PendingLaunchTask(VehicleTypeOnBoard type,int count,string state)
         {VehicleType=type;LaunchCount=count;_stateMachine=new DeckPhaseFixture {CurrentStateName=state};Commands.Add(new object());if(state=="HandleAwaitSpawnTask")Commands.Add(new object());}
@@ -343,10 +388,10 @@ namespace SeaPower
         public PendingLaunchTask createLaunchTask(VehicleTypeOnBoard vehicle,Loadout fit,Squadron squadron,string callsign,
             LaunchTaskParameters parameters,bool launch,float delay)
         {
-            if (!launch || !float.IsNaN(delay) || !ReferenceEquals(vehicle,_vehiclesOnBoard[parameters._vehicleIndex]) ||
+            if (!float.IsNaN(delay) || !ReferenceEquals(vehicle,_vehiclesOnBoard[parameters._vehicleIndex]) ||
                 !ReferenceEquals(squadron,vehicle.Squadrons[parameters._squadronIndex]) || !ReferenceEquals(fit,vehicle.Loadouts[parameters._loadoutIndex]))
                 throw new Exception("not the stock explicit launch parameters");
-            var task=new PendingLaunchTask(vehicle,parameters._launchCount,"HandleReadyUpTask") {launchAllowed=true,
+            var task=new PendingLaunchTask(vehicle,parameters._launchCount,"HandleReadyUpTask") {launchAllowed=launch,
                 _vehicleIndex=parameters._vehicleIndex,_squadronIndex=parameters._squadronIndex,_loadoutIndex=parameters._loadoutIndex};FlightDeckTasks.Add(task);return task;
         }
         public void abortLaunchTask(Guid uid,bool deferRemoval)
