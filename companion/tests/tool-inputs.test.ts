@@ -166,8 +166,9 @@ test('aircraft waypoints use altitude_ft while submarines keep vertical depth ba
 
 test('deck and immediate engagement schemas require whole counts before dispatch',()=>{
   const launch={op:'launch',aircraft_id:'aircraft',loadout_id:'fit'};
-  check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}}],
-    [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}}],validateFlightDeckInput);
+  check(flightDeckToolArgs,[{...unit,action:{...launch,count:2}},{...unit,action:{...launch,count:2,hold:true}}],
+    [{...unit,action:{...launch,count:2.5}},{action:{...unit,...launch,count:2}},{...unit,action:{...launch,count:2,actor_id:'B'}},
+      {...unit,action:{...launch,count:1,hold:'later'}},{...unit,action:{op:'authorize_launch',launch_id:'launch-2',hold:true}}],validateFlightDeckInput);
   check(flightDeckToolArgs,[{...unit,action:{op:'cancel_launch',launch_id:'pending'}},{...unit,action:{op:'force_recover',aircraft_actor_id:'grounded'}}],[
     [{...unit,action:{op:'cancel_launch'}},/launch_id: missing/],
     [{...unit,action:{op:'force_recover'}},/aircraft_actor_id: missing/],

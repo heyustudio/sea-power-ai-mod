@@ -721,7 +721,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     return pendingMessages(harness,id,recipients,context);
   }
   const readScopeKey=(s:Row)=>JSON.stringify([s.session_id,s.scene_generation,s.execution_profile_id]);
-  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section lists flight decks with stores per aircraft. A complete unscoped read resets your cursor. Accepted orders take minutes; do not re-read in the same turn to poll. Continue report_page with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
+  const inspect=defineTool({name:'read_report',description:'Inspect your side. Select actor_ids and/or a section for a scoped read without moving your report cursor. The deck section includes preparation status and stores per aircraft. A complete unscoped read resets your cursor. Accepted orders take minutes; do not re-read in the same turn to poll. Continue report_page with page_token alone until next_page is null.',parameters:reportToolArgs,replay:'safe',
     execute:(args,api)=>{validateReportInput(args);const {actor_ids,section,page_token}=args;return withLease(async epoch=>{const id=api.conversationId,{all,name,worker}=await readScope(id);requirePlay(epoch);const s=fresh(),key=readScopeKey(s);
       let packet:Row;
       if(page_token){packet=reads.next(id,key,page_token);}
@@ -1545,13 +1545,13 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw error;
     }
   }});
-  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. Check the addressed deck’s flight_deck status. launch queues standby aircraft; authorize_launch releases a ready, held group; cancel_launch cancels aircraft still waiting to spawn (launch_id from owned_pending); force_recover Force Recovers one eligible grounded aircraft blocking the deck (aircraft_actor_id from force_recoverable_aircraft). Check launch_task_count and later motion or takeoff to verify clearance.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
+  const flightDeck=defineTool({name:'flight_deck',description:'Issue one deck order. launch queues standby aircraft; authorize_launch releases a ready, held group. In pending_groups, eta_s estimates simulation seconds left to prepare with the current ground_crew. Runway waits can follow. launch_task_count counts only aircraft spawned for launch, so zero is normal during preparation. cancel_launch discards preparation for aircraft still waiting to spawn (launch_id from owned_pending). force_recover requests Force Recover for one eligible grounded aircraft blocking the deck (aircraft_actor_id from force_recoverable_aircraft); verify clearance by later motion or takeoff.',parameters:flightDeckToolArgs,replay:'unsafe',execute:async(args,api)=>{
     const epoch=live.playEpoch;
     try{validateFlightDeckInput(args);}catch(error){await recordRefusal(api.conversationId,epoch,'flight_deck',{...args.action,actor_id:args.actor_id},error);throw error;}
     const {actor_id,action:a}=args;
     return assignedOrder(api.conversationId,'flight_deck',{...a,actor_id},(name,linkId)=>{
       switch(a.op){
-        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,linkId);
+        case 'launch':return live.launchAircraft(session,actor_id,a.aircraft_id,a.loadout_id,a.count,name,linkId,a.hold);
         case 'authorize_launch':return live.launchPreparedAircraft(session,actor_id,a.launch_id,name,linkId);
         case 'cancel_launch':return live.cancelPendingLaunch(session,actor_id,a.launch_id,name,linkId);
         case 'force_recover':return live.forceRecoverLaunch(session,actor_id,a.aircraft_actor_id,name,linkId);

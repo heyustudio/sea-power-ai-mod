@@ -26,7 +26,7 @@
         {"orders": ["AttackTarget"], "catalog_actions": [], "note": "Persistent contact designation is not the bridge's one-shot native default-weapon attack."},
         {"orders": ["DropSonobuoy", "LaunchChaff", "LaunchNoisemaker"], "catalog_actions": ["launch_weapon", "engage_point"], "note": "Expendables and explicit point drops overlap; a route-bound drop is a separate native task."},
       {"orders": ["AttackAtWaypoint"], "catalog_actions": ["attack_at_waypoint", "drop_sonobuoy_at_waypoint", "sonobuoy_line"], "patch": "src/Gameplay/HarmonyPatches.cs#L441-L485", "note": "Pinned installed method takes 12 arguments, not the 10 targeted by this external patch. The companion expands a buoy line into individual stock drop tasks."},
-        {"orders": ["LaunchAircraft", "AllowLaunch", "AbortLaunch"], "catalog_actions": ["launch_aircraft", "launch_prepared_aircraft", "cancel_pending_launch"], "patch": "src/Sync/FlightDeckStreamer.cs#L153-L212", "note": "Standby inventory, an exact pending task, launch authorization and airborne state are distinct. Multiplayer launch intent also supports preparation without launch; this bridge does not."},
+        {"orders": ["LaunchAircraft", "AllowLaunch", "AbortLaunch"], "catalog_actions": ["launch_aircraft", "launch_prepared_aircraft", "cancel_pending_launch"], "patch": "src/Sync/FlightDeckStreamer.cs#L153-L212", "note": "Standby inventory, an exact pending task, launch authorization and airborne state are distinct. Both paths support preparation for later release."},
         {"orders": ["ReturnToBase"], "catalog_actions": ["return_to_base"], "note": "No implication of alternate-deck recovery or an airborne recovery result."},
         {"orders": ["DropFuelTanks"], "catalog_actions": [], "note": "Unmapped lead; native fitted-release and ownership semantics were not checked in this pass."}
       ]
@@ -415,11 +415,11 @@
     },
     {
       "id": "launch_aircraft", "family": "flight_deck", "platforms": ["surface", "installation"],
-      "arguments": {"actor_id": "owned_deck_host", "aircraft_id": "stocked_aircraft_type", "loadout_id": "native_loadout", "count": "bounded_positive_integer"},
-      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.FlightDeckLaunchUnit", "SeaPower.FlightDeck.createLaunchTask", "SeaPower.FlightDeck.CanLaunchVehicle"], "notes": "Use the explicit type/loadout/squadron/count overload that returns the pending task, as called by the stock wrapper. Native fit and launch conditions differ by deck type."},
-      "effect": "Queue stock deck preparation and launch from standby stock, not an already prepared group.", "observe": ["positive standby stock before the report cap", "usable loadouts and largest eligible single squadron", "request receipt", "actual spawned/airborne aircraft with separate actor IDs"],
-      "lifecycle": "Retain exact owned pending identity for explicit cancellation. Preparation persists across logical group changes. Do not reuse the queue receipt as an airborne actor ID.",
-      "bridge": {"operations": ["launch"], "evidence": {"surface": "live", "installation": "offline"}, "notes": "Narvik: native queue receipt and later helicopter appeared; no exact spawn attribution, follow-up control or airfield launch proved."}
+      "arguments": {"actor_id": "owned_deck_host", "aircraft_id": "stocked_aircraft_type", "loadout_id": "native_loadout", "count": "bounded_positive_integer", "hold": "optional_boolean"},
+      "native": {"evidence": "inspected", "members": ["SeapowerUI.ViewModels.FlightDeckViewModel.Launch", "SeapowerUI.ViewModels.FlightDeckViewModel.Ready", "SeaPower.FlightDeck.createLaunchTask", "SeaPower.FlightDeck.CanLaunchVehicle", "SeaPower.HandleReadyUpTask.onUpdate"], "notes": "Launch and Ready use the same native queue with initial launch permission true and false respectively. Native fit and launch conditions differ by deck type."},
+      "effect": "Prepare standby aircraft for automatic launch or hold them for later authorization.", "observe": ["positive standby stock before the report cap", "usable loadouts and largest eligible single squadron", "request receipt", "pending group phase, ground crew, preparation estimate and launch permission", "actual spawned/airborne aircraft with separate actor IDs"],
+      "lifecycle": "Follow the observed pending ID through preparation and release or cancellation. Requeuing restarts preparation. Takeoff is a separate observation.",
+      "bridge": {"operations": ["launch"], "evidence": {"surface": "live", "installation": "offline"}, "notes": "Narvik: native queue receipt and later helicopter appeared; no exact spawn attribution, follow-up control or airfield launch proved. Prepare-and-hold has offline coverage only."}
     },
     {
       "id": "launch_prepared_aircraft", "family": "flight_deck", "platforms": ["surface", "installation"],

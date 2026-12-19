@@ -150,7 +150,7 @@ public sealed class NativeCompanionOrders
             case "launch-aircraft":
                 if (Deck(actor) is not object standbyDeck || !deckQueue.Launch(standbyDeck,command))
                 {reason="native_launch_unavailable_for_type_loadout_or_count";return false;}
-                reason="native_aircraft_launch_queued_not_airborne";return true;
+                reason=command.SettingValue=="hold"?"native_aircraft_preparation_queued_for_hold":"native_aircraft_launch_queued_not_airborne";return true;
             case "launch-prepared-aircraft":
                 if (Deck(actor) is not object readyDeck || !deckQueue.LaunchPrepared(readyDeck,command.SettingValue!))
                 {reason="native_prepared_launch_not_ready_or_unavailable";return false;}

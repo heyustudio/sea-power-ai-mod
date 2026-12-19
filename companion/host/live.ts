@@ -36,7 +36,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-51';
+export const bridgeRevision='companion-52';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^(?:sensor-(?:tow-)?|decoy-tow-)\d+$/.test(String(s.setting_id??''))&&
@@ -91,7 +91,8 @@ export function trimSnapshotForDisk(row:Row,newEvents:Row[],includeBriefing:bool
           ...(flight_deck.launches_disabled===true?{launches_disabled:true}:{}),
           pending_count:flight_deck.pending_count,launch_task_count:flight_deck.launch_task_count,landing_in_progress:flight_deck.landing_in_progress,
           ...(Array.isArray(flight_deck.pending_groups)&&flight_deck.pending_groups.length?{pending_groups:flight_deck.pending_groups.map((g:Row)=>({
-            name:g.name,loadout_name:g.loadout_name,count:g.count,phase:g.phase,
+            name:g.name,loadout_name:g.loadout_name,count:g.count,phase:g.phase,launch_allowed:g.launch_allowed,
+            ground_crew:g.ground_crew,eta_s:g.eta_s,
           }))}:{}),
         }}:{}),
       };
@@ -437,8 +438,8 @@ export class LiveSession extends EventEmitter{
   cancelRtb(session:string,actor:string,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'cancel-rtb',setting_value:'start'});
   }
-  launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string){
-    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
+  launchAircraft(session:string,actor:string,aircraftId:string,loadoutId:string,count:number,thread:string,linkId:string,hold=false){
+    return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'launch-aircraft',setting_value:hold?'hold':'start',aircraft_id:aircraftId,loadout_id:loadoutId,aircraft_count:count});
   }
   setSonobuoyMode(session:string,actor:string,mode:SonobuoyMode,thread:string,linkId:string){
     return this.issueMovement(session,actor,thread,linkId,randomUUID(),{kind:7,setting_id:'sonobuoy-mode',setting_value:mode});
@@ -454,7 +455,7 @@ export class LiveSession extends EventEmitter{
   }
   async issueMovement(session:string,actor:string,thread:string,linkId:string,id:string,
     body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:3;target_task_id:string}|
-    {kind:7;setting_id:'launch-aircraft';setting_value:'start';aircraft_id:string;loadout_id:string;aircraft_count:number}|
+    {kind:7;setting_id:'launch-aircraft';setting_value:'start'|'hold';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine|'update';sprint_and_drift?:boolean;allow_alignment?:boolean;aa_salvo_size?:AaSalvoSize;fighters_engage_ashm?:boolean}|
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|

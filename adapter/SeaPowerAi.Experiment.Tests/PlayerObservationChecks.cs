@@ -382,8 +382,10 @@ namespace SeaPower
             typeof(T)==typeof(EncyclopedicDataManager) ? (T)(object)EncyclopedicDataManager.Fixture :
             typeof(T)==typeof(SensorMetadataProvider) ? (T)(object)SensorMetadataProvider.Fixture : throw new Exception("must not create a singleton");
     }
+    public enum FlightDeckTimingsMode {Cheater,Arcade,Realistic}
     public sealed class OptionsManager
     {
+        public FlightDeckTimingsMode FlightDeckTimingsMode {get;set;}
         public static bool UseNatoNames=true;
         public static bool NatoUnitNamesEnabled => Singleton<OptionsManager>.Exists ? UseNatoNames : throw new Exception("must not create options");
     }
@@ -435,6 +437,8 @@ namespace SeaPower
     }
     public static class Globals
     {
+        public static readonly System.Collections.Generic.Dictionary<FlightDeckTimingsMode,float> _multipliers=new()
+            {{FlightDeckTimingsMode.Arcade,2f},{FlightDeckTimingsMode.Realistic,1f}};
         public static Taskforce? _playerTaskforce=null,_enemyTaskforce=null;
         public static string currentMissionFilePath {get;set;}="";
         public static BoolValue AllowControlOfEnemyUnits {get;}=new BoolValue();
@@ -443,7 +447,7 @@ namespace SeaPower
         public static object AllObjects=>throw new Exception("global registry must never be scanned");
     }
     public static class DM {public static bool _subAIAppliesToPlayer=false;}
-    public static class DM_TestTools {public static bool _aircraftAIWorksForPlayer=true;}
+    public static class DM_TestTools {public static bool _aircraftAIWorksForPlayer=true,_allowAircraftReadyUpTime=true;}
     public static class SaveLoadManager {public static bool IsSavingAllowed {get;set;}}
     public static class GameTime
     {

@@ -263,7 +263,8 @@ test('wire delta rehydration restores unchanged aircraft/presets in memory and t
       tactical_state:{damage_state:'undamaged',critical_effects:[],doctrine:'tight',heading_deg:128,
         native_actions:['launch_aircraft','set_doctrine'],
         ...(unchanged?{aircraft_unchanged:true}:{aircraft:stock}),
-        flight_deck:{deck_kind:'carrier',pending_count:0,launch_task_count:0,landing_in_progress:false,owned_pending:[],pending_groups:[]}},
+        flight_deck:{deck_kind:'carrier',pending_count:1,launch_task_count:0,landing_in_progress:false,owned_pending:[],pending_groups:[
+          {name:'F-14A',loadout_name:'CAP',count:2,phase:'preparing',launch_allowed:false,ground_crew:1,eta_s:780,info:'Preparing'}]}},
     });
     const jetBase=(unchanged:boolean)=>({
       actor_id:'actor-2',kind:3,identity:{display_name:'Fast Eagle 1',class_label:'F-14A'},
@@ -322,6 +323,8 @@ test('wire delta rehydration restores unchanged aircraft/presets in memory and t
     assert.equal(plots.find(p=>p.id==='actor-1')?.label,'Nimitz CVN-68');
     const inv=unitInventory(snaps[1],'actor-1');
     assert.deepEqual(inv?.aircraft,[{name:'F-14A',count:4,loadouts:['CAP']}]);
+    assert.deepEqual(inv?.deck?.groups,[{name:'F-14A',loadout:'CAP',count:2,phase:'preparing',launchAllowed:false,groundCrew:1,prepSeconds:780}]);
+    assert.equal(snaps[1].own_units[0].tactical_state.flight_deck.pending_groups[0].info,undefined);
     assert.deepEqual(inv?.weapons,[{label:'RIM-7M',rounds:24,rangeNmi:10}]);
     const insp1=trackInspection(snaps[1],'actor-1');
     assert.equal(insp1?.kind==='unit'?insp1.emcon:undefined,'on');

@@ -142,6 +142,9 @@ public sealed class PendingAircraftGroup : StrictMessage
     [DataMember(Name="count",IsRequired=true)] public int Count {get;set;}
     [DataMember(Name="phase",IsRequired=true)] public string Phase {get;set;}="";
     [DataMember(Name="launch_allowed",IsRequired=true)] public bool LaunchAllowed {get;set;}
+    [DataMember(Name="ground_crew",EmitDefaultValue=false)] public int? GroundCrew {get;set;}
+    [DataMember(Name="eta_s",EmitDefaultValue=false)] public int? PreparationEtaSeconds {get;set;}
+    [DataMember(Name="info",EmitDefaultValue=false)] public string? Info {get;set;}
     [DataMember(Name="stores",EmitDefaultValue=false)] public AircraftLoadoutStore[]? Stores {get;set;}
 }
 
