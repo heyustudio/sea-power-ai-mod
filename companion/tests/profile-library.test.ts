@@ -148,6 +148,8 @@ test('review interval minute conversion rounds decimals to whole seconds and sta
   assert.equal(balanced.settings.theater.effort,'medium');
   assert.equal(balanced.settings.fleet.model,'gpt-6-luna');
   assert.equal(balanced.settings.fleet.effort,'medium');
+  assert.equal(balanced.settings.fleet.reviewIntervalSeconds,600);
+  assert.equal(balanced.settings.theater.reviewIntervalSeconds,300);
   assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
   assert.equal(balanced.settings.theater.instructions,'');
   assert.ok(cautious.settings.theater.instructions.includes('calculated risk'));
@@ -164,6 +166,35 @@ test('review interval minute conversion rounds decimals to whole seconds and sta
   const second=await store.syncBuiltIns(base);
   assert.equal(second.changed,false);
   assert.equal(store.value.revision,1);
+});
+
+test('the previous Fleet default moves to ten minutes once, preserving custom profiles, overrides and running matches',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'commander-idle-upgrade-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  const old={...defaults,theater:{...defaults.theater,reviewIntervalSeconds:180},fleet:{...defaults.fleet,reviewIntervalSeconds:120}};
+  const profiles=builtInPresets.map(p=>({id:crypto.randomUUID(),name:p.name,settings:withRoleInstructions(old,p.instructions)}));
+  const [aggressive,balanced,cautious]=profiles;
+  const builtIns=Object.fromEntries(builtInPresets.map((p,i)=>[p.key,{profileId:profiles[i].id,instructionsHash:instructionsHash(p.instructions)}]));
+  balanced.settings.fleet={...old.fleet,model:'custom',instructions:'Keep this.'};
+  balanced.settings.strike={...old.fleet,reviewIntervalSeconds:90};
+  cautious.settings.fleet={...old.fleet,reviewIntervalSeconds:240};
+  const copy={id:crypto.randomUUID(),name:'My own team',settings:old};
+  const assigned={player:balanced.id,opponent:copy.id};
+  await writeFile(join(dir,'profiles.json'),JSON.stringify({version:3,revision:7,profiles:[...profiles,copy],assigned,builtIns}));
+  const frozen=freezeProfiles(dir,'underway',balanced.settings);
+  const store=await profileLibrary(dir);
+  const {changed,library}=await store.syncBuiltIns(old);
+  assert.ok(changed);assert.equal(library.revision,8);assert.deepEqual(library.assigned,assigned);
+  const next=assignedProfile(library,'player');
+  assert.deepEqual(next.settings,{...balanced.settings,fleet:{...balanced.settings.fleet,reviewIntervalSeconds:600}});
+  assert.equal(resolveProfile(next.settings,'submarine').reviewIntervalSeconds,600);
+  assert.equal(resolveProfile(next.settings,'strike').reviewIntervalSeconds,90);
+  assert.equal(findProfile(library,aggressive.id)!.settings.fleet.reviewIntervalSeconds,600);
+  assert.deepEqual(findProfile(library,cautious.id),cautious);assert.deepEqual(assignedProfile(library,'opponent'),copy);
+  assert.deepEqual(freezeProfiles(dir,'underway',next.settings),frozen);
+  await store.change({revision:library.revision,profile:balanced});
+  const reopened=await profileLibrary(dir);
+  assert.equal((await reopened.syncBuiltIns(old)).changed,false);
+  assert.equal(assignedProfile(reopened.value,'player').settings.fleet.reviewIntervalSeconds,120);
 });
 
 test('built-in profiles sync into existing libraries, forbid rename/delete, update untouched instructions, and resume updates after reset',async t=>{

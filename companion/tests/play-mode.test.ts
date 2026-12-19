@@ -228,7 +228,7 @@ test('an unfamiliar endpoint automatically assigns a chat model to both sides an
   });
 });
 
-test('existing installation with only Default gains built-in profiles using its model while keeping Default assigned',async t=>{
+test('existing installation with only Default keeps it assigned and adopts the new task interval',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'commander-upgrade-builtins-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   const config=join(dir,'config');await mkdir(config,{recursive:true});
   await writeFile(join(config,'provider-anthropic.json'),await encodePrivate({type:'api_key',key:'fixture-key'}));
@@ -236,7 +236,7 @@ test('existing installation with only Default gains built-in profiles using its 
   const role={provider:'anthropic',model:'claude-sonnet-4-6',effort:'medium',reviewIntervalSeconds:240,instructions:''};
   await writeFile(join(dir,'profiles.json'),JSON.stringify({
     version:3,revision:2,
-    profiles:[{id:defaultId,name:'Default',settings:{theater:{...role,instructions:'Keep existing instructions.'},fleet:role,strike:{inheritFleet:true,instructions:''},submarine:{inheritFleet:true,instructions:''}}}],
+    profiles:[{id:defaultId,name:'Default',settings:{theater:{...role,instructions:'Keep existing instructions.'},fleet:{...role,reviewIntervalSeconds:120},strike:{inheritFleet:true,instructions:''},submarine:{inheritFleet:true,instructions:''}}}],
     assigned:{player:defaultId,opponent:defaultId},
   }));
   await withHost(dir,async origin=>{
@@ -249,6 +249,8 @@ test('existing installation with only Default gains built-in profiles using its 
     assert.ok(aggressive.settings.theater.instructions.includes('attack-effectively-first'));
     const savedDefault=library.profiles.find((p:Row)=>p.id===defaultId);
     assert.equal(savedDefault.settings.theater.instructions,'Keep existing instructions.');
+    assert.equal(savedDefault.settings.theater.reviewIntervalSeconds,240);
+    assert.ok(library.profiles.every((p:Row)=>p.settings.fleet.reviewIntervalSeconds===600));
   });
 });
 

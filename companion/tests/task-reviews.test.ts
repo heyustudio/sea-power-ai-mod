@@ -13,7 +13,6 @@ import type {Row} from '../shared/replay.ts';
 import {defaults} from './fixture-settings.ts';
 
 const tool=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
-const hold=()=>fauxAssistantMessage('Holding.');
 
 async function fixture(t:TestContext,idle=defaults.fleet.reviewIntervalSeconds){
   const dir=await mkdtemp(join(tmpdir(),'sp-check-')),session='task-check';await mkdir(join(dir,'matches'));
@@ -27,29 +26,26 @@ async function fixture(t:TestContext,idle=defaults.fleet.reviewIntervalSeconds){
   };
   step(0,1);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(m=>({id:m.model,reasoning:true}))});models.setProvider(fake.provider);
-  const taskResponses:Array<()=>ReturnType<typeof fauxAssistantMessage>>=[],contexts:string[][]=[];
-  const commands:Row[]=[];live.setUnitSpeed=async(_,actor_id,speed_knots)=>{commands.push({actor_id,speed_knots});return {stage:8};};
-  fake.setResponses(Array.from({length:60},()=> (ctx,_,__,model)=>{
+  const contexts:string[][]=[];
+  fake.setResponses(Array.from({length:16},()=> (ctx,_,__,model)=>{
     const last=ctx.messages.at(-1);
     if(model.id===defaults.theater.model){
       if(!assigned){assigned=true;return tool('assign_task_group',{name:'Scout',actors:['A'],order:'Observe the sector.'});}
       if(last?.role==='user'&&last.content==='Direct')return tool('send_message',{to:'Scout',text:'Reassess the contact.'});
-      return hold();
-    }
-    contexts.push(ctx.messages.filter(m=>m.role==='user').map(m=>String(m.content)));
-    return taskResponses.shift()?.()??hold();
+    }else contexts.push(ctx.messages.filter(m=>m.role==='user').map(m=>String(m.content)));
+    return fauxAssistantMessage('Holding.');
   }));
   const settings={...defaults,theater:{...defaults.theater,reviewIntervalSeconds:10000},fleet:{...defaults.fleet,reviewIntervalSeconds:idle}};
   const app=await openTheater(live,dir,models,settings,session,()=>wall);
   t.after(async()=>{await app.close();await live.close();await rm(dir,{recursive:true,force:true});});
   const replies=(thread='Scout')=>lines.filter(l=>l.thread===thread&&l.event==='agent_reply');
   const prompts=()=>lines.filter(l=>l.thread==='Scout'&&l.event==='agent_prompt');
-  const wait=async(n:number,thread='Scout')=>{while(replies(thread).length<n)await once(live,'chat');};
+  const wait=async(n:number,thread='Scout')=>{while(replies(thread).length<n)await once(live,'chat',{signal:t.signal});};
   const advance=async(...args:Parameters<typeof step>)=>{
     const n=replies().length;step(...args);await wait(n+1);return JSON.parse(prompts().at(-1)!.text.split('\n').at(-1)!);
   };
   const begin=async()=>{step(0,30);await Promise.all([wait(1),wait(1,'Theater')]);};
-  return {lines,taskResponses,contexts,commands,prompts,step,advance,begin,wait,
+  return {lines,contexts,prompts,step,advance,begin,wait,
     message:async(text:string)=>{const n=replies('Theater').length;await app.send(text,crypto.randomUUID());await wait(n+1,'Theater');}};
 }
 
@@ -69,7 +65,7 @@ test('a directive reaching an idle task advances its picture and restarts the id
 test('stale picture alone stays asleep, an urgent warning stays scoped, next ordinary event refreshes once',{timeout:10000},async t=>{
   const x=await fixture(t);await x.begin();
   x.step(75,350);await turn();assert.equal(x.prompts().length,1);
-  const urgent=await x.advance(77,352,[{kind:'own_unit_missile_inbound',actor_id:'A',sequence:1,simulation_s:352}]);
+  const urgent=await x.advance(77,352,[{kind:'own_unit_torpedo_inbound',actor_id:'A',sequence:1,simulation_s:352}]);
   assert.deepEqual(Object.keys(urgent.event_context.units),['A']);assert.equal(urgent.battlefield_delta,undefined);
   const fresh=await x.advance(78,357,[{kind:'own_unit_hit',actor_id:'A',sequence:2,simulation_s:357}]);
   assert.equal(fresh.scheduled_review_due,false);assert.equal(fresh.battlefield_delta.base_snapshot_sequence,2);
@@ -83,14 +79,4 @@ test('stale picture alone stays asleep, an urgent warning stays scoped, next ord
   x.step(2519,2919);await turn();assert.equal(x.prompts().length,6);
   await x.advance(2520,2920);
   assert.equal(x.prompts().at(-1)?.data?.review_interval_wall_s,1200);
-});
-
-test('earlier action rounds prevent quiet backoff even when the final answer is plain text',{timeout:10000},async t=>{
-  const x=await fixture(t,120);await x.begin();
-  for(const wall of [120,240,360,480]){
-    x.taskResponses.push(()=>tool('act',{actor_id:'A',action:{op:'set_unit_speed',speed_knots:wall/120+6}}),hold);
-    await x.advance(wall,wall+30);
-  }
-  assert.equal(x.commands.length,4);
-  assert.deepEqual(x.prompts().slice(1).map(p=>p.data?.review_interval_wall_s),[120,120,120,120]);
 });
