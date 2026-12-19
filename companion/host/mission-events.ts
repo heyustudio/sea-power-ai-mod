@@ -43,7 +43,8 @@ const landCooldownSimS=60;
 const landWaypointMarginNmi=0.5;
 const reportKey=(r:Row)=>JSON.stringify([r.kind,r.time,r.text_chunks]);
 const usableFix=(c:Row)=>!!reportedContactPoint(c)&&c.details?.track_state!==2&&c.details?.track_state!==3;
-export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_sam_inbound'||e.kind==='own_unit_under_fire';
+export const isThreatWarning=(e:MissionEvent)=>e.kind==='own_unit_missile_inbound'||e.kind==='own_unit_sam_inbound'||
+  e.kind==='own_unit_torpedo_inbound'||e.kind==='own_unit_under_fire';
 export const isTargetFixEvent=(e:MissionEvent)=>e.kind==='target_fix_lost'||e.kind==='target_fix_regained';
 export const isGroundedAircraft=(u:Row)=>(u.kind===3||u.kind===4)&&(u.tactical_state?.in_flight===false||(u.platform_controls?.activity??u.tactical_state?.activity)==='NoMotionController');
 const isBingoFuel=(u:Row)=>/^bingofuel$/i.test(String(u.platform_controls?.activity??u.tactical_state?.activity??'').replace(/[\s_-]+/g,''));
@@ -309,7 +310,7 @@ export class MissionEvents {
   private serial=0;
   get cursor(){return this.serial;}
 
-  observe(s:Row,enabled:boolean){
+  observe(s:Row,enabled:boolean,openingWarningsAfter?:number){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
     if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastBriefingBody=undefined;this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
@@ -321,8 +322,8 @@ export class MissionEvents {
     if(!same||!enabled){this.taskEvictions.clear();this.theaterEviction=this.allTasksEviction=this.serial;}
     if(!same||!enabled||rewind){this.lastWarningAt.clear();this.lastHitAt.clear();this.lastFixChange.clear();this.landWarnings.clear();this.pendingMarks.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
     if(!enabled){this.alerts=[];this.landWarnings.clear();this.shotInfo.clear();}
-    const add=(event:MissionEvent,routing:Routing={})=>{
-      if(same&&enabled)this.alerts.push({id:++this.serial,event,...routing});
+    const add=(event:MissionEvent,routing:Routing={},openingWarning=false)=>{
+      if(enabled&&(same||openingWarning))this.alerts.push({id:++this.serial,event,...routing});
     };
     const at=s.simulation_s;
     if(s.player_objectives?.known===true){
@@ -659,7 +660,11 @@ export class MissionEvents {
           const subject=state?.formation_id&&state.following_formation!==false?`formation:${state.formation_id}`:`actor:${event.actor_id}`;
           this.warnings.set(event,{key:`${event.kind}:${subject}`});
           this.warningThrottled(event,this.owners[event.actor_id]);
-          add(event,{actors:[event.actor_id]});
+          // Keep fresh warnings from the link's bounded history during commander startup.
+          // Existing contacts and ordinary events still seed the opening picture silently.
+          const opening=!before&&openingWarningsAfter!==undefined&&event.sequence>openingWarningsAfter&&
+            livePresentActors.has(event.actor_id)&&unit?.player_controlled!==true&&event.simulation_s<=at&&at-event.simulation_s<warningCooldownSimS;
+          add(event,{actors:[event.actor_id]},opening);
         }
       }
       else if(event.kind==='own_unit_hit'&&typeof event.actor_id==='string'&&this.destroyedActors.has(event.actor_id))continue;

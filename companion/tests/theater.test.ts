@@ -1,11 +1,11 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
-import {mkdtemp,mkdir,rm} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
+import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
 import {openTheater,roleAgent,workingCompaction,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
-import {fixtureBridge} from './fixture-bridge.ts';
+import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 
 test('both Theaters can use identical actor handles without sharing orders, reports or memory',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-two-theaters-'));await mkdir(join(dir,'matches'));
@@ -253,6 +253,35 @@ test('Theater waits through the first 30 simulated seconds, retaining early even
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
 
+test('opponent gets one urgent opening for unplotted missile, SAM, gunfire and torpedo warnings received while preparing orders',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-opening-threats-')),parent=fixtureRendezvous(dir),offer=join(parent,'opponent'),ticket='c'.repeat(32);
+  const live=new LiveSession(dir,dir,()=>parent,undefined,true);
+  let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined,theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  t.after(async()=>{await theater?.close();await live.close();bridge?.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  await mkdir(offer,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');await fixtureReady(offer,ticket);
+  assert.equal(await live.scan(),true);
+  bridge=await connectFixtureOffer(live,offer,ticket,{role:2,controlled_side_id:'opponent'});
+  const frame=(t:number,battlefield_events:Row[])=>({session_id:'red-link',scene_generation:1,snapshot_sequence:t,execution_profile_id:'fixture-profile',
+    simulation_s:t,simulation_rate:1,contacts:[],own_units:[{actor_id:'ship',kind:1},{actor_id:'plane',kind:3}],battlefield_events});
+  await bridge.observation(frame(1,[{sequence:1,simulation_s:1,kind:'own_unit_missile_inbound',actor_id:'ship'}]));
+  live.playEnabled=true;
+  const warnings=['own_unit_missile_inbound','own_unit_sam_inbound','own_unit_under_fire','own_unit_torpedo_inbound'].map((kind,i)=>
+    ({sequence:i+2,simulation_s:i+2,kind,actor_id:i===1?'plane':'ship'}));
+  await bridge.observation(frame(6,[...warnings,{sequence:6,simulation_s:6,kind:'own_unit_under_fire',actor_id:'gone'}]));
+  await bridge.observation(frame(7,[]));
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  fake.setResponses([fauxAssistantMessage('Defending.')]);
+  theater=await openTheater(live,dir,models,defaults,live.state.session!,()=>0);
+  while(!live.chat.some(l=>l.event==='agent_reply'))await once(live,'chat',{signal:t.signal});
+  const prompt=live.chat.find(l=>l.event==='agent_prompt')!;
+  assert.equal(prompt.data?.priority,'urgent');assert.deepEqual(prompt.data?.triggering_events,warnings);
+  const packet=JSON.parse(prompt.text.split('\n')[1]);
+  assert.equal(packet.scheduled_review_due,false);assert.equal(packet.event_context.contacts,undefined);
+  assert.deepEqual(Object.keys(packet.event_context.units).sort(),['plane','ship']);
+  await bridge.observation(frame(8,[]));await new Promise<void>(resolve=>setImmediate(resolve));
+  assert.equal(live.chat.filter(l=>l.event==='agent_prompt').length,1);
+});
+
 test('Theater and task reviews follow separate match profile intervals',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-profile-clock-')),session='profile-clock';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Clock fixture',briefing:'',description:'',session};
@@ -489,6 +518,118 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
     assert.match(contexts[1],/Change the survey priority\./);
     assert.doesNotMatch(contexts[1],/Ordinary follow-up/);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+for(const opposing of [false,true])test(`a torpedo warning steers a busy ${opposing?'opposing':'player'} submarine commander and leaves the plotted contact for normal review`,{timeout:10000},async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-torpedo-wake-')),session='torpedo';await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir,opposing?()=>dir:undefined),thread='Patrol';
+  live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
+  const alert={kind:'own_unit_torpedo_inbound',sequence:1,simulation_s:31,actor_id:'A'};
+  const torpedo={track_id:'track-1',affiliation:3,location_kind:1,age_sim_s:0,position_estimate:{latitude_deg:0,longitude_deg:2/60},
+    details:{identification:3,track_state:1,reported_type:'torpedo'}};
+  const advance=(t:number)=>{
+    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:t,simulation_s:t,simulation_rate:1,
+      own_units:[{actor_id:'A',kind:2,position:{latitude_deg:0,longitude_deg:0},speed:{availability:2}}],
+      contacts:t>30?[torpedo]:[],battlefield_events:t>30?[alert]:[]};
+    live.emit('snapshot',live.snapshot);
+  };advance(30);
+  let release!:()=>void,started!:()=>void;
+  const began=new Promise<void>(ok=>started=ok),receipt=new Promise<void>(ok=>release=ok);
+  live.setUnitSpeed=async()=>{started();await receipt;return {stage:8};};
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const contexts:string[]=[];let assigned=false;
+  fake.setResponses(Array.from({length:10},()=>(context,_,__,model)=>{
+    if(model.id===defaults.theater.model){
+      if(assigned)return fauxAssistantMessage('Assigned.');
+      assigned=true;return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:thread,actors:['A'],order:'Patrol.'}),{stopReason:'toolUse'});
+    }
+    contexts.push(JSON.stringify(context.messages));
+    return contexts.length===1?fauxAssistantMessage(fauxToolCall('act',{actor_id:'A',action:{op:'set_unit_speed',speed_knots:8}}),{stopReason:'toolUse'}):fauxAssistantMessage('Reviewed.');
+  }));
+  const lines:ChatLine[]=[];live.on('chat',l=>lines.push(l));
+  const until=async(match:(l:ChatLine)=>boolean)=>{
+    const signal=AbortSignal.timeout(3000);
+    while(!lines.some(match))await once(live,'chat',{signal});
+    return lines.find(match)!;
+  };
+  const notice=(l:ChatLine)=>l.thread===thread&&l.event==='agent_prompt'&&l.data?.sender==='Game events';
+  const theater=await openTheater(live,dir,models,defaults,session,()=>0);
+  try{
+    await theater.send('Start work.','start');await began;
+    await until(l=>l.thread==='Theater'&&l.event==='agent_reply');
+    advance(31);
+    const warning=await until(notice);
+    assert.equal(warning.data?.priority,'urgent');assert.equal(warning.data?.placement,'queued');
+    const packet=JSON.parse(warning.text.split('\n')[1]);
+    assert.deepEqual(packet.triggering_events,[alert]);
+    assert.ok(packet.event_context.units.A);assert.ok(packet.event_context.contacts['track-1']);
+    assert.equal(packet.scheduled_review_due,false);assert.equal(packet.battlefield_delta,undefined);
+    release();
+    await until(l=>l.event==='agent_prompt_status'&&l.data?.submission===warning.data?.submission&&l.data?.placement==='placed');
+    await until(l=>l.thread===thread&&l.event==='agent_reply');
+    assert.match(contexts[1],/own_unit_torpedo_inbound/,'the very next model call includes the warning');
+    if(opposing)assert.doesNotMatch(contexts[0],/radio_identify|radio_results|\bhails?\b/i);
+    else assert.match(contexts[0],/radio_identify/);
+    await new Promise<void>(ok=>setImmediate(ok)); // Both inputs share a reply and settle separately.
+    advance(32);
+    const followUp=await until(l=>notice(l)&&l!==warning);
+    assert.deepEqual(followUp.data?.triggering_events.map((e:Row)=>[e.kind,e.reasons[0].kind,e.reasons[0].tier]),
+      [['contact_became_relevant','closing_threat','inner']]);
+    assert.equal(followUp.data?.priority,undefined);
+    assert.deepEqual(lines.filter(l=>l.data?.priority==='urgent'),[warning]);
+  }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
+});
+
+test('opposing Submarine commander can start and stop evasion on an unplotted warning for its own boat',{timeout:10000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-evade-')),parent=fixtureRendezvous(dir),offer=join(parent,'opponent'),ticket='d'.repeat(32);
+  const live=new LiveSession(dir,dir,()=>parent);
+  let bridge:Awaited<ReturnType<typeof connectFixtureOffer>>|undefined,theater:Awaited<ReturnType<typeof openTheater>>|undefined;
+  t.after(async()=>{await theater?.close();await live.close();bridge?.socket.destroy();await rm(dir,{recursive:true,force:true});});
+  await mkdir(offer,{recursive:true});await writeFile(join(parent,'preview'),'briefing\nFixture\n\n');await fixtureReady(offer,ticket);
+  live.configureOpponent(true,'Defend the patrol.');assert.ok(await live.scan());
+  bridge=await connectFixtureOffer(live,offer,ticket,{role:2,controlled_side_id:'opponent'});
+  const frame=(seq:number)=>({schema_version:1,session_id:'red-wire',scene_generation:1,objective_generation:1,snapshot_sequence:seq,
+    execution_profile_id:'fixture-profile',simulation_s:seq,simulation_rate:1,contacts:[],
+    own_units:['boat','reserve'].map(actor_id=>({actor_id,kind:2,tactical_state:{native_actions:['evade']},
+      platform_controls:{activity:actor_id==='boat'&&seq===3?'TorpedoEvasion':'Default'}})),
+    battlefield_events:seq===2?[{kind:'own_unit_torpedo_inbound',actor_id:'boat',sequence:1,simulation_s:2}]:[]});
+  await bridge.observation(frame(1));
+  const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
+  const call=(name:string,args:Row)=>fauxAssistantMessage(fauxToolCall(name,args),{stopReason:'toolUse'});
+  let assigned=false,step=0;const inputs:string[]=[];
+  fake.setResponses(Array.from({length:10},()=>async(context,_,__,model)=>{
+    if(model.id===defaults.theater.model){
+      if(assigned)return fauxAssistantMessage('Assigned.');
+      assigned=true;return call('assign_task_group',{name:'Patrol',actors:['boat'],order:'Defend the patrol.'});
+    }
+    inputs.push(JSON.stringify(context.messages));
+    switch(step++){
+      case 0:return fauxAssistantMessage('On patrol.');
+      case 1:return call('evade',{actor_id:'boat',state:'start'});
+      case 2:return call('read_report',{section:'movement',actor_ids:['boat']});
+      case 3:return call('evade',{actor_id:'reserve',state:'start'});
+      case 4:return call('evade',{actor_id:'boat',state:'stop'});
+      default:return fauxAssistantMessage('Resuming patrol.');
+    }
+  }));
+  const waitReply=async(thread:string,count:number)=>{while(live.chat.filter(l=>l.event==='agent_reply'&&l.thread===thread).length<count)await once(live,'chat',{signal:t.signal});};
+  theater=await openTheater(live,dir,models,defaults,live.state.session!,()=>0);
+  await theater.send('Assign patrol.','evade-fixture');await waitReply('Theater',1);await waitReply('Patrol',1);
+  const opening=JSON.parse(live.chat.find(l=>l.event==='agent_prompt'&&l.thread==='Patrol')!.text).battlefield_baseline.state.units;
+  assert.ok(opening.boat.available_actions.includes('evade')&&!opening.reserve.available_actions.includes('evade'));
+  await bridge.observation(frame(2));const start=await bridge.command();
+  assert.deepEqual([start.kind,start.setting_id,start.setting_value,start.actor_id,start.track_id],[7,'evade','start','boat',undefined]);
+  await bridge.observation(frame(3));
+  await bridge.receipt({...start,simulation_s:3,stage:8,reason_code:'native_evasion_started'});
+  const stop=await bridge.command();
+  assert.deepEqual([stop.kind,stop.setting_id,stop.setting_value,stop.actor_id],[7,'evade','stop','boat']);
+  await bridge.receipt({...stop,simulation_s:3,stage:8,reason_code:'native_evasion_stopped'});await waitReply('Patrol',2);
+  const warning=live.chat.find(l=>l.event==='agent_prompt'&&l.thread==='Patrol'&&l.data?.priority==='urgent');
+  assert.deepEqual(warning?.data?.triggering_events,frame(2).battlefield_events);
+  assert.match(inputs[2],/Torpedo evasion started/);
+  assert.match(inputs[3],/observed_activity.{1,12}TorpedoEvasion/);assert.match(inputs[4],/different commander/);
+  assert.match(inputs[5],/Torpedo evasion stopped/);
+  assert.equal(live.chat.filter(l=>l.event==='agent_tool'&&l.text==='evade').length,2);
 });
 
 test('consecutive tool-refusal circuit breaker warns on round 3 and terminates runaway loops on round 5 without blocking later turns',{timeout:10_000},async()=>{

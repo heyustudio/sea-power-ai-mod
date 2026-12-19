@@ -251,12 +251,100 @@ internal static class NativeRouteChecks
         Check(nav.Inspect(leader).MovementOwner==MovementOwner.NativeRoute&&nav.Inspect(leader).TaskId==withdrawal.TaskId&&ReferenceEquals(Task(0),outbound),
             "the native route resumes under the same ID when the deck releases steering");
         RecoveryAndFormation();
+        SubmarineEvasion(false);
+        SubmarineEvasion(true);
         FormationGeometry();
         CeaseFire();
         LandIntersections();
         SonobuoyLine();
         InheritedScenarioOrders();
         Console.WriteLine("Native waypoint queue passed (authored formation, fitted attack, detected-only area, suffix edit, exact cleanup and land rejection).");
+    }
+
+    private static void SubmarineEvasion(bool opposing)
+    {
+        var side=PlayerObservationChecks.World();
+        if(opposing)
+        {
+            side=new SeaPower.Taskforce {Side=3};side.PlottingTable.ReportingSide=side;
+            SeaPower.Globals._enemyTaskforce=side;
+        }
+        side._taskforceUnits.Clear();side.PlottingTable.Vehicles.Clear();
+        var sub=new SeaPower.Submarine {Owned=!opposing,AllowNonPlayerRead=opposing,_taskforce=side};
+        var ship=new SeaPower.Vessel {Owned=!opposing,AllowNonPlayerRead=opposing,_taskforce=side};
+        side._taskforceUnits.Add(sub);side._taskforceUnits.Add(ship);
+        var outgoing=new SeaPower.Torpedo {_isLaunched=true,_onWire=true,_launchPlatform=sub};
+        side._taskforceWeapons.Add(outgoing);
+        var game=Assembly.GetExecutingAssembly();var source=new NativePlayerObservationSource(game,"evasion-test",allowSurfaceCommands:true,
+            surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity(),opposing:opposing);
+        var nav=new NativeSurfaceNavigation(game,source,true);var orders=new NativeCompanionOrders(game,source);
+        var controls=new NativePlatformControls(game,source){Companion=orders};var player=new PlayerUnitControl();
+        Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,orders.CanBootstrap),"arm evasion fixture");
+        var broker=new SurfaceCommandBroker(nav,new NativeSurfaceEngagement(game,source),controls:controls,playerControl:opposing?null:player);
+        long wall=1000;
+        ObservationEnvelope Capture()
+        {
+            var s=source.Capture(wall).Observation!;controls.ProjectCapabilities(s);nav.ProjectCapabilities(s);orders.Project(s,nav);
+            broker.Retain(s,wall);wall+=10;return s;
+        }
+        var row=Capture();string id=row.OwnUnits[0].ActorId;
+        CommandEnvelope Evade(string key,string mode="start")
+        {
+            var c=SurfaceCommandBrokerChecks.Command(row,key);c.Kind=CommandKind.SetPlatformSetting;
+            c.Waypoints=null;c.NavigationPolicy=NavigationPolicy.Unspecified;c.SettingId="evade";c.SettingValue=mode;return c;
+        }
+        CommandFeedback Apply(CommandEnvelope c,Action? beforeApply=null)
+        {
+            var queued=broker.Submit(ContractJson.Encode(c),wall-9);
+            if(queued.Stage!=FeedbackStage.Queued)return queued;
+            beforeApply?.Invoke();Check(broker.ApplyNext(wall-8),"apply submarine order");
+            Check(broker.TryTakeFeedback(out var receipt),"receive submarine order outcome");return receipt!;
+        }
+        Check(row.Contacts.Length==0 && Array.IndexOf(row.OwnUnits[0].TacticalState!.NativeActions!,"evade")>=0 &&
+            Array.IndexOf(row.OwnUnits[1].TacticalState!.NativeActions!,"evade")<0,"only submarines advertise evasion, without a track requirement");
+        var wrong=Evade("surface");wrong.ActorId=row.OwnUnits[1].ActorId;
+        Check(Apply(wrong).Stage==FeedbackStage.Rejected && !orders.Apply(wrong,out _),"surface evasion rejected by admission and executor");
+        Check(Apply(Evade("bad-mode","counter_launch")).ReasonCode=="invalid_platform_setting","evade only accepts start and stop");
+        var loop=SurfaceCommandBrokerChecks.Command(row,"patrol");loop.Waypoints=null;loop.RouteLoop=true;
+        loop.RouteLegs=new[]{new NativeRouteLeg{Point=new GeoPoint{LatitudeDegrees=30,LongitudeDegrees=40.01}},
+            new NativeRouteLeg{Point=new GeoPoint{LatitudeDegrees=30,LongitudeDegrees=40.02}}};
+        var route=Apply(loop);Check(route.Stage==FeedbackStage.TaskAdmitted,"queue submarine patrol before evasion");
+        var links=sub._userRoot.outConnections;var first=links[0];var last=links[1];
+        var leg=(SeaPower.GoToWaypointTask)((NodeCanvas.BehaviourTrees.ActionNode)first.targetNode).task;
+        leg.status=NodeCanvas.Framework.Status.Running;sub.CommandPosition=leg.WaypointPosition;
+        var threat=new SeaPower.Torpedo{_isLaunched=true};sub.ReadTorpedoThreat=()=>threat;
+        Check(Apply(Evade("vanished"),()=>threat.IsDestroyed=true).ReasonCode=="native_no_threatening_torpedo", "recheck the selected weapon at dispatch");
+        threat.IsDestroyed=false;sub._playerCommandOverride=true;
+        Check(Apply(Evade("manual")).ReasonCode=="human_override","manual helm retains control");sub._playerCommandOverride=false;
+        if(!opposing)
+        {
+            Check(Apply(Evade("reclaimed"),()=>player.SetExcluded(new[]{id},true)).ReasonCode=="player_controlled","reclaim during admission prevents evasion");
+            player.SetExcluded(new[]{id},false);
+        }
+        var emergency=new SubmarineStates.EmergencySurface();sub.StateMachine.CurrentState=emergency;
+        Check(Apply(Evade("emergency")).ReasonCode=="native_evasion_preempted"&&ReferenceEquals(sub.StateMachine.CurrentState,emergency),"preserve higher-priority native maneuver");
+        sub.StateMachine.CurrentState=sub.state_default;SeaPower.Globals._testIsUnitDefenseActive=false;
+        Check(Apply(Evade("disabled")).ReasonCode=="native_unit_defense_disabled"&&sub.StateMachine.StateRequests==0,"respect native defense setting");
+        SeaPower.Globals._testIsUnitDefenseActive=true;
+        var start=Apply(Evade("start"));
+        Check(start.Stage==FeedbackStage.Completed&&start.ReasonCode=="native_evasion_started"&&ReferenceEquals(sub.StateMachine.CurrentState,sub._state_torpedoEvasion),
+            "enter this boat's registered evasion state");
+        sub.ReadTorpedoThreat=()=>null;
+        Check(Apply(Evade("again")).ReasonCode=="native_evasion_already_active"&&sub.StateMachine.StateRequests==1,"repeat does not restart the maneuver");
+        Check(broker.PollNative()&&broker.TryTakeFeedback(out var running)&&running!.Stage==FeedbackStage.NativeTaskRunning,"evasion retains running waypoint");
+        row=Capture();var view=row.OwnUnits[0];
+        Check(view.PlatformControls?.Activity=="TorpedoEvasion"&&view.MovementOwner==MovementOwner.NativeEmergency&&nav.Inspect(id).MovementOwner==MovementOwner.NativeEmergency&&
+            view.NativeRouteLoop&&view.NativeRoute?.Length==2&&ReferenceEquals(first,links[0])&&ReferenceEquals(last,links[1]),"evasion owns steering without replacing the queue");
+        foreach(var link in links)nav.ObservePlannedWaypointFinish(((NodeCanvas.BehaviourTrees.ActionNode)link.targetNode).task,true);
+        links.Clear();sub.CommandPosition=null;
+        Check(broker.PollNative()&&links.Count==2&&nav.Inspect(id).TaskId==route.TaskId,"completed circuit still loops during evasion");
+        Check(Apply(Evade("stop","stop")).ReasonCode=="native_evasion_stopped"&&ReferenceEquals(sub.StateMachine.CurrentState,sub.state_default)&&
+            nav.Inspect(id).MovementOwner==MovementOwner.NativeRoute&&nav.Inspect(id).TaskId==route.TaskId,"explicit stop releases the helm after the threat clears");
+        Check(Apply(Evade("cleared")).ReasonCode=="native_no_threatening_torpedo","a previous warning cannot start evasion after the selection clears");
+        sub.StateMachine.CurrentState=emergency;
+        Check(Apply(Evade("late-stop","stop")).ReasonCode=="native_evasion_inactive"&&ReferenceEquals(sub.StateMachine.CurrentState,emergency)&&
+            sub.StateMachine.StateRequests==2,"a late stop leaves the next maneuver alone");
+        Check(outgoing._onWire&&sub.EngagementAddCalls==0&&!SeaPower.DM._subAIAppliesToPlayer,"evasion issues no offensive or wire commands and leaves the global AI gate alone");
     }
 
     private static void InheritedScenarioOrders()

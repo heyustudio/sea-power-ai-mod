@@ -24,14 +24,14 @@ for(const side of ['player','opponent'] as const)test(`Single Commander (${side}
   live.profile={native_settings:[{code:'engagement_range',known:true,value:'native-hover-v1'}]};
   if(!opposing)live.briefingImages=[{key:'chart',mimeType:'image/png',data:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC'}];
   const frame=(seq:number,reports:Row[])=>{
-    live.snapshot={session_id:'wire',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',kind:1}],
+    live.snapshot={session_id:'wire',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',kind:1},{actor_id:'B',kind:2,tactical_state:{native_actions:['evade']}}],
       mission_briefing:{initial_orders_chunks:['Survey at noon.'],text_chunks:['Dockside briefing.']},mission_reports:reports};
     live.emit('snapshot',live.snapshot);
   };frame(1,[]);
   const settings={...defaults,singleCommander:true,theater:{...defaults.theater,instructions:'Keep emissions disciplined.'},fleet:{...defaults.fleet,provider:'not-configured'}};
   const models=createModels(),fake=fauxProvider({models:[{id:settings.theater.model,reasoning:true,input:['text','image']}]});models.setProvider(fake.provider);
   await checkTeam(models,settings,side,new AbortController().signal);
-  const requests:{system:string;tools:string[];input:string;hasImage:boolean}[]=[];
+  const requests:{system:string;tools:string[];act:string;input:string;hasImage:boolean}[]=[];
   fake.setResponses(Array.from({length:3},()=>async ctx=>{
     const system=ctx.messages.filter(m=>m.role==='system'),tools=system.flatMap(m=>m.toolsAdded??[]);
     const instructions=system.flatMap(m=>[typeof m.content==='string'?m.content:m.content.map(b=>b.text).join('\n'),...Object.values(m.sections??{})]).join('\n');
@@ -39,7 +39,7 @@ for(const side of ['player','opponent'] as const)test(`Single Commander (${side}
     const hasImage=Array.isArray(firstUser?.content)&&firstUser.content.some(b=>b.type==='image');
     const lastUser=ctx.messages.findLast(m=>m.role==='user');
     const input=typeof lastUser?.content==='string'?lastUser.content:(lastUser?.content??[]).filter(b=>b.type==='text').map(b=>b.text).join('\n');
-    requests.push({system:instructions,tools:tools.map(t=>t.name),input,hasImage});
+    requests.push({system:instructions,tools:tools.map(t=>t.name),act:JSON.stringify(tools.find(t=>t.name==='act')),input,hasImage});
     return fauxAssistantMessage('Review complete.');
   }));
   let wall=0;
@@ -55,7 +55,7 @@ for(const side of ['player','opponent'] as const)test(`Single Commander (${side}
   }
   await waitReply(1);
   assert.deepEqual(requests[0].tools.sort(),[
-    'act','contact_info','control_wire_torpedo','flight_deck','formation',
+    'act','contact_info','control_wire_torpedo','evade','flight_deck','formation',
     'lookup_reference','mark_contact','plan','preview_engagement_range',
     'read_changes','read_fuel_range','read_report','sample_terrain',
   ]);
@@ -67,16 +67,23 @@ for(const side of ['player','opponent'] as const)test(`Single Commander (${side}
   assert.match(requests[0].system,/sprint_and_drift.*set_doctrine/);
   assert.match(requests[0].system,/fighters_engage_ashm: true.*set_doctrine/);
   assert.match(requests[0].system,/MOSS decoy.*control_wire_torpedo/);
+  assert.match(requests[0].system,/own_unit_torpedo_inbound.*use evade/);
   assert.match(requests[0].system,/Use sample_terrain for coastal detours/);
+  assert.match(requests[0].act,/visual_identify/);
   if(opposing){
-    assert.doesNotMatch(requests[0].system,/commander: "Player"|existing assignments/);
+    assert.doesNotMatch(requests[0].system,/commander: "Player"|existing assignments|\bhails?\b|radio_identify/i);
+    assert.doesNotMatch(requests[0].act+requests[0].input,/radio_identify|radio_results|\bhails?\b/i);
     assert.equal(requests[0].hasImage,false);
   }else{
     assert.match(requests[0].system,/commander: "Player"/);
+    assert.match(requests[0].system,/radio_identify hails/);
+    assert.match(requests[0].act,/radio_identify/);
     assert.equal(requests[0].hasImage,true);
   }
   assert.ok(singleCommanderPolicy(opposing).indexOf('bearing_only')<singleCommanderPolicy(opposing).indexOf('For submarines:'));
   const opening=JSON.parse(requests[0].input.split('\n').at(-1)!);
+  assert.ok(opening.battlefield_baseline.state.units.B.available_actions.includes('evade'));
+  assert.ok(!opening.battlefield_baseline.state.units.A.available_actions.includes('evade'));
   assert.equal(opening.battlefield_baseline.assignments,undefined,'Single Commander omits empty task assignments');
 });
 
@@ -171,13 +178,13 @@ test('Single Commander event_context includes attacking units and in-flight weap
   assert.equal(sameSettings({...defaults,singleCommander:true},defaults),false);
 });
 
-test('Single Commander can control submarine wire torpedoes directly',{timeout:10_000},async t=>{
+test('Single Commander can order evasion and wire control for the same boat in one round',{timeout:10_000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'single-commander-wire-'));
   const live=new LiveSession(dir,dir);
   const bridge=await fixtureBridge(live,dir);
   let theater:Awaited<ReturnType<typeof openTheater>>|undefined;
   t.after(async()=>{await theater?.close();live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});});
-  const sub:Row={actor_id:'SSN-1',kind:2,identity:{display_name:'USS Los Angeles',class_label:'Los Angeles'},position:{latitude_deg:35,longitude_deg:15},tactical_state:{damage_state:'undamaged'}};
+  const sub:Row={actor_id:'SSN-1',kind:2,identity:{display_name:'USS Los Angeles',class_label:'Los Angeles'},position:{latitude_deg:35,longitude_deg:15},tactical_state:{damage_state:'undamaged',native_actions:['evade']}};
   const torp:Row={shot_id:'shot-1',launcher_id:'SSN-1',name:'Mk 48',on_wire:true,can_control_wire_depth:true,wire_speed_options_knots:[28,40,55]};
   await bridge.observation({
     schema_version:1,session_id:'wire',scene_generation:1,objective_generation:1,execution_profile_id:'fixture-profile',
@@ -186,17 +193,23 @@ test('Single Commander can control submarine wire torpedoes directly',{timeout:1
   live.playEnabled=true;
   const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
   fake.setResponses([
-    fauxAssistantMessage([fauxToolCall('control_wire_torpedo',{actor_id:'SSN-1',depth_ft:300,speed_knots:40})],{stopReason:'toolUse'}),
-    fauxAssistantMessage('Torpedo depth and speed adjusted.'),
+    fauxAssistantMessage([fauxToolCall('control_wire_torpedo',{actor_id:'SSN-1',depth_ft:300,speed_knots:40}),
+      fauxToolCall('evade',{actor_id:'SSN-1',state:'start'})],{stopReason:'toolUse'}),
+    fauxAssistantMessage('Evasion started, wire retained.'),
   ]);
   theater=await openTheater(live,dir,models,{...defaults,singleCommander:true},live.state.session!);
   const done=new Promise<void>(ok=>{function reply(row:Row){if(row.event==='agent_reply'){live.off('chat',reply);ok();}}live.on('chat',reply);});
-  await theater.send('Set Mk 48 to 300 ft and 40 kt.','wire-cmd');
-  const cmd=await bridge.command();
+  await theater.send('Evade and set Mk 48 to 300 ft and 40 kt.','wire-cmd');
+  const batch=[await bridge.command(),await bridge.command()];
+  const cmd=batch.find(c=>c.setting_id==='control-wire-torpedo'),evade=batch.find(c=>c.setting_id==='evade');
+  assert.ok(cmd&&evade,'the bridge receives both commands before either receipt');
+  assert.equal(evade.actor_id,'SSN-1');assert.equal(evade.setting_value,'start');
+  assert.equal(evade.cut_wire,undefined);assert.equal(evade.track_id,undefined);
   assert.equal(cmd.actor_id,'SSN-1');
   assert.equal(cmd.shot_id,'shot-1');
   assert.equal(cmd.wire_depth_ft,300);
   assert.equal(cmd.wire_speed_index,1);
   await bridge.receipt({command_id:cmd.command_id,session_id:'wire',scene_generation:1,actor_id:'SSN-1',stage:8,simulation_s:1,reason_code:'native_wire_torpedo_ordered_check_observation'});
+  await bridge.receipt({command_id:evade.command_id,session_id:'wire',scene_generation:1,actor_id:'SSN-1',stage:8,simulation_s:1,reason_code:'native_evasion_started'});
   await done;
 });

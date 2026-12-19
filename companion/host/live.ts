@@ -24,7 +24,7 @@ import {sonobuoyModeReport,type SonobuoyMode} from './sonobuoy.ts';
 import {isDecoyDeviceId,isDeviceId,isTowedDepthId,towedArrayReport,towedDecoyReport,type ArrayAction,type DecoyDeviceId,type DeviceId,type TowedArrayValue,type TowedDepthId,type TowedSearchDepth} from './towed-array.ts';
 import {cancellableOnDeck,checkStandbySelection,forceRecoverableOnDeck,ownedPendingOnDeck,pendingGroupOnDeck,readyOnDeck} from './deck.ts';
 import {toWireReferenceQuery,type ReferenceQuery} from './reference.ts';
-import {canOrderRefuel,type NativeRouteBody} from './native-route.ts';
+import {canEvade,canOrderRefuel,type NativeRouteBody} from './native-route.ts';
 import type {Ownership} from '../shared/ownership.ts';
 import {commanderReportText,commanderReportTime,commanderPromptTextLimit,promptRequestId,type CommanderPromptRejection,type CommanderPromptScope} from './commander-traffic.ts';
 import {taskFeedColor,theaterColor} from '../shared/commander-colors.ts';
@@ -36,7 +36,7 @@ export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developme
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-52';
+export const bridgeRevision='companion-53';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^(?:sensor-(?:tow-)?|decoy-tow-)\d+$/.test(String(s.setting_id??''))&&
@@ -103,7 +103,7 @@ export function trimSnapshotForDisk(row:Row,newEvents:Row[],includeBriefing:bool
     if(u.speed_knots!==undefined)out.speed_knots=u.speed_knots;
     if(u.maximum_speed_knots!==undefined)out.maximum_speed_knots=u.maximum_speed_knots;
     if(u.movement_owner!==undefined)out.movement_owner=u.movement_owner;
-    if(u.movement_owner_reason_code==='native_air_operations_steering')out.movement_owner_reason_code=u.movement_owner_reason_code;
+    if(u.movement_owner_reason_code==='native_air_operations_steering'||u.movement_owner_reason_code==='native_torpedo_evasion_steering')out.movement_owner_reason_code=u.movement_owner_reason_code;
     if(u.formation_control!==undefined)out.formation_control=u.formation_control;
     if(u.player_controlled===true)out.player_controlled=true;
     if(u.native_route!==undefined)out.native_route=u.native_route;
@@ -262,13 +262,18 @@ export class LiveSession extends EventEmitter{
     this.playEnabled=enabled;return true;
   }
   private playRevision=0;
+  private enabledAfterEventSeq=0;
   get playEnabled(){return this.enabled;}
   set playEnabled(enabled:boolean){
     if(enabled===this.enabled)return;
+    if(enabled)this.enabledAfterEventSeq=this.lastBattlefieldEventSeq;
     this.enabled=enabled;this.playRevision++;this.promptScope=undefined;
     this.syncPlayerMode();this.emit('play_mode');this.syncCommanderPrompt();
   }
   get playEpoch(){return this.playRevision;}
+  // An opening brief can still be in progress while this link receives combat events.
+  // Leave the initial event history alone on reattach or for time spent switched off.
+  get openingWarningsAfter(){return this.sessionOpeningSimS===undefined?undefined:this.enabledAfterEventSeq;}
   get presentationDirectory(){return this.directory;}
   get previewPath(){return this.previewFile;}
   get stagedMissionPath(){return this.directory?join(this.opposing?dirname(this.directory):this.directory,'mission.ini'):undefined;}
@@ -457,6 +462,7 @@ export class LiveSession extends EventEmitter{
     body:NativeRouteBody|StoreBody|{kind:6;track_ids:string[]}|{kind:2;speed_knots:number;movement_scope?:1}|{kind:3;target_task_id:string}|
     {kind:7;setting_id:'launch-aircraft';setting_value:'start'|'hold';aircraft_id:string;loadout_id:string;aircraft_count:number}|
     {kind:7;setting_id:'silent-running';setting_value:'on'|'off'}|
+    {kind:7;setting_id:'evade';setting_value:'start'|'stop'}|
     {kind:7;setting_id:'set-doctrine';setting_value:Doctrine|'update';sprint_and_drift?:boolean;allow_alignment?:boolean;aa_salvo_size?:AaSalvoSize;fighters_engage_ashm?:boolean}|
     {kind:7;setting_id:'mark-contact';track_id:string;setting_value:MarkAffiliation}|
     {kind:7;setting_id:'visual-identify';track_id:string;setting_value:'start'}|
@@ -503,6 +509,8 @@ export class LiveSession extends EventEmitter{
     if(body.kind===7){
       if(body.setting_id==='silent-running'){
         if(!canSetSilentRunning(unit))throw Error('Silent running unavailable for this unit');
+      }else if(body.setting_id==='evade'){
+        if(!canEvade(unit))throw Error('Torpedo evasion unavailable for this unit');
       }else if(body.setting_id==='mark-contact'){
         if(!canMarkContact(unit))throw Error('Contact marking unavailable for this unit');
         if(!row.contacts.some((c:Row)=>c.track_id===body.track_id))throw Error('Contact mark requires a current player-side track');
@@ -701,7 +709,7 @@ export class LiveSession extends EventEmitter{
     this.trace=undefined;this.traceGap=0;this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;out.end();
   }
   private clearWireCaches(){
-    this.wireSceneKey='';this.lastBattlefieldEventSeq=0;this.recentBattlefieldEvents=[];
+    this.wireSceneKey='';this.lastBattlefieldEventSeq=0;this.enabledAfterEventSeq=0;this.recentBattlefieldEvents=[];
     this.pendingDiskEvents=[];this.traceSeededDiskEvents=false;
     this.lastUnitAircraft.clear();this.lastUnitVerticalPresets.clear();this.lastMapAnnotations=undefined;this.recordedBriefingScene=undefined;this.recordedBriefingKey=undefined;
   }

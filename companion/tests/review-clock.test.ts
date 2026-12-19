@@ -294,5 +294,25 @@ test('ReviewClock backs off sub commanders after consecutive no-op reviews and r
     wall=1235;advance(1250);await new Promise<void>(ok=>setImmediate(ok));
     assert.equal(live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s>1215).length,0,
       'coalescing pushed the next scheduled review a full interval forward');
+
+    // Pi stores each tool round separately from the final text reply. Two inspections
+    // should back off; a speed order followed by another inspection should reset it.
+    const inspect=()=>fauxAssistantMessage(fauxToolCall('formation',{actor_id:'sub-1',action:{op:'inspect'}}),{stopReason:'toolUse'});
+    const done=()=>fauxAssistantMessage('Reviewed.');
+    const speeds:number[]=[];
+    live.setUnitSpeed=async(_session,_actor,knots)=>{speeds.push(knots);return {stage:8};};
+    fake.setResponses([
+      inspect(),done(),inspect(),done(),
+      fauxAssistantMessage(fauxToolCall('act',{actor_id:'sub-1',action:{op:'set_unit_speed',speed_knots:8}}),{stopReason:'toolUse'}),
+      inspect(),done(),done(),
+    ]);
+    for(const t of [1335,1455,1695]){
+      const reply=nextReply('Omaha');wall=t;advance(t);await reply;
+    }
+    const intervals=()=>live.chat.filter(l=>l.thread==='Omaha'&&l.event==='agent_prompt'&&l.simulation_s>=1335).map(l=>l.data?.review_interval_wall_s);
+    assert.deepEqual(intervals(),[120,120,240]);
+    assert.deepEqual(speeds,[8]);
+    const activeReview=nextReply('Omaha');wall=1815;advance(1815);await activeReview;
+    assert.deepEqual(intervals(),[120,120,240,120],'an earlier write in the run restores the base interval');
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });

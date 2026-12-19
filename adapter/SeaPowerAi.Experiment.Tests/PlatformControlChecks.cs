@@ -23,12 +23,13 @@ public static class PlatformControlChecks
             NativeBattlefieldTelemetry.StoreReleaseKind("Chaff",null)=="countermeasure_released" &&
             NativeBattlefieldTelemetry.StoreReleaseKind("Bomb",null)==null && NativeBattlefieldTelemetry.StoreReleaseKind("Missile",null)==null,
             "native store types and subtypes distinguish expendables from combat launches");
-        Check(NativeBattlefieldTelemetry.ThreatAlertKind(true,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_sam_inbound" &&
-            NativeBattlefieldTelemetry.ThreatAlertKind(true,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:true)=="own_unit_missile_inbound" &&
-            NativeBattlefieldTelemetry.ThreatAlertKind(true,targetIsAircraft:true,hasLaunchPlatform:false,launcherIsAirUnit:false)=="own_unit_missile_inbound" &&
-            NativeBattlefieldTelemetry.ThreatAlertKind(true,targetIsAircraft:false,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_missile_inbound" &&
-            NativeBattlefieldTelemetry.ThreatAlertKind(false,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_under_fire",
-            "aircraft missile alerts distinguish surface-launched SAMs from air-launched or unattributed missiles");
+        Check(NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.Missile,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_sam_inbound" &&
+            NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.Missile,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:true)=="own_unit_missile_inbound" &&
+            NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.Missile,targetIsAircraft:true,hasLaunchPlatform:false,launcherIsAirUnit:false)=="own_unit_missile_inbound" &&
+            NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.Missile,targetIsAircraft:false,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_missile_inbound" &&
+            NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.UnderFire,targetIsAircraft:true,hasLaunchPlatform:true,launcherIsAirUnit:false)=="own_unit_under_fire" &&
+            NativeBattlefieldTelemetry.ThreatAlertKind(NativeThreatAlert.Torpedo,targetIsAircraft:false,hasLaunchPlatform:false,launcherIsAirUnit:false)=="own_unit_torpedo_inbound",
+            "both sides distinguish torpedoes, gunfire, SAMs and other missiles");
         Check(Math.Abs(NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,new SeaPower.GeoPosition(35.15,35.42),(yaw,_)=>yaw+36.68f)!.Value-23.21)<.01 &&
             Math.Abs(NativeBattlefieldTelemetry.TrueHeadingDegrees(10f,new SeaPower.GeoPosition(35.15,35.42),(yaw,_)=>yaw-30f)!.Value-340)<.01 &&
             NativeBattlefieldTelemetry.TrueHeadingDegrees(346.53f,null,(yaw,_)=>yaw+36.68f)==null &&

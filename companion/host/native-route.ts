@@ -84,6 +84,7 @@ export function validatePlanInput(a:WaypointToolInput):asserts a is RoutePlan{
 }
 
 export const canOrderRefuel=(unit:Row)=>unit.tactical_state?.native_actions?.includes('refuel')===true;
+export const canEvade=(unit:Row)=>unit.kind===2&&unit.tactical_state?.native_actions?.includes('evade')===true;
 
 export function nativeWaypointOptions(unit:Row,report:Row){
   const air=unit.kind===3||unit.kind===4,sub=unit.kind===2;

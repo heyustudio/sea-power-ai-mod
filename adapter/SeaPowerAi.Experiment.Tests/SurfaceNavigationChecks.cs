@@ -148,6 +148,8 @@ namespace SeaPowerAi.Experiment.Tests
 }
 
 // Small authored task doubles. Hostile factory defaults expose omitted policy resets.
+public interface IState { int Priority {get;} }
+
 namespace NodeCanvas.Framework
 {
     public enum Status {Resting,Running,Success,Failure}
@@ -166,7 +168,12 @@ namespace NodeCanvas.BehaviourTrees
 namespace SeaPower
 {
     public sealed class ReferenceValue<T> {public T? Value {get;set;}}
-    public sealed class StateMachine {public object CurrentState {get;set;}=new VesselStates.Default();}
+    public sealed class StateMachine
+    {
+        public object CurrentState {get;set;}=new VesselStates.Default();
+        public int StateRequests {get;private set;}
+        public void setState(IState next){StateRequests++;CurrentState=next;}
+    }
     public sealed class SetCourse {}
     public static class WaypointData {public enum WaypointHeightState {Number,Change,NoChange,VeryLow,Low}}
     public class VisualActionTask : NodeCanvas.Framework.ActionTask

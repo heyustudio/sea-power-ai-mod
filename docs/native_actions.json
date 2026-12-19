@@ -277,7 +277,7 @@
       "native": {"evidence": "inspected", "members": ["SeapowerUI.MapUnitViewModel.CommunicationResult", "SeaPower.Utils.RevealContactToObject", "SeaPower.RadarCalculator.GetCommPosition", "SeaPower.RadarCalculator.getRadarHorizon"], "notes": "Mirrors native CommunicationResult for any surfaced controllable player unit (isUnit && !isSubmerged), with LOS and 1.2x radio horizon."},
       "effect": "Request a reply; may disclose caller once within LOS and horizon range.", "observe": ["typed communication outcome and post-hail player-plot identification on reply_received", "subsequent side plot update"],
       "lifecycle": "Platform profile: one in-range attempt per actual target per scenario in bounded batches (out-of-range/no-LOS communication_failed does not burn the attempt). No hidden target identity returned.",
-      "bridge": {"operations": ["radio_identify"], "evidence": {"surface": "live", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "Live command outcomes recorded in Narvik and Gulf of Sidra; not a universal reply/identification guarantee."}
+      "bridge": {"operations": ["radio_identify"], "evidence": {"surface": "live", "submarine": "bound", "fixed_wing": "bound", "helicopter": "bound"}, "notes": "Player side only. Live command outcomes recorded in Narvik and Gulf of Sidra; replies and identification depend on the recipient."}
     },
     {
       "id": "visual_identify", "family": "plot", "platforms": ["surface", "submarine", "fixed_wing", "helicopter"],
@@ -405,6 +405,14 @@
       "arguments": {"actor_id": "owned_actor", "system_id": "fitted_towed_decoy", "state": "deploy|retract"},
       "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBaseParameters._towedSystems", "SeaPower.TowedSystem._isDecoySystem", "SeaPower.TowedSystem._towedDecoy", "SeaPower.DecoySystem", "SeaPower.SensorSystem.Enable", "SeaPower.SensorSystem.Disable"], "notes": "Separate fitted-system variant (decoy-tow-N), not an expendable launch or a towed sonar. Matches stock ObjectSensorViewModel.ToggleTowedDecoy via DecoySystem.Enable/Disable with native towed deploy conditions."},
       "effect": "Request deployment or recovery of a compatible fitted decoy.", "observe": ["physical state", "deploy constraints"], "lifecycle": "No retract-by-reset or action against another unit's array.", "bridge": {"operations": ["set_setting"], "evidence": {"surface": "offline"}}
+    },
+    {
+      "id": "evade", "family": "movement", "platforms": ["submarine"],
+      "arguments": {"actor_id": "owned_submarine", "state": "start|stop"},
+      "native": {"evidence": "inspected", "members": ["SeaPower.ObjectBase.ThreatingTorpedo", "SeaPower.Submarine._state_torpedoEvasion", "SeaPower.Submarine.state_default", "SeaPower.StateMachine.setState", "SubmarineStates.TorpedoEvasion.onFixedUpdate"], "notes": "Explicitly enter or exit the boat's registered evasion state on either side. The stock defense switch and maneuver priority apply on entry. No map track is required."},
+      "effect": "Let Sea Power steer, change speed and depth, and use fitted noisemakers against the selected torpedo.", "observe": ["observed_activity: TorpedoEvasion", "heading, speed and depth", "countermeasure_released", "retained waypoint queue"],
+      "lifecycle": "Ends naturally or with stop. The final speed and depth can persist. Wire cutting and return fire require separate orders.",
+      "bridge": {"operations": ["evade"], "evidence": {"submarine": "bound"}, "notes": "Submarine task commanders and Single Commander only."}
     },
     {
       "id": "control_wire_weapon", "family": "weapons", "platforms": ["submarine"],
@@ -544,23 +552,30 @@
     },
     {
       "id": "own_unit_missile_inbound", "title": "Missile inbound",
-      "trigger": "Sea Power raises its stock missile warning for a controlled unit (vessel, non-fixed-wing unit, or aircraft targeted by an air-launched or unattributed missile), before any confirmed hit. The event names the threatened unit, not the launcher or missile track.",
-      "source": "ObjectBase.RaiseMissileAlert and its Aircraft and Vessel overrides",
+      "trigger": "A unit on either side selects a threatening missile for the first time and is its current target. This includes radar warnings without a map track. Fixed-wing aircraft receive the SAM variant for a non-air launch platform.",
+      "source": "ObjectBase.set_ThreateningMissile and the stock RaiseMissileAlert recipient check",
       "routing": "Wakes only the commander that owns the threatened unit (its task commander when delegated, or Theater when Theater-owned).",
       "camera": "Can cue the threatened unit in Cinematic mode, subject to the normal shot hold and priority."
     },
     {
       "id": "own_unit_sam_inbound", "title": "SAM inbound",
-      "trigger": "Sea Power raises its stock aircraft missile warning for a surface- or subsurface-launched SAM (matching the player's MissileIncoming_Sam voice warning), before any confirmed hit. The event names the threatened aircraft, not the launcher or missile track.",
+      "trigger": "A fixed-wing aircraft on either side receives a missile warning with a non-air launch platform, matching the player's MissileIncoming_Sam voice warning.",
       "source": "Aircraft.RaiseMissileAlert inspecting ThreateningMissile._launchPlatform.IsAirUnit",
       "routing": "Wakes only the commander that owns the threatened aircraft (with a separate cooldown bucket from air-launched missile warnings).",
       "camera": "Can cue the threatened aircraft in Cinematic mode, subject to the normal shot hold and priority."
     },
     {
+      "id": "own_unit_torpedo_inbound", "title": "Torpedo inbound",
+      "trigger": "Sea Power selects a threatening torpedo for a unit on either side. Warn once per receiver and torpedo, even without a plotted contact.",
+      "source": "ObjectBase.set_ThreatingTorpedo: stock TorpedoIncoming call for player units and the equivalent first selection for opposing units",
+      "routing": "Uses the missile warning priority for the unit's current owner, with a separate torpedo cooldown per formation or independent unit.",
+      "camera": "No dedicated camera cue."
+    },
+    {
       "id": "own_unit_under_fire", "title": "Under fire",
-      "trigger": "Sea Power accepts its stock gunfire alert for a controlled unit. This is a warning on gun discharge, not a hit or shooter identification. The game's shared 30-second UI cooldown can suppress another unit's alert.",
-      "source": "ObjectBase.ReportUnderFireFrom → MainGameViewModel.TryRaisePlayerUnderFireAlert",
-      "routing": "Wakes only the task commander that owns the threatened unit. If none owns it, there is no wake-up.",
+      "trigger": "Another taskforce fires a gun at the unit or starts CIWS fire at an aircraft or helicopter. Each side has its own shared 30-second unscaled cooldown. The warning names only the receiving unit.",
+      "source": "MainGameViewModel.TryRaisePlayerUnderFireAlert for the player; the equivalent ReportUnderFireFrom sites in WeaponSystemGun.fire and WeaponSystemCIWS.StartFire for the opponent",
+      "routing": "Wakes the unit's current commander, including Theater for unassigned units. Repeated fire uses the ongoing gunfire cooldown.",
       "camera": "Can cut to the threatened unit in Cinematic mode, subject to the normal shot hold and priority."
     }
   ],
@@ -570,7 +585,7 @@
     {"id": "fire_control_and_guidance", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "Native preparation, illumination, launcher/hardpoint handling and guidance. Scheduler handoff does not imply launch. Automated submarine wire corrections have a player-role exclusion; shared physical protections differ."},
     {"id": "controlled_side_weapon_outcomes", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "RecordWeaponSamed and RecordWeaponCiwsed report an intercepted owned shot; RecordWeaponFailure reports native failure, not necessarily an airborne loss. Match by shot ID and omit hidden interceptor data. An unreported disappearance or a countermeasure lock is not a confirmed terminal outcome. Native bindings and wire admission checked offline."},
     {"id": "controlled_side_waypoint_events", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground"], "boundary": "GoToWaypointTask.OnFinished can also be called after native failsafe or timer expiry. Record owned absolute-waypoint arrival only when the native distance/tolerance test passes, using isLastWaypoint for the final waypoint event. Keep exact bridge-owned task identity when known. No derived attack/relative task arrival or UI scraping. Native bindings and authored acknowledgement covered offline."},
-    {"id": "local_defense", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "Native defensive fire, decoys and evasion are distinct behaviors with platform/role/settings gates. Do not silently enable broad debug AI or presume every enemy reaction exists for player units."},
+    {"id": "local_defense", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "Native defensive fire, decoys and evasion have separate requirements. The default player role and active opposing commander both exclude automatic ship and submarine TorpedoEvasion and CounterLaunch. A submarine's commander can order evasion explicitly."},
     {"id": "fuel_recovery_and_deck_execution", "platforms": ["surface", "fixed_wing", "helicopter", "installation"], "boundary": "Deck handling and native fuel/Winchester recovery differ by fit and controller. Controller execution is not permission to enable automatic carrier strike planning."},
     {"id": "support_and_survival", "platforms": ["surface", "submarine", "fixed_wing", "helicopter", "mobile_ground", "installation"], "boundary": "Native periodic supply, damage allocation, rescue and mine interactions remain native where present. Do not offer internal repair/resource setters or treat automatic interactions as explicit commands."}
   ]

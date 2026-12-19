@@ -688,13 +688,14 @@ public sealed partial class NativeSurfaceNavigation
         s.RetainedRouteIntact=FormationMatchesAtTrigger(r);s.NativeRouteFinished=!s.NativeTaskPresent&&!r.Interrupted&&r.Legs.Count>0&&r.Legs.TrueForAll(l=>l.Finished);
         s.CanCancelSafely=present.Count>0;
         if (!s.NativeTaskPresent || r.Interrupted || !s.RetainedRouteIntact || r.Legs.Exists(l=>!present.Contains(l)&&!l.OutcomeSeen)) return s;
-        bool airOps=MovementState(r.Authority.Actor)==vesselAirOps;
-        s.MovementOwner=(bool)manual.Read(r.Authority.Actor)!?MovementOwner.HumanOverride:airOps?MovementOwner.Unknown:MovementOwner.NativeRoute;
+        var state=MovementState(r.Authority.Actor);
+        s.MovementOwner=(bool)manual.Read(r.Authority.Actor)!?MovementOwner.HumanOverride:state==submarineEvasion?MovementOwner.NativeEmergency:
+            state==vesselAirOps?MovementOwner.Unknown:MovementOwner.NativeRoute;
         var first=present[0];
         s.State=Status(first.Task)=="Running"?OwnedTaskState.NativeRunning:OwnedTaskState.Admitted;
         s.CommandPositionMatches=s.State!=OwnedTaskState.NativeRunning || MatchesCommandPosition(r.Authority.Actor,first.Task);
         s.RelativeAnchorUnavailable=present.Exists(l=>l.Anchor!=null && (!source.CanCleanUpOwnedActor(l.Anchor) || !platformMovement!.IsAlive(l.Anchor.Actor)));
-        s.ReasonCode=airOps?"native_air_operations_steering":"native_route_pending";return s;
+        s.ReasonCode=state==vesselAirOps?"native_air_operations_steering":state==submarineEvasion?"native_torpedo_evasion_steering":"native_route_pending";return s;
     }
 
     private (QueuedRoute Route,QueuedLeg Leg)? FindLeg(object task)=>plannedTasks.TryGetValue(task,out var work)?work:((QueuedRoute,QueuedLeg)?)null;

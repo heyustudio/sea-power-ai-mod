@@ -101,6 +101,11 @@ internal static class OpponentNativeAiBoundaryChecks
         var fastChosen=OpponentNativeAiBoundary.SelectAllowedTransition(anyTransitions,currentTransitions,blockedTypes,t=>t.To.GetType(),t=>t.Condition());
         Check(fastChosen?.To is SubmarineStates.AvoidingCollision,"Type-set transition filter matches FullName filter");
 
+        var evasionExit=new StubTransition(new SubmarineStates.Default(),()=>true);
+        var automaticDefense=new List<StubTransition>{new(new SubmarineStates.CounterLaunch(),()=>true),new(new SubmarineStates.TorpedoEvasion(),()=>true)};
+        Check(ReferenceEquals(OpponentNativeAiBoundary.SelectAllowedTransition(automaticDefense,new[]{evasionExit},
+            t=>t.To.GetType().FullName,t=>t.Condition()),evasionExit),"explicit evasion can finish without enabling automatic counter-launch or re-entry");
+
         // When only opponent-only transitions match, returns null.
         var onlyOpponent=new List<StubTransition>
         {
@@ -208,10 +213,12 @@ internal static class OpponentNativeAiBoundaryChecks
 
 namespace SubmarineStates
 {
-    internal sealed class Default {}
+    internal sealed class Default : IState {public int Priority=>10;}
     internal sealed class ClearBafflesTurningBack {}
     internal sealed class GoingToPeriscopeDepth {}
-    internal sealed class TorpedoEvasion {}
+    internal sealed class CounterLaunch {}
+    internal sealed class TorpedoEvasion : IState {public int Priority=>2;}
+    internal sealed class EmergencySurface : IState {public int Priority=>0;}
     internal sealed class AvoidingCollision {}
 }
 

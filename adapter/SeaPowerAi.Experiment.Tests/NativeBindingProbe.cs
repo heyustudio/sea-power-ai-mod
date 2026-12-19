@@ -50,6 +50,27 @@ public static class NativeBindingProbe
             phase="platform_movement_constructor";_=new NativeSurfaceNavigation(game,platform,requireExplicitSelection:true);
             phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
             if(game.GetType("SeaPower.ObjectBase",true)!.GetProperty("IsDestroyed")?.GetSetMethod(true)==null)throw new MissingMethodException("native_destroyed_flag_setter");
+            phase="threat_alert_metadata";
+            const BindingFlags declaredInstance=BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
+            var actor=game.GetType("SeaPower.ObjectBase",true)!;
+            var torpedo=game.GetType("SeaPower.Torpedo",true)!;
+            if(actor.GetMethod("set_ThreatingTorpedo",declaredInstance,null,new[]{torpedo},null)==null ||
+                actor.GetProperty("ThreatingTorpedo",declaredInstance)?.PropertyType!=torpedo)
+                throw new MissingMemberException("ObjectBase","ThreatingTorpedo");
+            if(game.GetType("SeaPower.Submarine",true)!.GetField("_state_torpedoEvasion",declaredInstance)?.FieldType!=game.GetType("SubmarineStates.TorpedoEvasion",true))
+                throw new MissingFieldException("Submarine","_state_torpedoEvasion");
+            var missile=game.GetType("SeaPower.Missile",true)!;
+            if(actor.GetMethod("set_ThreateningMissile",declaredInstance,null,new[]{missile},null)==null ||
+                missile.GetProperty("CurrentTarget")?.PropertyType!=actor)
+                throw new MissingMethodException("opponent_missile_warning");
+            foreach(var (type,method) in new[]{("WeaponSystemGun","fire"),("WeaponSystemCIWS","StartFire"),("ObjectBase","isUnit"),
+                ("ObjectBase","get_IsAirUnit"),("ObjectBase","get_IsPlayerObject")})
+                _=game.GetType("SeaPower."+type,true)!.GetMethod(method,declaredInstance,null,Type.EmptyTypes,null)
+                    ?? throw new MissingMethodException(type,method);
+            if(actor.GetMethod("ReportUnderFireFrom",declaredInstance,null,new[]{actor},null)==null)
+                throw new MissingMethodException("ObjectBase","ReportUnderFireFrom");
+            if(game.GetType("SeapowerUI.ViewModels.MainGameViewModel",true)!.GetMethod("RaiseAlert",declaredInstance,null,new[]{actor,typeof(string)},null)==null)
+                throw new MissingMethodException("MainGameViewModel","RaiseAlert(ObjectBase,string)");
             phase="aircraft_landing_metadata";_=new NativeLandingObservation(game,platform);
             phase="aircraft_takeoff_metadata";_=new NativeTakeoffObservation(game,platform);
             phase="air_operations_metadata";

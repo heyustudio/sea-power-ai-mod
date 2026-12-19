@@ -23,6 +23,7 @@ export function actionLabel(id:string){const key=id.replaceAll('-','_');return a
 const prepareAndHold='Prepare and hold aircraft';
 function toolAction(row:Row){
   const op=row.data?.requested?.op,tool=row.event==='agent_tool_refused'?row.data?.tool:row.text;
+  if(tool==='evade')return evasionLabel(row.data?.requested?.state);
   if(tool==='flight_deck'&&op==='launch'&&row.data?.requested?.hold===true)return prepareAndHold;
   if(tool==='flight_deck'&&op==='cancel_launch'&&typeof row.data?.requested?.aircraft_actor_id==='string')return actionLabel('force_recover_launch');
   if(tool==='engage'||op==='engage'){
@@ -60,9 +61,11 @@ export function activityCounts(row:Row):ActivityCount[]|undefined{
   return [{label:review.title,count:1},...(events?[{label:'Game events',count:events}]:[])];
 }
 
+function evasionLabel(state:unknown){return state==='stop'?'Stop torpedo evasion':'Evade torpedo';}
 export function orderAction(c:Row){
   const setting=typeof c.setting_id==='string'?c.setting_id:undefined;
   if(setting==='launch-aircraft'&&c.setting_value==='hold')return prepareAndHold;
+  if(setting==='evade')return evasionLabel(c.setting_value);
   return c.kind===1?(c.route_loop?'Loop waypoints':Array.isArray(c.route_legs)?'Plan waypoints':c.relative_waypoint?'Set relative waypoint':'Set waypoint'):
     c.kind===2?'Set speed':c.kind===3?'Release task':c.kind===4?c.track_id?'Engage estimated position':'Engage point':
       c.kind===5?contactOrderLabel(c):c.kind===6?'Hail contact':setting?/^decoy-tow-\d+$/.test(setting)?'Set towed decoy':/^depth-sensor-(?:tow-)?\d+$/.test(setting)?'Set towed sonar depth':actionLabel(setting):'Native order';
@@ -87,6 +90,11 @@ const stages=['Status unknown','Received by bridge','Queued for game','Accepted 
 const outcomes:Record<string,string>={
   native_setting_order_returned_check_observation:'Setting sent',native_speed_order_returned_not_motion_proof:'Speed ordered',
   native_wire_torpedo_ordered_check_observation:'Wire torpedo ordered',
+  native_evasion_started:'Torpedo evasion started',native_evasion_stopped:'Torpedo evasion stopped',
+  native_evasion_already_active:'Already evading a torpedo',native_evasion_inactive:'Torpedo evasion already inactive',
+  native_no_threatening_torpedo:'No current torpedo threat',native_evasion_preempted:'Higher-priority maneuver in progress',
+  native_unit_defense_disabled:'Unit defense disabled',native_evasion_unavailable:'Torpedo evasion unavailable',
+  native_evasion_unconfirmed:'Evasion change unconfirmed',native_torpedo_evasion_steering:'Torpedo evasion controls steering',
   native_prepared_launch_authorized_not_airborne:'Launch authorized',native_aircraft_launch_queued_not_airborne:'Launch queued',
   native_aircraft_preparation_queued_for_hold:'Preparation queued; launch held',
   native_force_recover_requested_check_observation:'Force Recover requested',
