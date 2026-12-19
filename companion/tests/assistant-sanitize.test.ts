@@ -32,6 +32,8 @@ test('sanitizeAssistantText trims trailing whitespace and strips leaked turn con
 
   const leakedBare=sanitizeAssistantText('Standing by.\n\nEvent notice\n{"scheduled_review_due":false}');
   assert.deepEqual(leakedBare,{text:'Standing by.',truncated:true,changed:true});
+  const leakedUpdate=sanitizeAssistantText('Patrolling.\n\nTask update\n{"battlefield_delta":{}}');
+  assert.deepEqual(leakedUpdate,{text:'Patrolling.',truncated:true,changed:true});
 
   const leakedAtZero=sanitizeAssistantText('user\nEvent notice\n{"scheduled_review_due":false}');
   assert.deepEqual(leakedAtZero,{text:'',truncated:true,changed:true});

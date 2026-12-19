@@ -5,7 +5,7 @@ import type {AssistantMessage,Message} from '@earendil-works/pi-ai';
  * (e.g., `\n\nuser\nEvent notice\n{...}`, `\n\nhistory\nuser\nEvent notice\n{...}`, or a
  * bare `\n\nScheduled review\n{"scheduled_review_due":...}` header).
  */
-const leakedTurnBoundary=/(?:^|\r?\n)(?:(?:history\r?\n)?(?:user|model|assistant)\r?\n(?:Event notice\r?\n\{|Scheduled review\r?\n\{|Recovery review\r?\n\{|From [^\r\n]+:|Handoff from [^\r\n]+:)|(?:Event notice|Scheduled review|Recovery review)\r?\n\{"(?:scheduled_review_due|reason)":)/;
+const leakedTurnBoundary=/(?:^|\r?\n)(?:(?:history\r?\n)?(?:user|model|assistant)\r?\n(?:(?:Event notice|Scheduled review|Recovery review|Task update)\r?\n\{|From [^\r\n]+:|Handoff from [^\r\n]+:)|(?:Event notice|Scheduled review|Recovery review|Task update)\r?\n\{"(?:scheduled_review_due|reason|battlefield_delta|battlefield_baseline)":)/;
 
 export function findLeakedTurnIndex(text:string):number{
   const match=leakedTurnBoundary.exec(text);

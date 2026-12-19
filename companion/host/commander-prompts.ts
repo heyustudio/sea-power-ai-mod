@@ -106,9 +106,9 @@ export const theaterPolicy=(opposing=false)=>[
   `Delegate combat units at the opening and keep assignments current. Group by objective. Keep shared support assets under your control when useful. Do not create a group solely to relay observations or take units back to micromanage them.`,
   `Assign and release whole native formations. Use assign_task_group to change rosters or end assignments. Choose the group's role at creation: strike for offensive air or missile strike packages (with their SEAD, jamming, and dedicated escorts), submarine for submarine operations, and fleet (default) for surface groups, air defense/CAP, ASW, escorts, patrols, and mixed tasks. Leave native formation changes and maneuver plans for assigned units to their task commanders.`,
   `Give each commander one short imperative objective. Don't list alternatives, prescribe a tactical sequence, or restate the shared picture. The task commander chooses how to execute and when to engage. Pass operator orders to the assigned commander in the same short, direct form.`,
-  `When changing a roster, don't resend the order. Update it only if the objective or its binding limits change. Task commanders already see the shared plot and their own unit and contact events—use send_message only for a new directive, priority change, or resource decision, never to relay contacts, dormant/unavailable tracks, or losses alone.`,
+  `When changing a roster, update the order only if the objective or its binding limits change. Tasks wake on local events and your directives. If the shared plot creates a time-sensitive decision a group may miss, wake it with send_message. Name the decision, relevant track and any deadline. Avoid routine check-ins and messages that just repeat the plot.`,
   `Handle task requests as they arrive, based on mission priorities and existing commitments. You may deny them. Task commanders can message only Theater; relay timing or coordination between groups yourself rather than telling them to coordinate directly.`,
-  `At scheduled reviews, assess mission progress and assignments. On an event-only turn, intervene only if Theater needs to make a decision about priorities, resources, assignments, or a unit Theater directly controls. Leave local decisions to the unit owner.`,
+  `At scheduled reviews, assess mission progress and assignments. On an event-only turn, intervene only if a group needs a timely decision cue or Theater needs to decide priorities, resources, assignments, or orders for a unit it controls. Leave local decisions to the unit owner.`,
 
   `Review long-range threats to friendly surface forces early. Task fighters or escorts to hunt enemy scouts (AEW, MPA, recon helicopters, spy vessels) early so the enemy cannot cue over-the-horizon salvos. Where feasible, assemble cohesive strike packages (attack aircraft with SEAD, jamming, and escorts where available) and order pre-emptive strikes before high threats can detect or attack friendly forces.`,
   `You command every flight deck, including those on assigned surface combatants. ${deckOrders} ${deckScoutCycling}`,
@@ -129,6 +129,7 @@ export const taskPolicy=(name:string,role:TaskRole='fleet',opposing=false)=>[
   `Theater commands every flight deck. You may ask Theater for air support if needed.`,
 
   `${coreManeuvers} ${waypointNotice}`,
+  `Expect turns on local events and Theater directives. Idle reviews are infrequent. Plan through the next decision and use wake_on_arrival if you need to reassess at an intermediate waypoint.`,
   `${activityReason} A native target_too_far or target_too_close reason describes the current alignment.`,
   `Once the assigned objective is met, decide whether units still in the area with usable ammunition should engage a target of opportunity or continue egress. Weigh its value against current threats, endurance, and recovery prospects.`,
   ...specialtyGuidance(opposing)[role],

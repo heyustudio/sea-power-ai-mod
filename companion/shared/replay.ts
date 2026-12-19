@@ -415,8 +415,8 @@ export async function indexTrace(blob: Blob | ReadableStream<Uint8Array>): Promi
         }
         if(prompt&&(status==='queued'||status==='placed'||status==='not placed'||status==='superseded')){
           (prompt.placements??=[]).push({time,placement:status,...(row.data?.superseded_by?{superseded_by:row.data.superseded_by}:{})});
-          if(kind==='agent_prompt_status')continue; // An update belongs to its original row.
         }
+        if(kind==='agent_prompt_status'&&prompt)continue; // Placement and attached task reports belong to the original input.
       }
       marks.push(mark);
     }

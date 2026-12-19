@@ -1,7 +1,7 @@
 // Each Pi conversation owns one cursor. Scope changes and absent or
 // unacknowledged cursors re-baseline instead of patching an unknown report.
 type State=Record<string,unknown>;
-type Previous={scope:string;sequence:number;state:State;seenEvents:Map<string,Set<string>>};
+type Previous={scope:string;sequence:number;simulation_s:number;state:State;seenEvents:Map<string,Set<string>>};
 type Patch={set?:State;remove?:string[];patch?:Record<string,Patch>};
 const eventListKeys=new Set(['recent_unit_events','recent_store_events','recent_contact_events','recent_observed_takeoffs','recent_observed_landings']);
 const maxSeenPerKey=256;
@@ -36,6 +36,7 @@ function seedEvents(state:State){
 export class ReportCursor {
   private previous?:Previous;
   get sequence(){return this.previous?.sequence;}
+  get simulationSeconds(){return this.previous?.simulation_s;}
   knownUnit(scope:string,id:string):State|undefined{
     if(!this.previous||this.previous.scope!==scope)return undefined;
     const units=this.previous.state.units;
@@ -62,13 +63,13 @@ export class ReportCursor {
         }
         if(nextSeen.size)seenEvents.set(key,nextSeen);
       }
-      this.previous={scope,sequence,state:canonical,seenEvents};
+      this.previous={scope,sequence,simulation_s,state:canonical,seenEvents};
       return {battlefield_delta:{base_snapshot_sequence:p.sequence,snapshot_sequence:sequence,simulation_s,state_changes}};
     }
     const seenEvents=seedEvents(canonical);
     const baselineState=Array.isArray(canonical.recent_store_events)&&canonical.recent_store_events.length>maxBaselineStoreEvents
       ?{...canonical,recent_store_events:canonical.recent_store_events.slice(-maxBaselineStoreEvents)}:canonical;
-    this.previous={scope,sequence,state:canonical,seenEvents};
+    this.previous={scope,sequence,simulation_s,state:canonical,seenEvents};
     return {battlefield_baseline:{snapshot_sequence:sequence,simulation_s,state:baselineState}};
   }
 }

@@ -199,6 +199,17 @@ export async function profileLibrary(directory:string){
       }
       if(Object.keys(builtIns).length)next.builtIns=builtIns;
       else delete next.builtIns;
+      // Older starters used 120 seconds, including the pre-preset profile named Default.
+      // Remember the migration so a player can explicitly choose two minutes again.
+      if(next.profiles.length&&next.idleReviewDefaultsApplied!==true){
+        for(const profile of next.profiles){
+          if(profile.name!=='Default'&&!builtInPresetForProfile(next,profile.id))continue;
+          const fleet=profile.settings.fleet;
+          if(fleet.reviewIntervalSeconds===120)fleet.reviewIntervalSeconds=defaults.fleet.reviewIntervalSeconds;
+        }
+        next.idleReviewDefaultsApplied=true;
+        changed=true;
+      }
       if(!changed)return {library,changed:false};
       return {library:await persist(next),changed:true};
     });writes=operation.then(()=>{},()=>{});return operation;

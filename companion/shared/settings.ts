@@ -26,7 +26,7 @@ export type MatchSettings=Settings;
 export type RoleInstructions=Record<Role,string>;
 export type NamedProfile={id:string;name:string;settings:Settings};
 export type BuiltInState={profileId:string;instructionsHash:string};
-export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;builtIns?:Record<string,BuiltInState>};
+export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:Partial<Record<CommanderSide,string>>;builtIns?:Record<string,BuiltInState>;idleReviewDefaultsApplied?:true};
 export type Choice={id:string;name:string;efforts:string[];maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
@@ -34,7 +34,7 @@ export type ProviderChoice={id:string;name:string;configured:boolean;saved?:bool
 export type AzureConfig={url:string;deploymentMap:string;apiVersion:string;hasKey:boolean;hasEnvironmentEndpoint:boolean};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',reviewIntervalSeconds:300,instructions:''},
-  fleet:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',reviewIntervalSeconds:120,instructions:''},
+  fleet:{provider:'github-copilot',model:'gpt-6.1-terra',effort:'medium',reviewIntervalSeconds:600,instructions:''},
   strike:{inheritFleet:true,instructions:''},
   submarine:{inheritFleet:true,instructions:''},
 };

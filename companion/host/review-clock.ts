@@ -1,7 +1,13 @@
 export const defaultRoutineGapCapSeconds=20;
 export const defaultRoutineMinSimSeconds=30;
 export const maxNoopBackoffMultiplier=4;
-export const maxNoopBackoffIntervalSeconds=600;
+export const maxNoopBackoffIntervalSeconds=1200;
+export const taskReportMaxAgeSimS=300;
+
+/** Refresh a task's wider picture on an existing turn. Its age alone never starts one. */
+export function refreshTaskReport(lastSim:number|undefined,sim:number,urgent:boolean){
+  return !urgent&&(lastSim===undefined||sim<lastSim||sim-lastSim>=taskReportMaxAgeSimS);
+}
 
 type Entry={nextWall:number;lastSim?:number;scheduledAt?:number;spacing?:number};
 
@@ -29,7 +35,7 @@ export class ReviewClock {
     return Math.min(defaultRoutineMinSimSeconds,interval/2);
   }
 
-  /** Effective review interval after consecutive no-op scheduled reviews (1x -> 1x -> 2x -> 4x, capped at 600s). */
+  /** Back off after two quiet reviews, without shortening longer configured intervals. */
   backoffInterval(id:number,baseInterval:number){
     const streak=this.noopStreaks.get(id)??0;
     if(streak<2)return baseInterval;
@@ -106,7 +112,7 @@ export class ReviewClock {
     this.lastDispatchWall=now;
   }
 
-  /** Schedule the next routine review after the conversation receives a battlefield report. */
+  /** Theater keeps its own cadence. Tasks restart their idle interval when an input is placed. */
   schedule(id:number,now:number,interval:number,simS:number,baseInterval=interval,activeCount=1){
     const count=Math.max(activeCount,this.entries.size+(this.entries.has(id)?0:1));
     const spacing=this.gap(baseInterval,count);
