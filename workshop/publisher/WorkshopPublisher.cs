@@ -139,12 +139,12 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
                 ["tags"] = new JArray(item.m_rgchTags.Split(',').OrderBy(tag => tag, StringComparer.Ordinal)),
                 ["preview"] = item.m_hPreviewFile.ToString(), ["visibility"] = item.m_eVisibility.ToString(),
                 ["dependencies"] = new JArray(ids), ["updated"] = item.m_rtimeUpdated };
-            var valid = !item.m_bBanned && !item.m_bTagsTruncated && item.m_eVisibility == ERemoteStoragePublishedFileVisibility.k_ERemoteStoragePublishedFileVisibilityFriendsOnly && ids.Contains(Keel);
+            var valid = !item.m_bBanned && !item.m_bTagsTruncated && item.m_eVisibility == ERemoteStoragePublishedFileVisibility.k_ERemoteStoragePublishedFileVisibilityPublic && ids.Contains(Keel);
             // Steam may briefly return the previous revision after accepting an upload.
             if (before != null && valid && item.m_rtimeUpdated <= (uint)before["updated"]!) { nextRead = clock.Elapsed.TotalSeconds + 3; return; }
             var receipt = before == null ? "before.json" : "after.json";
             Record(receipt, listing);
-            if (!valid) throw new IOException("Expected the friends-only Commander item with Keel and a readable listing. See " + receipt + ".");
+            if (!valid) throw new IOException("Expected the public Commander item with Keel and a readable listing. See " + receipt + ".");
             if (before == null) {
                 before = listing;
                 if (mode == "dry-run") Finish("dry-run", "Verified the existing item and release; no Steam write.");
