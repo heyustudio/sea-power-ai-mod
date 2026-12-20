@@ -547,6 +547,40 @@ test('one exact bomb owns the whole drop until the native crossing or loss recei
   const reframe=e.lostWeapon(follow.id,follow.subject,39.1)!;
   assert.deepEqual([reframe.reason,reframe.subject,reframe.move],['reframe','air','air-profile']);
 });
+test('a bomb release or underwater final can take over a defensive chase and its aftermath',()=>{
+  for(const witness of [false,true])for(const kind of ['bomb','torpedo'] as const){
+    const e=new FilmEditor(),s=frame(),opponent=frame();
+    opponent.own_weapons_in_flight=[{shot_id:'shot-1',launcher_id:'ship',weapon_type:'SAM'}];
+    s.own_units.push({actor_id:'sub',kind:2});s.contacts=[contact()];s.contacts[0].details.track_state=0;
+    if(kind==='torpedo')s.own_weapons_in_flight=[{shot_id:'shot-2',launcher_id:'sub',weapon_domain:'torpedo',target_track_id:'track-3',height_m:-3}];
+    e.applied(e.observe(s,0,undefined,opponent)!.id,0);
+    const sam=e.detail('shot-1','terminal-ready','opp:ship',5)!;e.applied(sam.id,5);
+    if(witness)e.witness(sam.id,sam.subject,5.2,false);
+    const cut=kind==='bomb'?e.detail('air','bomb-release','shot-2',5.4):e.detail('shot-2','terminal-ready','sub',6.5);
+    assert.ok(cut);assert.deepEqual([cut.subject,cut.move],['shot-2',kind==='bomb'?'bomb-glide':'torpedo-chase']);
+    e.applied(cut.id,6.5);assert.equal(e.witness(sam.id,sam.subject,7,true),undefined);
+    assert.equal(e.detail('air','bomb-release','shot-3',8),undefined,'another release cannot steal a surface approach');
+    e.witness(cut.id,cut.subject,9,false);
+    assert.equal(e.detail('air','bomb-release','shot-4',10),undefined,'protect the surface aftermath too');
+  }
+});
+test('a missed bomb release can return for impact during or just after a defensive crossing',()=>{
+  for(const stillHolding of [true,false]){
+    const e=new FilmEditor(),s=frame();
+    s.own_weapons_in_flight=[{shot_id:'shot-1',launcher_id:'ship',weapon_type:'SAM'},{shot_id:'shot-2',launcher_id:'air',weapon_type:'Bomb'}];
+    e.applied(e.observe(s,0)!.id,0);
+    const sam=e.detail('shot-1','terminal-ready','ship',5)!;e.applied(sam.id,5);e.witness(sam.id,sam.subject,6,false);
+    if(!stillHolding){
+      e.detail('ship','missile-release','shot-3',8.9);
+      const launch=e.witness(sam.id,sam.subject,9.2,true)!;assert.equal(launch.reason,'launch');e.applied(launch.id,9.2);
+    }
+    const bomb=e.detail('shot-2','outcome-ready','air',10.5)!;
+    assert.deepEqual([bomb.reason,bomb.subject],['weapon-outcome','shot-2']);
+    e.applied(bomb.id,10.5);e.witness(bomb.id,bomb.subject,10.6,false);
+    assert.equal(e.detail('shot-2','outcome-ready','air',11),undefined);
+    assert.notEqual(e.witness(bomb.id,bomb.subject,13.8,true)?.subject,bomb.subject,'one outcome per bomb');
+  }
+});
 test('subject-lost receipt is scoped to the current shot; confirmed destruction beats launcher fallback',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,3.5);
   assert.equal(e.detail('ship','missile-release','shot-11',4)?.reason,'launch');
@@ -571,6 +605,21 @@ test('physical submarine cues and stable station arrival remain below immediate 
 test('a hit burst on the pictured ship holds; a new consequence on a different ship can cut',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.observe(s,0);s.battlefield_events=[{kind:'own_unit_hit',actor_id:'ship',sequence:1}];
   assert.equal(e.observe(s,8),undefined);s.battlefield_events.push({kind:'weapon_hit',track_id:'track-3',sequence:2});assert.equal(e.observe(s,9)?.subject,'track-3');
+});
+test('impact on the ship in frame protects the explosion from a queued SAM without pinning the camera',()=>{
+  for(const direct of [true,false]){
+    const e=new FilmEditor(),s=frame(),opponent=frame();
+    opponent.own_weapons_in_flight=[{shot_id:'shot-2',launcher_id:'ship',weapon_type:'SAM'}];
+    e.applied(e.observe(s,0,undefined,opponent)!.id,0);
+    const launch=e.detail('opp:ship','missile-release','shot-1',5)!;e.applied(launch.id,5);
+    assert.equal(e.detail('shot-2','terminal-ready','opp:ship',6),undefined);assert.equal(e.pendingDeadline,7.2);
+    if(direct)e.collect(()=>e.native('opp:ship','impact',7,1));
+    else {opponent.battlefield_events=[{kind:'own_unit_hit',sequence:1,actor_id:'ship'}];assert.equal(e.observe(s,7,undefined,opponent),undefined);}
+    assert.equal(e.expire(7.2),undefined);assert.equal(e.pendingDeadline,10.2);
+    e.native('opp:ship','impact',8,2);assert.equal(e.pendingDeadline,10.2,'a burst does not restart the hold');
+    assert.equal(e.detail('shot-2','terminal-ready','opp:ship',9),undefined);
+    assert.equal(e.expire(10.19),undefined);assert.equal(e.expire(10.2)?.subject,'shot-2');
+  }
 });
 test('ordinary surface, ground and submarine action shots review after seven spectator seconds',()=>{
   for(const [kind,domain] of [[1,'surface'],[2,'submarine'],[5,'land']] as const)

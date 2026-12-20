@@ -95,7 +95,7 @@ internal sealed class CinemaCamera
         if(AdmittedTaskforce(launcher._taskforce))RememberApproach(shot,id,actor);
         return id;
     }
-    public void RememberApproach(WeaponBase shot,string id,string launcher){if(shot is Missile or Torpedo)outcome.Remember(shot,id,launcher,false);}
+    public void RememberApproach(WeaponBase shot,string id,string launcher){if(shot is Missile or Torpedo or Bomb)outcome.Remember(shot,id,launcher,false);}
     public void WeaponEnding(WeaponBase w){if(framingOwner!=null)outcome.Ending(w,framingOwner);}
     public void FiringDirection(ObjectBase actor,Vector3 dir){if(actor is not (Aircraft or Helicopter)||dir.sqrMagnitude<.0001f)return;
         if(firing.Count>=64&&!firing.ContainsKey(actor))firing.Clear();firing[actor]=(actor.transform.InverseTransformDirection(dir.normalized),Time.unscaledTime);}
@@ -192,8 +192,7 @@ internal sealed class CinemaCamera
                 link.Report("beat",epoch,subject:id,reason:reason,sequence:ev.Sequence,at:ev.SimulationSeconds,other:other);}}
         outcome.Review(Time.unscaledDeltaTime,cam,outcomeCue);
         if(outcome.Shooting&&state.Shot is CinemaLink.Shot interrupt&&interrupt.Id!=consumed&&
-            (interrupt.Focus||interrupt.Reason=="focus"||now-cut>=1.25f&&!outcome.ShootingAntiSurface&&interrupt.Reason=="weapon-terminal"&&
-            ResolveWeapon(interrupt.Subject.StartsWith("shot-",StringComparison.Ordinal)?interrupt.Subject:interrupt.Secondary??interrupt.Subject) is WeaponBase nextWeapon&&CinemaOutcomeCamera.IsAntiSurface(nextWeapon,nextWeapon.CurrentIntendedTargetObject)))outcome.Leave();
+            (interrupt.Focus||interrupt.Reason=="focus"||!outcome.ShootingAntiSurface&&CanInterruptCrossing(interrupt,now)))outcome.Leave();
         if(outcome.Shooting){if(target.StartsWith("track-",StringComparison.Ordinal)&&now>=nextCheck){nextCheck=now+.25f;if(source.CameraSubject(scene,target)==null)outcome.LostAdmission();}
             var pending=state.Shot;if(pending?.Id!=deferredId){deferredId=pending?.Id??0;deferredAge=0;}else deferredAge+=Time.unscaledDeltaTime;
             pan.Set(default);outcome.Render(cam,rp,lens,pan,Time.unscaledDeltaTime,witnessReceipt);
@@ -487,16 +486,27 @@ internal sealed class CinemaCamera
             link.Report("select",epoch,subject:id,reason:formation?"formation":"",at:GameTime.missionElapsedTime);
         }
     }
+    // A release can precede the first weapon list. Use the same exact, fresh departure for
+    // interrupting a defensive crossing and for acquiring the bomb on this frame.
+    private Bomb? FreshBomb(CinemaLink.Shot shot,float now)=>
+        shot.Move=="bomb-glide"&&departures.TryGetValue(shot.Subject,out var release)&&release.Shot is Bomb bomb&&Filmable(bomb)&&
+        now-release.At<=1.2f&&GameTime.missionElapsedTime-release.Sim<=1.5&&shot.Other!=null&&MatchesActorId(release.Launcher,shot.Other)?bomb:null;
+    private bool CanInterruptCrossing(CinemaLink.Shot shot,float now){
+        if(shot.Reason=="bomb-drop")return FreshBomb(shot,now)!=null;
+        if(now-cut<1.25f||shot.Reason is not ("weapon-terminal" or "weapon-outcome"))return false;
+        var id=shot.Subject.StartsWith("shot-",StringComparison.Ordinal)?shot.Subject:shot.Secondary??shot.Subject;
+        if(ResolveWeapon(id) is not WeaponBase weapon||!CanFilmRound(weapon,shot.Other))return false;
+        return shot.Reason=="weapon-outcome"?weapon is Bomb&&CinemaOutcomeCamera.StillNear(weapon,source.CurrentSimulationRate):
+            CinemaOutcomeCamera.IsAntiSurface(weapon,weapon.CurrentIntendedTargetObject);
+    }
     private bool Frame(long scene,CinemaLink.Shot shot,float now){var id=shot.Subject;var recipe=shot.Move;
         bool locked=shot.Reason=="weapon-lock",terminal=shot.Reason=="weapon-terminal",drop=shot.Reason=="bomb-drop",focus=shot.Reason=="focus";
         bool targetTerminal=terminal&&recipe is "air-impact-target" or "air-mount-aft" or "air-mount-tail-fwd" or "air-impact-flyby";
         bool filmRound=drop||shot.Reason is "weapon-follow" or "weapon-outcome"||(terminal&&!targetTerminal);
-        var s=locked||(filmRound||focus)&&id.StartsWith("shot-",StringComparison.Ordinal)?ResolveWeapon(id):ResolveSubject(scene,id);var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
+        bool weaponId=locked||(filmRound||focus)&&id.StartsWith("shot-",StringComparison.Ordinal);
+        var s=drop?FreshBomb(shot,now):weaponId?ResolveWeapon(id):ResolveSubject(scene,id);
+        var rp=RenderPosition.Instance;var cam=CameraManager.Instance;
         if(recipe=="wreck")return FrameWreck(shot,now);
-        if(drop){
-            if(recipe!="bomb-glide"||!departures.TryGetValue(id,out var releasedBomb)||releasedBomb.Shot is not Bomb||now-releasedBomb.At>1.2f||
-                GameTime.missionElapsedTime-releasedBomb.Sim>1.5||ResolveActorId(releasedBomb.Launcher)!=shot.Other)return false;
-            s=releasedBomb.Shot;}
         if(locked&&(s is not WeaponBase w||w==null||!CinemaNativeCues.Locked(w,broadcast)||ResolveActorId(w._launchPlatform)!=shot.Other))return false;
         if(filmRound&&s is not Vehicle&&(s is not WeaponBase projectile||projectile==null||!CanFilmRound(projectile,shot.Other)))return false;
         WeaponBase? incoming=null;

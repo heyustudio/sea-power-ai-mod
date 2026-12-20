@@ -31,4 +31,18 @@ public sealed class CinemaOutcomeHold
     public static bool GroundCrossingWithin(float targetGap,float clearance,float terrainClosing,float lead)=>
         targetGap>=0&&targetGap<=2500&&ClosingWithin(clearance,terrainClosing,lead);
     public static bool Passed(float gap,float closest)=>gap>closest+Math.Max(8,closest*.16f);
+
+    // Scan in ring order. An empty slot is always free, even when both camera references are null.
+    public static int StandbySlot<T>(T?[] slots,int next,T? following,T? planted,Predicate<T> live,Predicate<T> surface,bool allowSurfaceReplacement) where T:class{
+        int standby=-1,nonSurface=-1;
+        for(int i=0;i<slots.Length;i++){
+            int idx=(next+i)%slots.Length;var slot=slots[idx];
+            if(slot==null)return idx;
+            if(slot==following||slot==planted)continue;
+            if(!live(slot))return idx;
+            if(standby<0)standby=idx;
+            if(nonSurface<0&&!surface(slot))nonSurface=idx;
+        }
+        return nonSurface>=0?nonSurface:allowSurfaceReplacement?standby:-1;
+    }
 }

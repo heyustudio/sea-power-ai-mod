@@ -37,17 +37,9 @@ internal sealed class CinemaOutcomeCamera
     internal void Remember(WeaponBase w,string id,string launcher,bool onAir,bool terminal=false,bool rideIn=false,ObjectBase? watchedTarget=null){
         Round? r=null;foreach(var slot in slots)if(slot!=null&&ReferenceEquals(w,slot.Weapon)&&slot.Id==id){r=slot;break;}
         if(r==null){
-            int free=-1,nonSurface=-1;
-            for(int i=0;i<slots.Length;i++){
-                int idx=(next+i)%slots.Length;var slot=slots[idx];
-                if(slot==null||!Valid(slot.Weapon)){free=idx;break;}
-                if(nonSurface<0&&slot!=following&&slot!=planted&&!IsAntiSurface(slot.Weapon,slot.Partner??slot.Weapon.CurrentIntendedTargetObject))nonSurface=idx;
-            }
-            if(free<0&&nonSurface<0&&!onAir&&!IsAntiSurface(w,w.CurrentIntendedTargetObject))return;
-            int pick=free>=0?free:nonSurface>=0?nonSurface:next;
-            if(pick==next&&(slots[pick]==following||slots[pick]==planted)){
-                for(int i=1;i<slots.Length;i++){int idx=(next+i)%slots.Length;if(slots[idx]!=following&&slots[idx]!=planted){pick=idx;break;}}
-            }
+            int pick=CinemaOutcomeHold.StandbySlot(slots,next,following,planted,static slot=>Valid(slot.Weapon),
+                static slot=>IsAntiSurface(slot.Weapon,slot.Partner??slot.Weapon.CurrentIntendedTargetObject),onAir||IsAntiSurface(w,w.CurrentIntendedTargetObject));
+            if(pick<0)return;
             r=new Round{Weapon=w,Id=id,Launcher=launcher};slots[pick]=r;next=(pick+1)%slots.Length;
         }
         if(onAir){following=r;r.Terminal=terminal;r.RideIn=rideIn;r.TargetWatch=watchedTarget!=null;r.WatchedTarget=watchedTarget;r.Closest=float.PositiveInfinity;}
