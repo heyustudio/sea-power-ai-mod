@@ -250,7 +250,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
         TickLink(opposingLink);
         if(menu!=null&&CaptureEnabled){
             double now=lifetime.Elapsed.TotalSeconds;
-            menu.Briefings.Tick(now);menu.AutoExit.Tick(now);
+            menu.AutoExit.Tick(now);menu.Briefings.Tick(now);
         }
         // A stock scenario can launch with capture switched off. Opposing AI still waits for its own link.
         if(menu!=null&&(CaptureEnabled||externalDevelopment&&workshopHost?.State!=null))

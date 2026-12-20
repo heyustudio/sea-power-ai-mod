@@ -41,8 +41,9 @@ internal sealed class CompanionPreview
 
     internal CompanionPreview(Assembly game,string directory,Action beforeUnload,Action afterUnload,Func<bool> playerAi,Func<bool> autoExit,Func<string,bool> beforeLoad,bool packaged)
     {
-        this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;this.beforeLoad=beforeLoad;Briefings=new CompanionBriefings(playerAi);
+        this.directory=directory;this.beforeUnload=beforeUnload;this.afterUnload=afterUnload;this.beforeLoad=beforeLoad;
         AutoExit=new CompanionAutoExit(autoExit);
+        Briefings=new CompanionBriefings(playerAi,AutoExit);
         if(packaged)Openings=new WorkshopOpeningReports(game);
         mission=game.GetType("SeapowerUI.ViewModels.Mission",true)!;
         title=AccessTools.Property(mission,"Name");description=AccessTools.Property(mission,"Description");file=AccessTools.Property(mission,"FileName");
@@ -87,7 +88,7 @@ internal sealed class CompanionPreview
     internal void Stop(){if(started){SetWorking(false);current=null;harmony.UnpatchSelf();}}
     private static void Selection(object? __0)=>current?.Read(__0,"selected");
     private static void Briefing(object? __0)=>current?.Read(__0,"briefing");
-    private static void BeforeUnload(){if(current is {} p){p.Briefings.Clear();p.beforeUnload();}}
+    private static void BeforeUnload(){if(current is {} p){p.AutoExit.Clear();p.Briefings.Clear();p.beforeUnload();}}
     private static void AfterUnload(){if(current is {} p){p.Openings?.Clear();p.Briefings.Clear();p.selectedFile=null;p.SetState("mission-ended\n\n\n");p.afterUnload();}}
     private static string Text(object? s)=>Uri.EscapeDataString(s is string text && text.Length<=8192 ? text : "");
     internal void LaunchState(string stage,CompanionScenario scenario)=>SetState(stage+"\n"+Text(scenario.Title)+"\n"+Text(scenario.Description)+"\n"+Text(scenario.Path)+"\n"+scenario.Token,scenario.Path);
