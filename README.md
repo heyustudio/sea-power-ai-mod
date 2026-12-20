@@ -4,7 +4,7 @@ Let an AI command either side in *Sea Power: Naval Combat in the Missile Age*, f
 
 ## Install from Steam Workshop
 
-1. Subscribe to [Sea Power Commander](https://steamcommunity.com/sharedfiles/filedetails/?id=3848399147) (friends-only beta) and its required item, [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459).
+1. Subscribe to [Sea Power Commander](https://steamcommunity.com/sharedfiles/filedetails/?id=3848399147) and its required item, [R.A.T.S. Keel](https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459).
 2. Complete [Keel’s one-time Windows setup](https://github.com/SEARATS/RatsSeaPowerKeel/blob/v0.8.0/docs/install.md). On Steam Proton, use [Keel’s Linux instructions](https://github.com/SEARATS/RatsSeaPowerKeel/blob/v0.8.0/docs/install.md#linux-steam-proton).
 3. Enable **Keel** and **Sea Power Commander** in Sea Power’s Mods menu and restart the game. Launch Sea Power normally from Steam. Commander includes its runtime; there is no separate companion to install or start.
 
