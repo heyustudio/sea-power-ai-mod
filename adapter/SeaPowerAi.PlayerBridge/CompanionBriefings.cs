@@ -11,21 +11,22 @@ namespace SeaPowerAi.PlayerBridge;
 // One owner for the player's UI, independent of commander snapshots and the camera.
 internal sealed class CompanionBriefings
 {
-    private readonly Func<bool> enabled;
+    private readonly Func<bool> playerAi;
+    private readonly CompanionAutoExit autoExit;
     private readonly MissionBriefingPolicy timer=new MissionBriefingPolicy();
     private static CompanionBriefings? current;
     private sealed class Message
     {
         public readonly Modal Modal;
-        public readonly bool Resumes;
+        public readonly bool Resumes,Outro;
         public WindowHost? Host;
-        public Message(Modal modal,bool resumes){Modal=modal;Resumes=resumes;}
+        public Message(Modal modal,bool resumes,bool outro){Modal=modal;Resumes=resumes;Outro=outro;}
     }
     private Message? created;
     private readonly List<Message> open=new List<Message>();
     [ThreadStatic] private static bool loadingMessage;
     private double nextCheck;
-    public CompanionBriefings(Func<bool> enabled){this.enabled=enabled;}
+    public CompanionBriefings(Func<bool> playerAi,CompanionAutoExit autoExit){this.playerAi=playerAi;this.autoExit=autoExit;}
     public void Start(Harmony harmony)
     {
         current=this;
@@ -49,10 +50,11 @@ internal sealed class CompanionBriefings
     {
         if(current is not {} c)return;
         c.created=null;
-        if(!__2 || __1 is not MainGameView || __1!=MainGameView.Instance || __0.MessageRole==MissionMessageRole.Outro || __0.PopupStyle==MissionPopupStyle.Outro)return;
+        if(!__2 || __1 is not MainGameView || __1!=MainGameView.Instance)return;
         // Never take over an already paused player. Stacked original messages share their own pause.
         if(GameTime.IsPaused() && !(c.open.Count!=0 && c.timer.OwnsPause && InputHandler.InstanceExists(false) && InputHandler.Instance.IsInMessagePauseMode))return;
-        c.created=new Message(__result,__3);
+        // The trigger assigns victory/defeat after opening its popup. Decide whether to continue on Tick.
+        c.created=new Message(__result,__3,__0.MessageRole==MissionMessageRole.Outro || __0.PopupStyle==MissionPopupStyle.Outro);
     }
     private static void Opened(WindowHost __instance,ExecutedCustomCommandArgs __1)
     {
@@ -61,7 +63,7 @@ internal sealed class CompanionBriefings
         if(c.open.Count>=32 || !__instance.Windows.Contains(m.Modal))return;
         m.Host=__instance;c.open.Add(m);
     }
-    private static bool GameHud()=>MenuSystemViewModel.InstanceExists(false) && MenuSystemViewModel.Instance.CurrentWindow is BlankMenuView &&
+    internal static bool GameHud()=>MenuSystemViewModel.InstanceExists(false) && MenuSystemViewModel.Instance.CurrentWindow is BlankMenuView &&
         InputHandler.InstanceExists(false) && !InputHandler.Instance.menuOpen && Globals._mainGameViewModel is {RollingReplayActive:false} &&
         MissionManager.InstanceExists(false) && !MissionManager.Instance.MissionEnded;
     private static void Closed(WindowHost __instance,ExecutedCustomCommandArgs __1)
@@ -72,31 +74,35 @@ internal sealed class CompanionBriefings
             c.open.RemoveAt(i);
             // Opening deck-preparation notices clear message-pause on acknowledgement but leave the clock stopped.
             // Only finish that exact close, including an early manual acknowledgement. Never run a delayed generic unpause.
-            if(!m.Resumes && c.timer.OwnsPause && c.open.Count==0 && c.enabled() && GameHud() && GameTime.IsPaused() && !InputHandler.Instance.IsInMessagePauseMode &&
-                !InputHandler.Instance.IsInPauseMode.Value && !HasDialog(__instance))GameTime.StopTimeCompression();
+            if(!m.Resumes && c.timer.OwnsPause && c.open.Count==0 && MissionBriefingPolicy.CanAcknowledge(c.playerAi(),m.Outro,c.autoExit.Continuing) &&
+                GameHud() && GameTime.IsPaused() && !InputHandler.Instance.IsInMessagePauseMode && !InputHandler.Instance.IsInPauseMode.Value &&
+                !HasDialog(__instance))GameTime.StopTimeCompression();
             break;
         }
     }
     private static bool HasDialog(WindowHost host){foreach(var window in host.Windows)if(window is Modal or FreeContent)return true;return false;}
-    private bool OtherDialogOwnsInput(WindowHost host)
+    private bool OtherDialogOwnsInput(WindowHost host,bool ai,bool continuing)
     {
         foreach(var window in host.Windows){
             if(window is FreeContent)return true;
             if(window is not Modal modal)continue;
-            bool ours=false;foreach(var m in open)if(ReferenceEquals(m.Modal,modal)){ours=true;break;}
+            bool ours=false;
+            foreach(var m in open)if(ReferenceEquals(m.Modal,modal)){ours=MissionBriefingPolicy.CanAcknowledge(ai,m.Outro,continuing);break;}
             if(!ours)return true;
         }
         return false;
     }
     public void Tick(double now)
     {
-        if(!enabled()){timer.Reset();return;}
         if(now<nextCheck)return;nextCheck=now+.25;
-        if(open.Count!=0 && GameHud()){
+        bool ai=playerAi(),continuing=autoExit.Continuing;
+        if((ai || continuing) && open.Count!=0 && GameHud()){
             var m=open[open.Count-1];var windows=m.Host!.Windows;
-            if(windows.Count!=0 && ReferenceEquals(windows[windows.Count-1],m.Modal) && !OtherDialogOwnsInput(m.Host) && m.Modal.IsLoaded && m.Modal.IsVisible &&
+            if(windows.Count!=0 && ReferenceEquals(windows[windows.Count-1],m.Modal) && !OtherDialogOwnsInput(m.Host,ai,continuing) && m.Modal.IsLoaded && m.Modal.IsVisible &&
                 (!GameTime.IsPaused() || timer.OwnsPause && InputHandler.Instance.IsInMessagePauseMode) && m.Modal.ActionCommand.CanExecute(null)){
-                if(timer.Elapsed(m.Modal,now))m.Modal.ActionCommand.Execute(null);return;
+                // The stock outro's primary command is Continue playing. Its secondary command opens the exit flow.
+                if(timer.Elapsed(m.Modal,now,immediate:continuing))m.Modal.ActionCommand.Execute(null);
+                return;
             }
         }
         timer.Reset();

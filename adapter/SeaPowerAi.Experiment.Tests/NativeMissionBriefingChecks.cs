@@ -96,9 +96,26 @@ namespace SeaPowerAi.Experiment.Tests
             Check(!readTime.Elapsed(a,0)&&!readTime.Elapsed(a,29.9),"give the player the full reading interval");
             Check(!readTime.Elapsed(b,30)&&!readTime.Elapsed(b,59),"a replaced dialog never inherits its predecessor's timeout");
             readTime.Reset();Check(!readTime.Elapsed(b,65)&&readTime.Elapsed(b,95)&&!readTime.Elapsed(b,130),"re-enable starts a new interval and the native action runs only once");
+            CheckAutoExit();
             CheckInlineImageStaging();
             CheckMapAnnotationsAndOpposingAreas();
             Console.WriteLine("Native mission briefing checks passed (authored native cache; no UI/game/model).");
+        }
+
+        private static void CheckAutoExit()
+        {
+            var exit=new MissionAutoExitPolicy();var timer=new MissionBriefingPolicy();var outro=new object();
+            Check(!exit.ExitDue(100,false,false) && !MissionBriefingPolicy.CanAcknowledge(playerAi:true,outro:true,exit.Continuing),
+                "player AI alone leaves Continue to the player");
+            Check(!exit.ExitDue(120,true,false) && MissionBriefingPolicy.CanAcknowledge(playerAi:false,outro:true,exit.Continuing) &&
+                timer.Elapsed(outro,10,exit.Continuing) && !timer.Elapsed(outro,11,exit.Continuing),"auto-exit continues a scored outro once without player AI");
+            Check(!exit.ExitDue(120,true,false) && MissionBriefingPolicy.CanAcknowledge(playerAi:false,outro:false,exit.Continuing) &&
+                timer.Elapsed(new object(),700,exit.Continuing),"a long message pause spends no mission time and follow-up messages are acknowledged");
+            Check(!exit.ExitDue(719.9,true,false) && exit.ExitDue(720,true,false),"exit ten mission minutes after the first score");
+            exit.Clear();
+            Check(!exit.Continuing && !exit.ExitDue(800,true,false),"disabling auto-exit or unloading cancels the old deadline");
+            Check(!exit.ExitDue(1400,true,true) && exit.Continuing && !exit.ExitDue(1410,false,true) && exit.Continuing,
+                "a native end timer keeps running through messages and opens its own debrief even when the score is pending");
         }
 
         private static void CheckMapAnnotationsAndOpposingAreas()

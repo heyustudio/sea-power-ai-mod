@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using HarmonyLib;
 using SeaPower;
+using SeaPowerAi.Adapter.Core;
 using SeapowerUI;
 using SeapowerUI.ViewModels;
 using UnityEngine;
@@ -11,6 +12,7 @@ namespace SeaPowerAi.PlayerBridge;
 internal sealed class CompanionAutoExit
 {
     private readonly Func<bool> enabled;
+    private readonly MissionAutoExitPolicy aftermath=new MissionAutoExitPolicy();
     private static CompanionAutoExit? current;
     private bool acceptingDebrief;
     private double nextCheck;
@@ -24,18 +26,20 @@ internal sealed class CompanionAutoExit
         harmony.Patch(AccessTools.DeclaredMethod(typeof(LoadScreen),nameof(LoadScreen.ExecuteLoadScreen)),
             postfix:new HarmonyMethod(typeof(CompanionAutoExit),nameof(ReturnToMenu)));
     }
-    internal void Stop()=>current=null;
+    internal bool Continuing=>aftermath.Continuing && enabled();
+    internal void Clear()=>aftermath.Clear();
+    internal void Stop(){Clear();current=null;}
 
     private static bool Scored(MissionManager mission)=>mission._missionStatus is MissionManager.MissionStatus.Victory or MissionManager.MissionStatus.Defeat;
     internal void Tick(double now)
     {
         if(now<nextCheck)return;
-        nextCheck=now+1;
-        // A victory trigger can leave play paused at the outro, or allow play to continue indefinitely.
-        if(!enabled() || !SceneCreator.InstanceExists(false) || !SceneCreator.Instance.IsLoadingDone || !MissionManager.InstanceExists(false))return;
+        nextCheck=now+.25;
+        if(!enabled() || !SceneCreator.InstanceExists(false) || !SceneCreator.Instance.IsLoadingDone ||
+            !MissionManager.InstanceExists(false) || MissionManager.Instance.MissionEnded){Clear();return;}
         var mission=MissionManager.Instance;
-        // Let a running authored end timer open its own debrief.
-        if(!mission.MissionEnded && Scored(mission) && (mission._endMissionTime<=0 || GameTime.IsPaused()))mission.ExitToMainMenu();
+        if(aftermath.ExitDue(GameTime.missionElapsedTime,Scored(mission),mission._endMissionTime>0) &&
+            !GameTime.IsPaused() && CompanionBriefings.GameHud())mission.ExitToMainMenu();
     }
 
     // The automatic debrief also covers timed endings scored only in the AAR. Opening a report
