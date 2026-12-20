@@ -462,7 +462,7 @@ test('scoped notices preserve report cursors, tasks review after inactivity and 
     assert.deepEqual(update.deferred_events,[destroyed]);assert.deepEqual(update.triggering_events.filter((e:Row)=>e.actor_id==='A'),[hit]);
     assert.deepEqual(update.event_context.recent_unit_events,[hit]);
     assert.deepEqual(update.event_context.recent_contact_events,[destroyed]);
-    assert.match(roleInputs.get(defaults.theater.model)??'',/time-sensitive decision a group may miss, wake it with send_message/);
+    assert.match(roleInputs.get(defaults.theater.model)??'',/Use send_message .*time-sensitive decision it may miss\. If a new contact only reinforces an existing order, send nothing\./);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/use wake_on_arrival if you need to reassess/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/prefer Weapons Free vs Air \(free_air\) where advertised/);
     assert.match(roleInputs.get(defaults.fleet.model)??'',/Let the game auto-engage the threat, then return units to Tight when the threat passes/);
