@@ -1003,7 +1003,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       throw error;
     }
   }
-  const messageDesc='Wake a task commander only when they need to act, decide, or adjust a commitment. Never message just to relay shared plot updates, or an acknowledgment with no action. The commander receives a current battlefield update with your message. Check pending messages before repeating a directive.';
+  const messageDesc='Wake one task commander. Lead with what changes for that group or what it needs to decide. Include a track or deadline only if it affects that decision. The commander receives a current battlefield update. Skip plot relays, routine check-ins and acknowledgments. Check pending messages before sending.';
   const messageFields={
     text:str({minLength:1,description:'Message to deliver.'}),mode:opt(oneOf(['queue','steer'],{description:'Steer to change the next decision after the current tool round (default to a task). Queue to wait for the current answer (default to Theater). Both start an idle recipient.'})),
     replaces_submission:opt(num({minimum:1,maximum:Number.MAX_SAFE_INTEGER,multipleOf:1,description:'Optional: submission ID of your still-queued message to the same recipient to replace; if already placed, this is delivered as a new message.'}))};
