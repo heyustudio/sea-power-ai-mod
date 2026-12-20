@@ -17,7 +17,7 @@ test('friendly hits notify both owners and post-loss alerts do not wake the vict
   const battlefield_events=kinds.map((kind,i)=>({kind,sequence:i+1,simulation_s:2,actor_id:'victim',...(i===1?{launcher_id:'shooter'}:{})}));
   events.observe({...first,simulation_s:2,battlefield_events},true);
   const relevant=(id:string)=>events.since(0,a=>a===id,false);
-  assert.deepEqual(relevant('victim'),battlefield_events.slice(0,3));
+  assert.deepEqual(relevant('victim'),battlefield_events.slice(1,3),'the hit and loss survive, but neither warning is actionable');
   assert.deepEqual(relevant('shooter'),[battlefield_events[1]]);
   assert.deepEqual(relevant('other'),[]);
 });
@@ -239,6 +239,10 @@ for(const kind of ['own_unit_missile_inbound','own_unit_torpedo_inbound'])test(`
   events.observe({...base,simulation_s:230,battlefield_events:[]},true);
   events.setOwners({a2:'CAP',a3:owner,b1:owner}); // a1 released back to Theater 60s after w5
   assert.deepEqual(events.pending(events.cursor,id=>id==='a1',true,undefined,undefined).immediate,[],'stale deferred warning does not replay on ownership handoff');
+  const loss={sequence:11,kind:'own_unit_destroyed',actor_id:'a2',simulation_s:231};
+  events.observe({...base,simulation_s:231,battlefield_events:[loss]},true);
+  events.setOwners({a3:owner,b1:owner});
+  assert.deepEqual(events.pending(events.cursor-1,id=>id==='a2',true).immediate,[loss],'pruning a casualty reports its loss without reviving the unheard warning');
 });
 
 test('own_unit_hit bursts collapse and throttle within cooldown while damage changes and distinct units stay immediate',()=>{

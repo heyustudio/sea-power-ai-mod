@@ -519,6 +519,20 @@ test('a terminal cue needs the exact launcher and a stalled chase releases the p
     assert.equal(e.expire(deadline)?.reason,'reframe');
   }
 });
+test('after holding a crossing the director skips a fresher cue for a missile that already hit or disappeared',()=>{
+  const e=new FilmEditor(),s=frame();
+  s.own_weapons_in_flight=['shot-1','shot-2','shot-3','shot-4'].map(shot_id=>({shot_id,launcher_id:'ship',weapon_domain:'missile'}));
+  e.applied(e.observe(s,0)!.id,0);
+  const first=e.detail('shot-1','terminal-ready','ship',4)!;e.applied(first.id,4);
+  e.witness(first.id,first.subject,6,false);
+  e.detail('shot-2','terminal-ready','ship',7);
+  e.detail('shot-3','terminal-ready','ship',7.1);
+  e.detail('shot-4','terminal-ready','ship',7.2);
+  s.own_weapons_in_flight.pop();
+  s.battlefield_events=[{kind:'weapon_hit',sequence:1,shot_id:'shot-3',launcher_id:'ship'}];
+  assert.equal(e.observe(s,8),undefined);
+  assert.equal(e.witness(first.id,first.subject,8.2,true)?.subject,'shot-2');
+});
 test('a legacy guided bomb can still get a crossing after a missed release',()=>{
   const e=new FilmEditor(),s=frame();s.contacts=[contact()];e.applied(e.observe(s,0)!.id,0);
   const w={shot_id:'shot-62',launcher_id:'air',name:'AGM-62',weapon_type:'Guided Bomb',weapon_domain:'unknown',target_track_id:'track-3',position:{latitude_deg:2,longitude_deg:3.1},height_m:50};
@@ -1430,6 +1444,22 @@ test('a second ship follow cannot bypass the lookback cooldown through the legac
     assert.equal(second.move,'weapon-profile');pairs++;
   }
   assert.ok(pairs>0);
+});
+test('a broadcast terminal cut distinguishes a locked wingman from a closer jet at the same fix',()=>{
+  for(const locked of [true,false]){
+    const e=new FilmEditor(),s=frame(),opponent=frame(),plot=contact();
+    plot.details.reported_type='aircraft';s.contacts=[plot];
+    opponent.own_units=['lead','wing'].map((actor_id,i)=>({actor_id,kind:3,position:{latitude_deg:2,longitude_deg:3+.002*i}}));
+    s.own_weapons_in_flight=['shot-81','shot-82'].map(shot_id=>({shot_id,launcher_id:'ship',weapon_domain:'missile',target_track_id:plot.track_id}));
+    e.applied(e.observe(s,0,undefined,opponent)!.id,0);
+    const first=e.detail('shot-81','terminal-ready','ship',4)!;e.applied(first.id,4);
+    e.detail('opp:wing','pressure','shot-82',5);
+    e.weaponLocks([{shot:'shot-82',launcher:'ship',kind:'missile'}],5.1);
+    if(!locked)e.weaponLocks([],5.2);
+    e.detail('shot-82','terminal-ready','ship',6);
+    const next=e.witness(first.id,first.subject,7,true)!;
+    assert.deepEqual([next.subject,next.secondary,next.move],locked?['opp:wing','shot-82','air-impact-target']:['shot-82',undefined,'weapon-ride']);
+  }
 });
 test('air-target terminal shots rotate across ride-in, target follow, close crossing, aspect-matched GoPro, and impact flyby',()=>{
   const blue=(seq:number,sim:number,weapons:any[],contacts:any[])=>({
