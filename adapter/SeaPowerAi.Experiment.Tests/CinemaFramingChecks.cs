@@ -16,6 +16,16 @@ internal static class CinemaFramingChecks
         Check(!selection.CanFollow(130)&&selection.CanFollow(158),"Reselecting extends the override from the last input");
         selection.Reset();
         Check(selection.CanFollow(131),"A new camera session does not inherit the selection override");
+        var slots=new string?[64];
+        int Pick(int next,string? following=null,string? planted=null,bool strike=false)=>CinemaOutcomeHold.StandbySlot(slots,next,following,planted,
+            static id=>id!="spent",static id=>id.StartsWith("torpedo",StringComparison.Ordinal),strike);
+        slots[Pick(62,strike:true)]="torpedo-1";slots[Pick(63,strike:true)]="torpedo-2";slots[Pick(0)]="missile";
+        Check(slots[62]=="torpedo-1"&&slots[63]=="torpedo-2"&&slots[0]=="missile","A later launch preserves both long-running torpedoes across ring wrap");
+        Array.Fill(slots,"torpedo");slots[0]="following";slots[1]="planted";
+        Check(Pick(0,slots[0],slots[1])==-1&&Pick(0,slots[0],slots[1],true)==2,"A full ring protects the camera slots and reserves live strikes against defensive launches");
+        slots[4]="missile";slots[5]="spent";
+        Check(Pick(2)==5,"Reuse an expired slot before evicting a live missile");
+        slots[5]="torpedo";Check(Pick(2,strike:true)==4,"Evict a defensive missile before a strike when the ring is full");
         var tail=new CinemaOutcomeHold();tail.Start(120,false);Check(tail.Advance(.4f,30)&&tail.Advance(.3f,45),"Witness the crossing, including a round that passes without a hit");
         Check(tail.Advance(3f,80)&&!tail.Advance(.3f,120),"Hold more than three spectator seconds after the pass");
         tail.Start(150,false);tail.Advance(.9f,100);tail.End();tail.End();Check(tail.Advance(3,0)&&!tail.Advance(.3f,0),"Destruction starts one aftermath, not a timer from detachment");
