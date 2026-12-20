@@ -24,6 +24,7 @@ const formationReach=2900,lineReach=6200;
 const terminalStore=(kind?:string)=>kind==='missile'||kind==='torpedo';
 const dropMissileName=(label?:string)=>typeof label==='string'&&/\b(?:agm-?84[a-z]?|agm-?86[a-z]?|agm-?123[a-z]?|am-?39|as-?[246][a-z]?|as-?1[13][a-z]?|asm-?1|penguin|gabriel[- ]?3as|yj-?[168][a-z]?|hy-?3[a-z]?)\b/i.test(label);
 type WeaponRole='surface'|'anti-missile'|'sam'|'air';
+type Release={kind:string;launcher:string;track?:string;role?:WeaponRole;drop?:boolean;seenInFlight?:boolean;lockTarget?:string};
 function classifyWeaponRole(kind:string,w:Row,target?:Row):{role?:WeaponRole;definite:boolean}{
   if(kind!=='missile')return {definite:false};
   const targetType=target?.details?.reported_type;
@@ -115,7 +116,7 @@ export class FilmEditor{
   private clearPreview(){this.previewOptions=[];this.cachedPreview=[];}
   decision='Waiting for a picture';private nextReview?:number;private fastCuts:number[]=[];
   private collecting=false;
-  private lastInsert=-Infinity;private lastLookback=-Infinity;private lastShipFollow=-Infinity;private lastFormation=-Infinity;private lastFlightQuarter=-Infinity;private lastMount=-Infinity;private lastCockpit=-Infinity;private lastBuoy=-Infinity;private lastSubSilhouette=-Infinity;private lastTorpedoFollow=-Infinity;private torpedoSeen=new Map<string,number>();private flybyAcquired=false;private releases=new Map<string,{kind:string;launcher:string;track?:string;role?:WeaponRole;drop?:boolean}>();
+  private lastInsert=-Infinity;private lastLookback=-Infinity;private lastShipFollow=-Infinity;private lastFormation=-Infinity;private lastFlightQuarter=-Infinity;private lastMount=-Infinity;private lastCockpit=-Infinity;private lastBuoy=-Infinity;private lastSubSilhouette=-Infinity;private lastTorpedoFollow=-Infinity;private torpedoSeen=new Map<string,number>();private flybyAcquired=false;private releases=new Map<string,Release>();
   private distances=new Map<string,{target:string;gap:number;arrival?:number}>();private outcomes=new Set<string>();private lastOutcome=-Infinity;private witnessUntil=-Infinity;
   private lastSurfaceOutcome=-Infinity;private impactUntil=-Infinity;
   private passRelease?:{id:string;at:number};
@@ -234,9 +235,11 @@ export class FilmEditor{
     return true;
   }return false;}
   reframed(id:number,actual:Move){if(this.shown[0]?.shot.id===id&&this.shot?.id===id)this.shown[0].move=actual;}
-  private noteOutcome(id:string,now:number){
-    this.lastOutcome=now;
-    if(this.weaponRole(id)==='surface')this.lastSurfaceOutcome=now;
+  private noteOutcome(id:string,shownAt?:number){
+    if(shownAt!==undefined){
+      this.lastOutcome=shownAt;
+      if(this.weaponRole(id)==='surface')this.lastSurfaceOutcome=shownAt;
+    }
     this.outcomes.add(id);if(this.outcomes.size>256)this.outcomes.delete(this.outcomes.values().next().value!);
   }
   witness(id:number,subject:string,now:number,finished:boolean){if(this.shot?.id!==id||this.shot.subject!==subject)return;
@@ -256,7 +259,12 @@ export class FilmEditor{
     for(const {shot,launcher,kind} of rows){if(this.locks.get(shot)!==launcher||!this.units.has(launcher))continue;
       if(kind)this.rememberRelease(shot,launcher,kind);
       if(!previous.has(shot)&&!terminalStore(this.releaseKind(shot)))this.offer(shot,'weapon-lock',now,undefined,launcher);}
-    for(const shot of previous.keys())if(!this.locks.has(shot))this.candidates.delete(`weapon-lock:${shot}`);
+    for(const shot of previous.keys())if(!this.locks.has(shot)){
+      this.candidates.delete(`weapon-lock:${shot}`);
+      // A fresh closing sample can offer this round again. Leave the on-air shot alone.
+      this.candidates.delete(`weapon-terminal:${shot}`);
+      const release=this.releases.get(shot);if(release)release.lockTarget=undefined;
+    }
     return this.select(now,true);
   }
   private nearestThreat(subject:string,survivors=this.units){
@@ -330,7 +338,7 @@ export class FilmEditor{
     for(const b of this.candidates.values()){
       if((b.reason==='weapon-terminal'||b.reason==='weapon-outcome')&&this.weaponRole(b.subject)==='surface'){
         const life=b.reason==='weapon-outcome'?1.5:2.5;
-        if(now-b.at<=life&&this.available(b)&&(this.rejected.get(b.subject)??0)<=now&&!(b.reason==='weapon-outcome'?this.outcomes.has(b.subject):this.terminalCovered.has(b.subject)||this.outcomes.has(b.subject)))return true;
+        if(now-b.at<=life&&this.available(b,now)&&(this.rejected.get(b.subject)??0)<=now&&!(b.reason==='weapon-outcome'?this.outcomes.has(b.subject):this.terminalCovered.has(b.subject)||this.outcomes.has(b.subject)))return true;
       }
     }
     for(const [id,d] of this.distances){
@@ -340,14 +348,23 @@ export class FilmEditor{
     }
     return false;
   }
-  private terminalSubject(subject:string,launcher?:string){
-    if(!terminalStore(this.releaseKind(subject))||!launcher)return false;
-    return this.weapons.get(subject)?.launcher_id===launcher||subject.startsWith('shot-')&&this.units.has(launcher)&&this.releases.get(subject)?.launcher===launcher;
+  private terminalSubject(subject:string,launcher:string|undefined,now:number,offeredAt=now){
+    const weapon=this.weapons.get(subject),release=this.releases.get(weapon?.release_id??subject);
+    if(!launcher||!release||release.launcher!==launcher||!terminalStore(release.kind)||this.outcomes.has(subject))return false;
+    // A competing shot can hold the camera past this round's crossing.
+    const arrival=this.distances.get(subject)?.arrival;
+    if(arrival!==undefined&&arrival<=now)return false;
+    if(weapon)return weapon.launcher_id===launcher;
+    // A fast native cue can precede the first sample. A later complete list from
+    // the launcher's side supersedes it without interrupting an on-air crossing.
+    const feed=this.sideFeed(unitSide(launcher));
+    return subject.startsWith('shot-')&&this.units.has(launcher)&&
+      (!feed.hasOwnWeaponsList||!release.seenInFlight&&offeredAt>=feed.lastFrame);
   }
-  private available(b:Beat){if(b.reason==='sinking')return b.hull;if(this.shownLoss.has(b.subject))return false;if(b.reason==='loss')return true;
+  private available(b:Beat,now:number){if(b.reason==='sinking')return b.hull;if(this.shownLoss.has(b.subject))return false;if(b.reason==='loss')return true;
     if(b.reason==='bomb-drop')return this.releases.get(b.subject)?.launcher===b.other;
     if(b.reason==='weapon-lock')return this.locks.get(b.subject)===b.other&&!terminalStore(this.releaseKind(b.subject));
-    if(b.reason==='weapon-terminal')return this.terminalSubject(b.subject,b.other);
+    if(b.reason==='weapon-terminal')return this.terminalSubject(b.subject,b.other,now,b.at);
     if(b.reason==='weapon-follow'||b.reason==='weapon-outcome')return this.weapons.get(b.subject)?.launcher_id===b.other;
     if(b.reason==='refuel'&&(!b.other||!this.units.has(b.other)||lost(this.units.get(b.other)!)))return false;
     if(b.reason==='focus'&&this.weapons.has(b.subject))return true;
@@ -421,14 +438,18 @@ export class FilmEditor{
     if(!w?.target_track_id||this.focused)return;
     let id:string|undefined=w.target_track_id;
     if(this.hasOpponent){
-      // Only resolve a broadcast candidate at the cut. The bridge checks exact identity.
+      // A flight can share one fix. Only a live seeker cue can distinguish its members.
       const side=unitSide(w.launcher_id),contact=this.sideFeed(side).weaponContacts.get(w.target_track_id);
       if(contact?.details?.track_state!==1||!['aircraft','helicopter'].includes(contact.details.reported_type))return;
       const pt=reportedContactPoint(contact);if(!pt)return;
-      id=undefined;let near=2000;
+      const recipient=this.locks.get(weaponId)===w.launcher_id?this.releases.get(weaponId)?.lockTarget:undefined;
+      id=undefined;
       for(const [uid,u] of this.sideFeed(side==='player'?'opponent':'player').units){
-        if((u.kind!==3&&u.kind!==4)||lost(u)||!u.position)continue;
-        const d=metres(pt,u.position);if(d<near){near=d;id=uid;}
+        if(recipient&&uid!==recipient)continue;
+        if((u.kind!==3&&u.kind!==4)||lost(u)||!(metres(pt,u.position)<2000))continue;
+        if(id)return; // Ambiguous: use a missile view instead.
+        id=uid;
+        if(recipient)break;
       }
     }
     if(!id||this.shownLoss.has(id)||(this.rejected.get(id)??0)>now)return;
@@ -617,7 +638,7 @@ export class FilmEditor{
       const recentOutcome=outcome&&now-(bombReturn?this.lastSurfaceOutcome:this.lastOutcome)<6;
       const alreadyShown=outcome?this.outcomes.has(b.subject)||recentOutcome:
         terminal?this.terminalCovered.has(b.subject)||this.outcomes.has(b.subject):weapon&&this.covered.has(b.subject);
-      if(now-b.at>life||!this.available(b)||!freshWreck&&(this.rejected.get(b.subject)??0)>now||alreadyShown){this.candidates.delete(key);continue;}
+      if(now-b.at>life||!this.available(b,now)||!freshWreck&&(this.rejected.get(b.subject)??0)>now||alreadyShown){this.candidates.delete(key);continue;}
       if(freshWreck&&(this.shownWreck.get(b.subject)??-Infinity)>now-25){this.candidates.delete(key);continue;}
       // Reactions compete once per developing threat, not once per aircraft that reports it.
       if(r==='warning'&&this.repeatWarning(b,now)){this.candidates.delete(key);continue;}
@@ -758,7 +779,7 @@ export class FilmEditor{
   detail(subject:string,reason:string,other:string,now:number){
     // Older traces use outcome-ready for the torpedo's only native closing cue.
     if(reason==='terminal-ready'||reason==='outcome-ready'&&this.releaseKind(subject)==='torpedo'){
-      if(this.terminalSubject(subject,other))this.offer(subject,'weapon-terminal',now,undefined,other);return this.select(now);}
+      if(this.terminalSubject(subject,other,now))this.offer(subject,'weapon-terminal',now,undefined,other);return this.select(now);}
     if(reason==='outcome-ready'){if(this.weapons.get(subject)?.launcher_id===other)this.offer(subject,'weapon-outcome',now,undefined,other);return this.select(now);}
     if(reason==='release-track'){const release=this.releases.get(subject);if(release&&/^track-\d+$/.test(other))release.track=other;return;}
     if(['missile-release','drop-missile-release','torpedo-release','bomb-release','rocket-release'].includes(reason)){
@@ -773,6 +794,10 @@ export class FilmEditor{
     if(reason==='sinking'||reason==='hull-loss'){const plot=this.units.get(subject)??this.tracks.get(subject)??this.hulls.get(subject)?.plot??this.casualties.get(subject);
       if(plot?.kind===1||plot?.details?.reported_type==='surface'){this.offer(subject,reason==='sinking'?'sinking':'loss',now,plot);return this.select(now);}return;}
     if(reason==='pressure'||reason==='release'||reason==='gunfire'&&this.tracks.has(subject)){
+      if(reason==='pressure'&&this.hasOpponent&&this.units.has(subject)){
+        const release=this.releases.get(other);
+        if(release?.kind==='missile'&&unitSide(release.launcher)!==unitSide(subject))release.lockTarget=subject;
+      }
       if(this.units.has(subject)||this.tracks.has(subject)){this.offer(subject,reason==='pressure'?'warning':reason==='release'?'launch':'gunfire',now,undefined,
         reason==='pressure'&&/^(?:track-\d+|shot--?\d+)$/.test(other)||reason==='gunfire'&&(this.tracks.has(other)||this.units.has(other))?other:undefined);return this.select(now);}return;}
     if(!this.units.has(subject))return;
@@ -795,12 +820,15 @@ export class FilmEditor{
   }
   private takeoff(actor:string,deck:string|undefined,now:number,units?:ReadonlyMap<string,Row>){if(this.shot?.reason==='takeoff'&&this.shot.subject===actor)return;
     this.offer(actor,'takeoff',now,undefined,deck&&(units?.has(deck)||this.units.has(deck))?deck:undefined);}
-  private rememberRelease(id:string,launcher:string,kind:string,role?:WeaponRole,definite=false,drop?:boolean){
+  private rememberRelease(id:string,launcher:string,kind:string,role?:WeaponRole,definite=false,drop?:boolean):Release{
     // A native release can arrive before the first positioned weapon snapshot.
     if(kind==='bomb'||kind==='torpedo')role='surface';
     const existing=this.releases.get(id);
-    if(existing?.launcher===launcher){if(role&&(definite||existing.role===undefined))existing.role=role;if(drop)existing.drop=true;return;}
-    this.releases.set(id,{kind,launcher,...(role?{role}:{}),...(drop?{drop}:{})});if(this.releases.size>128)this.releases.delete(this.releases.keys().next().value!);}
+    if(existing?.launcher===launcher){if(role&&(definite||existing.role===undefined))existing.role=role;if(drop)existing.drop=true;return existing;}
+    const release={kind,launcher,role,drop};
+    this.releases.set(id,release);if(this.releases.size>128)this.releases.delete(this.releases.keys().next().value!);
+    return release;
+  }
   private bombDrop(id:string,launcher:string,now:number,units?:ReadonlyMap<string,Row>){
     if(!/^shot--?\d+$/.test(id)||![3,4].includes((units?.get(launcher)??this.units.get(launcher))?.kind))return;
     if(this.shot?.reason==='bomb-drop'&&!this.missing&&now<(this.sceneDeadline??0))return;
@@ -820,7 +848,8 @@ export class FilmEditor{
       const known=this.releases.get(w.shot_id);
       const kind=known&&known.launcher===w.launcher_id?known.kind:filmStore(w.weapon_domain,w.weapon_type);if(!kind)continue;
       const role=classifyWeaponRole(kind,w,contacts.get(w.target_track_id));
-      this.rememberRelease(w.shot_id,w.launcher_id,kind,role.role,role.definite);if(kind==='rocket')continue;feed.weapons.set(w.shot_id,w);
+      this.rememberRelease(w.shot_id,w.launcher_id,kind,role.role,role.definite).seenInFlight=true;
+      if(kind==='rocket')continue;feed.weapons.set(w.shot_id,w);
       active.push({w,kind});
     }
     if(side==='player'&&!this.hasOpponent){
@@ -971,6 +1000,7 @@ export class FilmEditor{
       const station=this.stations.get(id);if(station&&station.formation!==f)this.stations.delete(id);
       else if(station&&now-station.at>=3){this.stations.delete(id);if(s.simulation_rate)this.offer(id,'station',now);}}
     for(const e of s.battlefield_events??[]){if(!Number.isSafeInteger(e.sequence)||e.sequence<=feed.cursor)continue;feed.cursor=e.sequence;if(first)continue;
+      if(e.shot_id&&(e.kind==='weapon_hit'||e.kind==='own_weapon_intercepted'||e.kind==='own_weapon_failed'))this.noteOutcome(e.shot_id);
       const release=e.kind==='weapon_launched',direct=feed.direct.delete(e.sequence);
       const releaseAge=s.simulation_s-e.simulation_s;
       const actorId=typeof e.actor_id==='string'&&e.actor_id?pref(side,e.actor_id):undefined;

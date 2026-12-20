@@ -493,7 +493,7 @@ test('scoped notices preserve report cursors, tasks review after inactivity and 
 test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier ordinary follow-up',{timeout:8000},async()=>{
   const dir=await mkdtemp(join(tmpdir(),'sp-threat-priority-')),session='threat-priority';await mkdir(join(dir,'matches'));
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Fixture',briefing:'',description:'',session};live.playEnabled=true;
-  live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:30,simulation_s:30,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',speed:{availability:2}}]};
+  live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:30,simulation_s:30,simulation_rate:1,contacts:[],own_units:[{actor_id:'A',speed:{availability:2}},{actor_id:'B'}]};
   let release!:()=>void,started!:()=>void;
   const began=new Promise<void>(ok=>started=ok),tool=new Promise<void>(ok=>release=ok);
   live.setUnitSpeed=async()=>{started();await tool;return {stage:8};};
@@ -512,10 +512,17 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
     await theater.send('Ordinary follow-up.','follow-up',{mode:'queue'});
     await theater.send('Change the survey priority.','player-steer');
     const warning={kind:'own_unit_missile_inbound',actor_id:'A',sequence:1,simulation_s:31};
-    live.snapshot={...live.snapshot,snapshot_sequence:31,simulation_s:31,battlefield_events:[warning]};live.emit('snapshot',live.snapshot);
+    const wing={...warning,actor_id:'B',sequence:2,kind:'own_unit_sam_inbound'};
+    live.snapshot={...live.snapshot,snapshot_sequence:31,simulation_s:31,battlefield_events:[warning,wing]};live.emit('snapshot',live.snapshot);
     await until(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent');
-    const urgent=live.chat.find(l=>l.event==='agent_prompt'&&l.data?.priority==='urgent')!;
-    assert.equal(urgent.simulation_s,31);assert.equal(urgent.data?.placement,'queued');
+    const queued=live.chat.find(l=>l.data?.priority==='urgent')!;
+    assert.deepEqual(queued.data?.triggering_events,[warning,wing]);
+    const loss={...wing,kind:'own_unit_destroyed',sequence:3,simulation_s:32};
+    live.snapshot={...live.snapshot,snapshot_sequence:32,simulation_s:32,own_units:live.snapshot.own_units.slice(0,1),battlefield_events:[loss]};live.emit('snapshot',live.snapshot);
+    await until(l=>l.data?.submission===queued.data?.submission&&l.data?.placement==='not placed');
+    await until(l=>l.data?.priority==='urgent'&&l.simulation_s===32);
+    const urgent=live.chat.find(l=>l.data?.priority==='urgent'&&l.simulation_s===32)!;
+    assert.equal(urgent.data?.placement,'queued');
     assert.deepEqual(urgent.data?.triggering_events,[warning]);
     const urgentPayload=JSON.parse(urgent.text.split('\n')[1]);
     assert.ok(urgentPayload.event_context?.units?.A,'urgent warning steer carries scoped event_context for threatened unit');
@@ -523,6 +530,7 @@ test('a Theater-owned warning reaches the post-tool boundary ahead of an earlier
     await until(l=>l.event==='agent_prompt'&&l.data?.submission===urgent.data?.submission&&l.data?.placement==='placed');
     await until(l=>l.event==='agent_reply'&&l.thread==='Theater');
     assert.match(contexts[1],/own_unit_missile_inbound/);
+    assert.doesNotMatch(contexts[1],/own_unit_sam_inbound/);
     assert.match(contexts[1],/event_context/);
     assert.match(contexts[1],/Change the survey priority\./);
     assert.doesNotMatch(contexts[1],/Ordinary follow-up/);

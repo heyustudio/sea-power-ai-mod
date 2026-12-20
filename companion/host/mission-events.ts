@@ -220,8 +220,10 @@ export class MissionEvents {
     warning.deferredFor=owner??null;
     return true;
   }
+  // Unheard threats follow a live handoff. Pruning a casualty must never reissue them to Theater.
+  retiredWarning(e:MissionEvent){return this.heardWarnings.has(e)||this.destroyedActors.has(e.actor_id);}
   shouldSteerWarning(event:MissionEvent,owner?:string){
-    if(!isThreatWarning(event))return false;
+    if(!isThreatWarning(event)||this.retiredWarning(event))return false;
     if(event.kind!=='own_unit_under_fire')return true;
     const warning=this.warnings.get(event);if(!warning)return true;
     const prev=this.lastWarningAt.get(owner)?.get(warning.key);
@@ -244,7 +246,7 @@ export class MissionEvents {
     const cooldown=prev.kind===event.kind?targetFixSameKindCooldownSimS:targetFixFlipCooldownSimS;
     return at-prev.at<cooldown;
   }
-  warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner;}
+  warningOwnedBy(e:MissionEvent,owner?:string){return this.owners[e.actor_id]===owner&&!this.retiredWarning(e);}
   acknowledgeWarnings(events:MissionEvent[],owner?:string){
     for(const e of events)if(this.warningOwnedBy(e,owner)){
       this.heardWarnings.add(e);
@@ -261,7 +263,7 @@ export class MissionEvents {
     }
   }
   acknowledgeHits(events:MissionEvent[],owner?:string){
-    for(const e of events)if(e.kind==='own_unit_hit'&&typeof e.actor_id==='string'&&e.actor_id&&(this.warningOwnedBy(e,owner)||(typeof e.launcher_id==='string'&&this.owners[e.launcher_id]===owner))){
+    for(const e of events)if(e.kind==='own_unit_hit'&&typeof e.actor_id==='string'&&e.actor_id&&(this.owners[e.actor_id]===owner||(typeof e.launcher_id==='string'&&this.owners[e.launcher_id]===owner))){
       let last=this.lastHitAt.get(owner);
       if(!last){last=new Map();this.lastHitAt.set(owner,last);}
       const prev=last.get(e.actor_id);
@@ -292,7 +294,8 @@ export class MissionEvents {
     // Recovery is itself a wake. Count lost alerts for their recipients, not
     // every commander sharing the ring (and not rows invalidated by a handoff).
     for(const a of this.alerts.splice(0,this.alerts.length-bufferSize)){
-      if(this.heardWarnings.has(a.event)||a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
+      if(isThreatWarning(a.event)&&this.retiredWarning(a.event))continue;
+      if(a.salvoRepeat||deferredWaypoint(a)||this.warningThrottled(a.event,this.owners[a.event.actor_id])||this.hitThrottled(a.event,this.owners[a.event.actor_id]))continue;
       const singleWatch=this.singleCommander&&!a.skipTheater&&a.plotWake==='task-watch'&&a.plannedActors?.some(id=>!this.owners[id])===true&&!(isTargetFixEvent(a.event)&&this.targetFixThrottled(a.event,undefined));
       if(!a.taskOnly&&!a.skipTheater&&(a.plotWake!=='task-watch'||singleWatch)&&(!a.actors||a.theater||a.event.kind==='contact_destroyed'||a.actors.some(id=>!this.owners[id])))this.theaterEviction=a.id;
       if(a.theaterOnly)continue;
@@ -697,6 +700,8 @@ export class MissionEvents {
         add(name?{...event,name}:event,{actors:[event.actor_id].filter(Boolean),theater:strategicEvents.has(event.kind),...(landedOwner?{landedOwner}:{})});
       }
     }
+    // Process the native hit/loss sequence first, then cover an observed loss without a native notice.
+    if(livePresentActors.size<presentActors.size)for(const id of presentActors)if(!livePresentActors.has(id))this.destroyedActors.add(id);
     const wokeInterceptKeys=new Set<string>();
     if(same&&enabled&&this.pendingIntercepts.size){
       const inFlightKeys=new Set<string>();
@@ -777,7 +782,7 @@ export class MissionEvents {
       // Warnings follow their actor until placed; repeat warnings for the same
       // formation/unit within the cooldown window stay deferred background facts.
       const warning=isThreatWarning(a.event);
-      if(warning?this.heardWarnings.has(a.event):a.id<=cursor)continue;
+      if(warning?this.retiredWarning(a.event):a.id<=cursor)continue;
       if(theater&&a.taskOnly||!theater&&a.theaterOnly||a.owner&&a.owner!==owner||a.skipOwner&&a.skipOwner===owner||theater&&a.skipTheater)continue;
       const e=a.event,owned=(!a.actors&&!a.fallbackOwners)||(theater&&a.theater)||(a.actors?.some(owns)===true)||(owner!==undefined&&(a.landedOwner===owner||a.fallbackOwners?.includes(owner)===true));
       if(e.kind==='contact_destroyed'){

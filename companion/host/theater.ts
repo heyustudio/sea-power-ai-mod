@@ -558,7 +558,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   }
   const lastAnswer=new Map<ConversationId,EntryId>();
   const reportedFailures=new Map<ConversationId,Set<Submission['id']>>();
-  const queuedWarnings=new Map<ConversationId,symbol>();
+  let requestTick:()=>void;
+  type WarningBatch={warnings:MissionEvent[];pending?:Submission;withdrawing?:boolean};
+  const queuedWarnings=new Map<ConversationId,WarningBatch>();
+  function withdrawStaleWarning(batch:WarningBatch){
+    if(!batch.pending||batch.withdrawing||!batch.warnings.some(e=>missionEvents.retiredWarning(e)))return;
+    // Pi withdraws only this unplaced input. Surviving threats remain unheard for the next dispatch.
+    batch.withdrawing=true;
+    void batch.pending.abort(ctx).catch(()=>{batch.withdrawing=false;});
+  }
   const terminatedRefusalAnswers=new Set<EntryId>();
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,review?:{clockGen:number;resetGen:number}){
@@ -601,6 +609,11 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       // A fast settlement can outrun the live-doc watch. A terminal input with an entry was placed.
       if(final.status==='unanswered'&&final.reason==='superseded')return; // Replacement records both IDs; this is not a failed turn.
       if(final.type==='input')finishPlacement(final.entry!=null?'placed':'not placed');
+      if(final.type==='input'&&final.status==='unanswered'&&final.reason==='aborted'&&final.entry==null&&queuedWarnings.get(c.id)?.pending===submitted){
+        // Recheck surviving threats after the conversation is released in finally.
+        if(playing(epoch))queueMicrotask(requestTick);
+        return;
+      }
       if(final.status!=='done'||final.type!=='input'){
         if(primary===submitted.id){
           const liveState=await harness.snapshot(LiveDoc,c.id,ctx).catch(()=>undefined);
@@ -631,7 +644,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     const fixChanges=details?.triggers?.filter(isTargetFixEvent)??[];
     const generation=clock.generation;
     const owner=c.id===root.id?undefined:thread;
-    const priority=warnings.some(e=>missionEvents.shouldSteerWarning(e,owner))?Symbol():undefined;
+    const priority:WarningBatch|undefined=warnings.some(e=>missionEvents.shouldSteerWarning(e,owner))?{warnings}:undefined;
     if(priority)queuedWarnings.set(c.id,priority);
     const release=()=>{if(priority&&queuedWarnings.get(c.id)===priority)queuedWarnings.delete(c.id);};
     // Capture before submission: any action or coalesced event during this review invalidates the no-op.
@@ -673,6 +686,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         ...(fallback?{replaced:false,replacement_status:fallback,note:'Prior message was already placed; delivered as a new message.'}:{})};
       if(duplicate){settleTurn(c.id);return receipt;}
       if(placement==='placed')placed();
+      if(priority&&placement==='queued'&&!details?.scheduled&&!details?.recover&&warnings.length===details?.triggers?.length){
+        priority.pending=submitted;
+        withdrawStaleWarning(priority); // A loss can arrive during admission.
+      }
       if(replaced&&message?.replaces_submission!==undefined)record('agent_prompt_status','',{submission:message.replaces_submission,placement:'superseded',superseded_by:submitted.id},thread);
       const assignedRole=roleFor(c.id),config=resolveProfile(settings,assignedRole);
       const effectiveReviewInterval=c.id===root.id?config.reviewIntervalSeconds:clock.backoffInterval(c.id,config.reviewIntervalSeconds);
@@ -1796,7 +1813,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       return s.simulation_s-openingOriginSimS<theaterOpeningSimS;
     };
     let tickAgain=false;
-    const requestTick=()=>{const epoch=live.playEpoch;void tick().catch(()=>{if(playing(epoch))record('agent_failure','Mission review unavailable');});};
+    requestTick=()=>{const epoch=live.playEpoch;void tick().catch(()=>{if(playing(epoch))record('agent_failure','Mission review unavailable');});};
     async function tick(){
       const epoch=live.playEpoch;
       if(!playing(epoch)||live.compressionHeld)return;
@@ -1922,6 +1939,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     missionEvents.observe(fresh(),live.playEnabled,openingEpoch===live.playEpoch?live.openingWarningsAfter:undefined);
     const onSnapshot=(s:Row)=>{if(stopped||live.state.session!==session||s.session_id!==link)return;const epoch=live.playEpoch;missionEvents.observe(s,live.playEnabled);
       if(!playing(epoch))return;
+      for(const batch of queuedWarnings.values())withdrawStaleWarning(batch);
       if(live.compressionHeld){clock.reset();pausedOrders.clear();return;} // Review once with a fresh report when the rate is lowered, not once per missed interval.
       if(s.simulation_rate<=0){void syncPlayerControl(s,epoch,!resumeReview).catch(()=>{});return;}
       requestTick();};live.on('snapshot',onSnapshot);
