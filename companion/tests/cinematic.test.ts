@@ -595,6 +595,44 @@ test('a missed bomb release can return for impact during or just after a defensi
     assert.notEqual(e.witness(bomb.id,bomb.subject,13.8,true)?.subject,bomb.subject,'one outcome per bomb');
   }
 });
+test('a locked anti-ship approach survives the preceding impact and beats the next interceptor',()=>{
+  const e=new FilmEditor(),s=frame(),opponent=frame();
+  s.own_weapons_in_flight=['shot-1','shot-2','shot-3'].map((shot_id,i)=>({shot_id,launcher_id:'air',weapon_type:'ASM',target_track_id:`track-${i}`}));
+  opponent.own_weapons_in_flight=[{shot_id:'shot-4',launcher_id:'ship',weapon_type:'SAM'}];
+  e.applied(e.observe(s,0,undefined,opponent)!.id,0);
+  const first=e.detail('shot-1','terminal-ready','air',5)!;e.applied(first.id,5);
+  e.weaponLocks(['shot-2','shot-3'].map(shot=>({shot,launcher:'air',kind:'missile'})),6);
+  assert.equal(e.detail('shot-2','terminal-ready','air',9),undefined);
+  assert.equal(e.detail('shot-3','terminal-ready','air',9.2),undefined);
+  e.witness(first.id,first.subject,10.5,false);
+  s.own_weapons_in_flight=s.own_weapons_in_flight.slice(1,2); // The newer round disappeared during the hold.
+  assert.equal(e.observe(s,13,undefined,opponent),undefined);
+  assert.equal(e.detail('shot-4','terminal-ready','opp:ship',13.8),undefined);
+  const next=e.witness(first.id,first.subject,14,true)!;
+  assert.deepEqual([next.subject,next.reason],['shot-2','weapon-terminal']);
+});
+test('a fresh anti-ship crossing can recover a missed approach just after a defensive cut',()=>{
+  const e=new FilmEditor(),s=frame();
+  s.own_weapons_in_flight=[{shot_id:'shot-1',launcher_id:'ship',weapon_type:'SAM'},{shot_id:'shot-2',launcher_id:'air',weapon_type:'ASM'}];
+  e.applied(e.observe(s,0)!.id,0);
+  const sam=e.detail('shot-1','terminal-ready','ship',5)!;e.applied(sam.id,5);
+  assert.equal(e.detail('shot-2','outcome-ready','air',5.125),undefined);
+  assert.equal(e.pendingDeadline,6.25);e.witness(sam.id,sam.subject,5.6,false);
+  const cut=e.expire(6.25)!;assert.deepEqual([cut.subject,cut.reason],['shot-2','weapon-terminal']);
+});
+test('a defensive salvo yields to a ship impact and a wreck holds against fresh interceptors',()=>{
+  const e=new FilmEditor(),s=frame();s.contacts=[contact()];
+  s.own_weapons_in_flight=['shot-1','shot-2','shot-3'].map(shot_id=>({shot_id,launcher_id:'ship',weapon_type:'SAM/ASuW'}));
+  e.applied(e.observe(s,0)!.id,0);
+  const sam=e.detail('shot-1','terminal-ready','ship',4)!;e.applied(sam.id,4);e.witness(sam.id,sam.subject,5,false);
+  e.native('track-3','impact',8,1);e.detail('shot-2','terminal-ready','ship',8.1);
+  const hit=e.witness(sam.id,sam.subject,8.2,true)!;assert.equal(hit.reason,'impact');e.applied(hit.id,8.2);
+  assert.equal(e.detail('shot-2','terminal-ready','ship',12),undefined);
+  const wreck=e.detail('track-3','hull-loss','',20)!;assert.equal(wreck.move,'wreck');e.applied(wreck.id,20);
+  assert.equal(e.detail('shot-3','terminal-ready','ship',21.3),undefined);assert.equal(e.pendingDeadline,23.2);
+  s.own_weapons_in_flight.push({shot_id:'shot-4',launcher_id:'air',weapon_type:'ASM'});e.observe(s,22);
+  assert.equal(e.detail('shot-4','terminal-ready','air',22.5)?.subject,'shot-4');
+});
 test('subject-lost receipt is scoped to the current shot; confirmed destruction beats launcher fallback',()=>{
   const s=frame(),e=new FilmEditor();e.observe(s,0);s.contacts=[contact()];e.observe(s,3.5);
   assert.equal(e.detail('ship','missile-release','shot-11',4)?.reason,'launch');

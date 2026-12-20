@@ -18,12 +18,13 @@ const focusReview=12;
 const platformActionReview=7;
 const warningReview=4.5,subWarningReview=7.5,warningRepeat=12;
 const subSilhouetteCooldown=60,torpedoFollowCooldown=35,shipFollowCooldown=14,lookbackCooldown=18;
-const terminalLead=7.5,terminalLimit=11,hullImpactHold=3.2;
+const terminalLead=7.5,terminalLimit=11,hullImpactHold=3.2,interceptorCooldown=14;
 const bombReleaseWindow=1,bombWatchdog=45,standoffBombHold=12,buoyGlobalCooldown=120;
 const formationReach=2900,lineReach=6200;
 const terminalStore=(kind?:string)=>kind==='missile'||kind==='torpedo';
 const dropMissileName=(label?:string)=>typeof label==='string'&&/\b(?:agm-?84[a-z]?|agm-?86[a-z]?|agm-?123[a-z]?|am-?39|as-?[246][a-z]?|as-?1[13][a-z]?|asm-?1|penguin|gabriel[- ]?3as|yj-?[168][a-z]?|hy-?3[a-z]?)\b/i.test(label);
 type WeaponRole='surface'|'anti-missile'|'sam'|'air';
+const interceptor=(role?:WeaponRole)=>role==='anti-missile'||role==='sam';
 type Release={kind:string;launcher:string;track?:string;role?:WeaponRole;drop?:boolean;seenInFlight?:boolean;lockTarget?:string};
 function classifyWeaponRole(kind:string,w:Row,target?:Row):{role?:WeaponRole;definite:boolean}{
   if(kind!=='missile')return {definite:false};
@@ -32,14 +33,15 @@ function classifyWeaponRole(kind:string,w:Row,target?:Row):{role?:WeaponRole;def
   if(targetType==='missile')return {role:'anti-missile',definite:true};
   if(targetType==='aircraft'||targetType==='helicopter')return {role:'air',definite:true};
   const label=typeof w.weapon_type==='string'?w.weapon_type:'';
-  if(/\b(?:asm|ashm|agm|ssm|slcm|alcm|tlam|arm|asuw|anti[- ]?(?:ship|surface|radiation)|land[- ]?attack|cruise)\b/i.test(label))return {role:'surface',definite:false};
+  // A dual-purpose SAM/ASuW label alone doesn't establish a surface attack.
   if(/\bsam\b/i.test(label))return {role:'sam',definite:false};
+  if(/\b(?:asm|ashm|agm|ssm|slcm|alcm|tlam|arm|asuw|anti[- ]?(?:ship|surface|radiation)|land[- ]?attack|cruise)\b/i.test(label))return {role:'surface',definite:false};
   if(/\b(?:aam|anti[- ]?air)\b/i.test(label))return {role:'air',definite:false};
   return {definite:false};
 }
 const strafe=(reason:FilmBeat,kind?:string)=>reason==='gunfire'||reason==='launch'&&kind==='rocket';
 const shortAir=(move?:Move|'aftermath',reason?:FilmBeat)=>isAirMount(move)||move==='air-release'||move==='air-drop-release'||move==='air-launch-wide'||move==='air-profile'&&(reason==='launch'||reason==='gunfire')||move==='air-landing'||move==='air-evasion'||move==='air-maneuver'||move==='firing-quarter';
-type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number;passage?:string;narrative:string;action:string;air:boolean;hull:boolean};
+type Beat=Pick<CinemaShot,'subject'|'reason'|'lossFix'|'other'>&{at:number;passage?:string;narrative:string;action:string;air:boolean;hull:boolean;cue?:'terminal-ready'|'outcome-ready'};
 const beatKey=(reason:FilmBeat,subject:string,other?:string)=>reason==='refuel'?`${reason}:${subject}:${other}`:`${reason}:${subject}`;
 const projectileBeat=(r:FilmBeat)=>holdThroughCrossing(r)||r==='weapon-lock'||r==='weapon-follow'||r==='weapon-outcome';
 const quietBeat=(r:FilmBeat)=>!combat(r)&&r!=='approach'&&r!=='takeoff'&&r!=='refuel';
@@ -118,7 +120,7 @@ export class FilmEditor{
   private collecting=false;
   private lastInsert=-Infinity;private lastLookback=-Infinity;private lastShipFollow=-Infinity;private lastFormation=-Infinity;private lastFlightQuarter=-Infinity;private lastMount=-Infinity;private lastCockpit=-Infinity;private lastBuoy=-Infinity;private lastSubSilhouette=-Infinity;private lastTorpedoFollow=-Infinity;private torpedoSeen=new Map<string,number>();private flybyAcquired=false;private releases=new Map<string,Release>();
   private distances=new Map<string,{target:string;gap:number;arrival?:number}>();private outcomes=new Set<string>();private lastOutcome=-Infinity;private witnessUntil=-Infinity;
-  private lastSurfaceOutcome=-Infinity;private impactUntil=-Infinity;
+  private lastSurfaceOutcome=-Infinity;private impactUntil=-Infinity;private lastInterceptor=-Infinity;
   private passRelease?:{id:string;at:number};
   collect(work:()=>void){this.collecting=true;try{work();}finally{this.collecting=false;}}
   private missing=false;private rejected=new Map<string,number>();
@@ -222,6 +224,8 @@ export class FilmEditor{
     this.confirmed=id;this.cutAt=now;this.liveNarrative=this.shot.narrative;
     if(this.shot.reason==='weapon-outcome')this.noteOutcome(this.shot.subject,now);
     if(this.shot.reason==='loss')this.shownLoss.add(this.shot.subject);
+    if(move==='wreck'||this.shot.reason==='impact'&&this.isSurface(this.shot.subject))this.impactUntil=now+hullImpactHold;
+    if((this.shot.reason==='weapon-terminal'||this.shot.reason==='weapon-outcome')&&interceptor(this.weaponRole(this.shot.subject)))this.lastInterceptor=now;
     if(move==='wreck'){this.shownWreck.delete(this.shot.subject);this.shownWreck.set(this.shot.subject,now);
       if(this.shownWreck.size>64)this.shownWreck.delete(this.shownWreck.keys().next().value!);}
     if(projectileBeat(this.shot.reason)){const wid=this.terminalWeaponId(this.shot);this.covered.add(wid);if(this.covered.size>256)this.covered.delete(this.covered.values().next().value!);}
@@ -331,13 +335,21 @@ export class FilmEditor{
     }
     this.candidates.set(key,beat);
     if(this.candidates.size>64){const weakest=[...this.candidates].sort(([,a],[,b])=>importance[a.reason]-importance[b.reason]||a.at-b.at)[0];this.candidates.delete(weakest[0]);}
+    return beat;
   }
   private releaseKind(subject:string){return this.releases.get(this.weapons.get(subject)?.release_id??subject)?.kind;}
   private weaponRole(subject:string){return this.releases.get(this.weapons.get(subject)?.release_id??subject)?.role;}
+  private crossingLife(b:Beat){
+    if(b.reason==='weapon-outcome'||b.cue==='outcome-ready')return 1.5;
+    // A second strike can enter final approach while the first impact is still on screen.
+    // Keep only the exact, still-locked missile for the native cue's full lead time.
+    return b.cue==='terminal-ready'&&b.other&&this.locks.get(b.subject)===b.other&&this.weapons.has(b.subject)&&
+      this.releaseKind(b.subject)==='missile'&&this.weaponRole(b.subject)==='surface'?terminalLead:2.5;
+  }
   private hasClosingSurfaceMissile(now:number){
     for(const b of this.candidates.values()){
       if((b.reason==='weapon-terminal'||b.reason==='weapon-outcome')&&this.weaponRole(b.subject)==='surface'){
-        const life=b.reason==='weapon-outcome'?1.5:2.5;
+        const life=this.crossingLife(b);
         if(now-b.at<=life&&this.available(b,now)&&(this.rejected.get(b.subject)??0)<=now&&!(b.reason==='weapon-outcome'?this.outcomes.has(b.subject):this.terminalCovered.has(b.subject)||this.outcomes.has(b.subject)))return true;
       }
     }
@@ -594,7 +606,7 @@ export class FilmEditor{
     const forceFocus=!!focus&&(immediateFocus||this.shot?.subject!==focus.subject);
     const current=this.shot,age=now-this.cutAt,story=this.liveNarrative??current?.narrative,scene=this.desk.get(story);
     const currentRole=current&&projectileBeat(current.reason)?this.weaponRole(this.terminalWeaponId(current)):undefined;
-    const canInterruptDefense=!focus&&(currentRole==='anti-missile'||currentRole==='sam'||currentRole==='air');
+    const canInterruptDefense=!focus&&(interceptor(currentRole)||currentRole==='air');
     const inWitness=now<this.witnessUntil;
     const inImpact=now<this.impactUntil&&!this.missing&&!forceFocus;
     if(inWitness&&!canInterruptDefense)return;
@@ -632,7 +644,7 @@ export class FilmEditor{
     const recentFastCuts=this.fastCuts.filter(t=>now-t<10).length;
     for(const [key,b] of this.candidates){const r=b.reason,weapon=projectileBeat(r),terminal=r==='weapon-terminal',drop=r==='bomb-drop',outcome=r==='weapon-outcome',same=b.narrative===story;
       const freshWreck=b.hull&&(r==='loss'||r==='sinking');
-      const life=drop?bombReleaseWindow:freshWreck?20:r==='weapon-lock'?8:outcome?1.5:terminal?2.5:lifetime(r);
+      const life=drop?bombReleaseWindow:freshWreck?20:r==='weapon-lock'?8:outcome||terminal?this.crossingLife(b):lifetime(r);
       // A defensive crossing shouldn't spend the short window for catching a missed bomb drop.
       const bombReturn=outcome&&this.releaseKind(b.subject)==='bomb';
       const recentOutcome=outcome&&now-(bombReturn?this.lastSurfaceOutcome:this.lastOutcome)<6;
@@ -651,7 +663,7 @@ export class FilmEditor{
       const surfacePreempt=canInterruptDefense&&strike;
       if((inWitness||holdingCrossing)&&!surfacePreempt)continue;
       if(inImpact&&!strike&&!(sameActor&&(r==='loss'||r==='sinking')))continue;
-      if(closingSurface&&(role==='anti-missile'||role==='sam'))continue;
+      if(interceptor(role)&&(closingSurface||now-this.lastInterceptor<interceptorCooldown))continue;
       // Avoid implying that a missile from a different launcher came from the release just shown.
       if(weapon&&current?.reason==='launch'&&current.other&&!exact&&!terminal&&!drop&&!bombReturn&&(!outcome||age<4))continue;
       // Don't splice one round's flight onto another round's ending. A side return can
@@ -677,7 +689,7 @@ export class FilmEditor{
         if(combat(r))this.liveNarrative=b.narrative;this.candidates.delete(key);continue;}
       let score=importance[r]+(same?12:0)+(exact?20:0)+(outcome&&this.covered.has(b.subject)?12:0)+(r==='loss'&&sameActor?14:0)-Math.min(10,now-b.at);
       if(role==='surface')score+=28;
-      else if(role==='anti-missile'||role==='sam')score-=16;
+      else if(interceptor(role))score-=32; // Leave hull impacts and the opening wreck view ahead of another defense.
       else if(role==='air')score-=10;
       if(quietReviewDue&&(r==='roster'||r==='reframe')){
         // A related follow-up has an edge, but a recent picture needn't beat a fresh subject.
@@ -777,10 +789,18 @@ export class FilmEditor{
     if(reason==='takeoff')this.takeoff(subject,other,now);else this.offer(subject,reason as FilmBeat,now,undefined,reason==='launch'&&other?.startsWith('shot-')?other:undefined);return this.select(now);
   }
   detail(subject:string,reason:string,other:string,now:number){
-    // Older traces use outcome-ready for the torpedo's only native closing cue.
-    if(reason==='terminal-ready'||reason==='outcome-ready'&&this.releaseKind(subject)==='torpedo'){
-      if(this.terminalSubject(subject,other,now))this.offer(subject,'weapon-terminal',now,undefined,other);return this.select(now);}
-    if(reason==='outcome-ready'){if(this.weapons.get(subject)?.launcher_id===other)this.offer(subject,'weapon-outcome',now,undefined,other);return this.select(now);}
+    // A fresh near pass can be the last chance to take a missed strike over a defensive
+    // crossing. Use the bridge's interruptible terminal path for that exact round.
+    if(reason==='terminal-ready'||reason==='outcome-ready'){
+      const kind=this.releaseKind(subject);
+      if(reason==='terminal-ready'||kind==='torpedo'||kind==='missile'&&this.weaponRole(subject)==='surface'&&!this.terminalCovered.has(subject)){
+        if(this.terminalSubject(subject,other,now)){
+          const beat=this.offer(subject,'weapon-terminal',now,undefined,other);
+          if(beat&&kind==='missile')beat.cue=reason;
+        }
+      }else if(this.weapons.get(subject)?.launcher_id===other)this.offer(subject,'weapon-outcome',now,undefined,other);
+      return this.select(now);
+    }
     if(reason==='release-track'){const release=this.releases.get(subject);if(release&&/^track-\d+$/.test(other))release.track=other;return;}
     if(['missile-release','drop-missile-release','torpedo-release','bomb-release','rocket-release'].includes(reason)){
       if(!/^shot--?\d+$/.test(other)||!this.units.has(subject)&&!this.tracks.has(subject))return;
@@ -934,7 +954,7 @@ export class FilmEditor{
     this.fastCuts=[];this.clearPreview();this.nextReview=undefined;this.focused=undefined;
     this.transfers.clear();this.hulls.clear();this.casualties.clear();
     this.lastCockpit=this.lastMount=this.lastBuoy=this.lastFlightQuarter=this.lastFormation=this.lastInsert=this.lastLookback=this.lastShipFollow=this.lastSubSilhouette=this.lastTorpedoFollow=this.witnessUntil=this.lastOutcome=-Infinity;this.flybyAcquired=false;
-    this.impactUntil=this.lastSurfaceOutcome=-Infinity;this.torpedoSeen.clear();
+    this.impactUntil=this.lastSurfaceOutcome=this.lastInterceptor=-Infinity;this.torpedoSeen.clear();
     this.carrierViews.clear();
     this.releases.clear();this.outcomes.clear();this.distances.clear();this.passRelease=undefined;
   }
