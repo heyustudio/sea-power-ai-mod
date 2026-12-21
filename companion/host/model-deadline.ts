@@ -8,9 +8,18 @@ export const requestDeadlineMs=120_000;
 export const deadlineError='Commander model request timed out';
 export type DeadlinePolicy={ttftMs:number;stallMs:number;totalMs:number};
 const retryAfterDelays=new WeakMap<AssistantMessage,number>();
+export const deadlineSdkBufferMs=30_000;
+const formatDeadline=(ms:number)=>ms>=1000?`${Math.round(ms/1000)} s`:`${ms} ms`;
 
-export function streamAwareDeadline(baseMs=requestDeadlineMs):(model:Model<Api>)=>DeadlinePolicy{
+export function deadlineForTotalBudget(totalMs:number):DeadlinePolicy{
+  const ttftMs=Math.round(totalMs*0.6);
+  const stallMs=Math.min(totalMs,Math.max(30_000,Math.min(300_000,Math.round(totalMs*0.2))));
+  return {ttftMs,stallMs,totalMs};
+}
+
+export function streamAwareDeadline(baseMs=requestDeadlineMs,totalOverrideMs?:number):(model:Model<Api>)=>DeadlinePolicy{
   return model=>{
+    if(totalOverrideMs!==undefined)return deadlineForTotalBudget(totalOverrideMs);
     if(isEndpointProvider(model.provider)){
       return {ttftMs:Math.round(baseMs*1.5),stallMs:Math.min(baseMs,60_000),totalMs:Math.round(baseMs*2.5)};
     }
@@ -65,15 +74,19 @@ export function withModelDeadline(models:Models,deadline:number|((model:Model<Ap
       output.push({type:'error',reason,error});output.end();cleanup();
     };
     const cancel=()=>finish('aborted','Request cancelled');
-    const totalTimer=setTimeout(()=>finish('error',deadlineError),policy.totalMs);
-    let idleTimer:ReturnType<typeof setTimeout>|undefined=policy.ttftMs<policy.totalMs?setTimeout(()=>finish('error',deadlineError),policy.ttftMs):undefined;
+    const streamAware=typeof deadline!=='number';
+    const totalMessage=streamAware?`${deadlineError} (exceeded ${formatDeadline(policy.totalMs)} total limit)`:deadlineError;
+    const ttftMessage=streamAware?`${deadlineError} (no response after ${formatDeadline(policy.ttftMs)})`:deadlineError;
+    const stallMessage=streamAware?`${deadlineError} (stream stalled for ${formatDeadline(policy.stallMs)})`:deadlineError;
+    const totalTimer=setTimeout(()=>finish('error',totalMessage),policy.totalMs);
+    let idleTimer:ReturnType<typeof setTimeout>|undefined=policy.ttftMs<policy.totalMs?setTimeout(()=>finish('error',ttftMessage),policy.ttftMs):undefined;
     let stallTimerArmed=false;
     const resetStall=()=>{
       if(settled)return;
       if(policy.stallMs>=policy.totalMs){if(idleTimer){clearTimeout(idleTimer);idleTimer=undefined;}return;}
       if(stallTimerArmed&&idleTimer){idleTimer.refresh();return;}
       if(idleTimer)clearTimeout(idleTimer);
-      idleTimer=setTimeout(()=>finish('error',deadlineError),policy.stallMs);
+      idleTimer=setTimeout(()=>finish('error',stallMessage),policy.stallMs);
       stallTimerArmed=true;
     };
     function cleanup(){clearTimeout(totalTimer);if(idleTimer)clearTimeout(idleTimer);parent?.removeEventListener('abort',cancel);}
@@ -81,7 +94,7 @@ export function withModelDeadline(models:Models,deadline:number|((model:Model<Ap
     parent?.addEventListener('abort',cancel,{once:true});
     void (async()=>{
       try{
-        const source=models.streamSimple(model,context,{...options,signal:controller.signal,maxRetries:0,
+        const source=models.streamSimple(model,context,{...options,signal:controller.signal,timeoutMs:Math.max(options?.timeoutMs??0,policy.totalMs+deadlineSdkBufferMs),maxRetries:0,
           onResponse:async(response,m)=>{
             retryAfterMs=response.status>=400?parseRetryAfterMs(response.headers):undefined;
             await options?.onResponse?.(response,m);

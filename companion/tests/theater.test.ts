@@ -2,7 +2,7 @@ import test from 'node:test';import assert from 'node:assert/strict';
 import {once} from 'node:events';
 import {mkdtemp,mkdir,rm,writeFile} from 'node:fs/promises';import {join} from 'node:path';import {tmpdir} from 'node:os';
 import {createModels} from '@earendil-works/pi-ai/models';import {fauxProvider,fauxAssistantMessage,fauxText,fauxToolCall} from '@earendil-works/pi-ai/providers/faux';
-import {openTheater,roleAgent,workingCompaction,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
+import {effectiveCompactionSlots,openTheater,roleAgent,workingCompaction,type ChatLine} from '../host/theater.ts';import {LiveSession} from '../host/live.ts';import {MissionEvents} from '../host/mission-events.ts';import {chatMessage} from '../shared/chat.ts';import {defaults} from './fixture-settings.ts';
 import {updateChat} from '../shared/chat.ts';
 import type {Row} from '../shared/replay.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
@@ -338,7 +338,11 @@ test('a failed turn drains queued follow-ups and does not stall automatic review
     const {submission:second}=await theater.send('Queued follow-up','follow-up',{mode:'queue'});
     assert.equal(live.chat.find(l=>l.data?.submission===second)?.data?.placement,'queued');
     const failed=next('agent_failure'),followUp=next('agent_reply');release();
-    assert.equal((await failed).data?.submission,first);assert.equal((await followUp).data?.submission,second);
+    const failedLine=await failed;
+    assert.equal(failedLine.data?.submission,first);
+    assert.equal(failedLine.text,'Turn ended: model_error — Invalid request (400)');
+    assert.equal(failedLine.data?.detail,'Invalid request (400)');
+    assert.equal((await followUp).data?.submission,second);
     const review=next('agent_reply');live.snapshot={...live.snapshot,simulation_s:30,snapshot_sequence:30};live.emit('snapshot',live.snapshot);
     assert.equal((await review).text,'Review answered.');assert.equal(fake.state.callCount,3);
   }finally{release();await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
@@ -356,6 +360,13 @@ test('all commander roles start background compaction at 80% of the model window
   assert.deepEqual(workingCompaction(131_072,2),{reserveTokens:16_384,backgroundTokens:9_831,keepRecentTokens:32_000});
   assert.deepEqual(workingCompaction(131_072,1),{reserveTokens:26_215,backgroundTokens:0,keepRecentTokens:32_000});
   assert.deepEqual(workingCompaction(16_384,2),{reserveTokens:2_048,backgroundTokens:1_229,keepRecentTokens:4_096});
+  // Single Commander slot budget overrides detected server slots only while Single Commander is enabled.
+  assert.equal(effectiveCompactionSlots({...defaults,singleCommander:true,singleCommanderSlots:'single'},4),1);
+  assert.equal(effectiveCompactionSlots({...defaults,singleCommander:true,singleCommanderSlots:'multi'},1),2);
+  assert.equal(effectiveCompactionSlots({...defaults,singleCommander:true},1),1);
+  assert.equal(effectiveCompactionSlots({...defaults,singleCommander:false,singleCommanderSlots:'single'},4),4);
+  assert.deepEqual(roleAgent({...defaults,singleCommander:true,singleCommanderSlots:'single'},'theater',131_072,'',undefined).compaction,workingCompaction(131_072,1));
+  assert.deepEqual(roleAgent({...defaults,singleCommander:true,singleCommanderSlots:'multi'},'theater',131_072,'',1).compaction,workingCompaction(131_072,2));
 });
 
 test('model default explicitly clears a previously saved reasoning effort',()=>{
@@ -399,7 +410,10 @@ test('after a failed summarization, local compaction lets the commander recover 
       });
       await theater.send(text,id);return response;
     }
-    await exchange(old,'old','agent_reply');await exchange(recent,'recent','agent_failure');
+    await exchange(old,'old','agent_reply');
+    const compactionFail=await exchange(recent,'recent','agent_failure');
+    assert.match(compactionFail.text,/^Turn ended: model_error — Compaction failed: Summarization failed: Invalid request \(400\)$/);
+    assert.match(String(compactionFail.data?.detail),/^Compaction failed: Summarization failed: Invalid request \(400\)$/);
     live.snapshot={...live.snapshot,simulation_s:20,snapshot_sequence:20};
     assert.equal((await exchange('Review now.','recover','agent_reply')).text,'Context recovered.');
     assert.equal(fake.state.callCount,4);
