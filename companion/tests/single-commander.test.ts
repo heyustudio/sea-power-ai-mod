@@ -176,6 +176,8 @@ test('Single Commander event_context includes attacking units and in-flight weap
   assert.equal(sameSettings({...defaults,singleCommander:true},{...defaults,singleCommander:true,fleet:{...defaults.fleet,model:'other'}}),true);
   assert.equal(sameStoredSettings({...defaults,singleCommander:true},{...defaults,singleCommander:true,fleet:{...defaults.fleet,model:'other'}}),false);
   assert.equal(sameSettings({...defaults,singleCommander:true},defaults),false);
+  assert.equal(sameSettings({...defaults,singleCommander:true,singleCommanderSlots:'single'},{...defaults,singleCommander:true,singleCommanderSlots:'multi'}),false);
+  assert.equal(sameSettings({...defaults,singleCommander:true,singleCommanderTimeoutSeconds:600},{...defaults,singleCommander:true,singleCommanderTimeoutSeconds:900}),false);
 });
 
 test('Single Commander can order evasion and wire control for the same boat in one round',{timeout:10_000},async t=>{

@@ -1,7 +1,7 @@
 import {batch,createEffect,createResource,createSignal,For,onCleanup,onMount,Show,untrack} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {LibraryIcon, PlugIcon, PlusSignIcon, Copy01Icon, HistoryIcon} from '@hugeicons/core-free-icons';
-import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sameStoredSettings,sideName,sides,taskRoles,validBaseProfile,validSettings,validSpecialtyProfile,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
+import {activeRoles,assignedProfile,configuredRoles,defaults,formatReviewMinutes,isInheritedProfile,isSpecialtyRole,maxRequestTimeoutSeconds,minRequestTimeoutSeconds,minTurnOutputTokens,minutesToSeconds,readiness,resolveProfile,roleInstructions,roleName,roles,sameRoleInstructions,sameSettings,sameStoredSettings,sideName,sides,taskRoles,validBaseProfile,validSettings,validSpecialtyProfile,withRoleInstructions,type CommanderSide,type Library,type MatchSettings,type NamedProfile,type Profile,type ProviderChoice,type Role,type Settings,type SlotBudget,type SpecialtyTaskRole,type TaskRole,type ToolSchemaMode} from '../shared/settings.ts';
 import {builtInPresetForProfile,builtInPresets,defaultProfileSettings} from '../shared/default-profile.ts';
 import {SideIcon} from './SideIcon.tsx';
 import {LiveToggle} from './LiveToggle.tsx';
@@ -44,7 +44,13 @@ function RoleSummary(props:{settings:MatchSettings;providers:ProviderChoice[]}){
   }}</For></dl>;
 }
 
-function ModelFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
+type SingleCommanderBudget={singleCommanderSlots?:SlotBudget;singleCommanderTimeoutSeconds?:number};
+function autoSlotsLabel(slots?:number){
+  if(slots===1)return 'Auto (1 slot · compact between turns)';
+  if(slots!==undefined)return `Auto (${slots} slots · background compaction)`;
+  return 'Auto (background compaction)';
+}
+function ModelFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;disabled?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void;singleCommanderSlots?:SlotBudget;singleCommanderTimeoutSeconds?:number;onSingleCommanderBudget?:(update:SingleCommanderBudget)=>void}){
   const provider=()=>props.providers.find(p=>p.id===props.value.provider),model=()=>provider()?.models.find(m=>m.id===props.value.model);
   const [minutesText,setMinutesText]=createSignal(formatReviewMinutes(props.value.reviewIntervalSeconds));
   createEffect(()=>{
@@ -88,6 +94,23 @@ function ModelFields(props:{role:Role;value:Profile;providers:ProviderChoice[];c
         <Show when={props.onSingleCommander}>{toggle=><label class="advanced-toggle"><span>Single commander</span>
           <span class="toggle-control"><input type="checkbox" checked={props.singleCommander===true} onChange={e=>toggle()(e.currentTarget.checked)}/>Theater commands every unit (recommended for local LLMs)</span>
         </label>}</Show>
+        <Show when={props.singleCommander===true&&props.onSingleCommanderBudget}>{onBudget=><>
+          <label>Server slots<select value={props.singleCommanderSlots??''}
+            title="Controls whether context compaction runs in the background during turns or waits between turns. Choose 1 slot for Ollama, LM Studio, or single-slot local servers."
+            onChange={e=>{
+              const v=e.currentTarget.value;
+              onBudget()({singleCommanderSlots:v==='single'||v==='multi'?v:undefined});
+            }}>
+            <option value="" selected={!props.singleCommanderSlots}>{autoSlotsLabel(provider()?.endpointSlots)}</option>
+            <option value="single" selected={props.singleCommanderSlots==='single'}>1 slot (compact between turns)</option>
+            <option value="multi" selected={props.singleCommanderSlots==='multi'}>2+ slots (background compaction)</option>
+          </select></label>
+          <label>Request timeout (sec)<input type="number" min={minRequestTimeoutSeconds} max={maxRequestTimeoutSeconds} step="1"
+            title="Total wall-clock budget for each model or compaction request. Time-to-first-token (60%) and stream stall (20%, 30–300 s) scale with this limit. Leave blank for Auto."
+            placeholder={`Auto (${provider()?.endpoint?300:240} s)`}
+            value={props.singleCommanderTimeoutSeconds??''}
+            onInput={e=>onBudget()({singleCommanderTimeoutSeconds:e.currentTarget.value===''?undefined:e.currentTarget.valueAsNumber})}/></label>
+        </>}</Show>
         <Show when={model()?.maxOutputTokens}>{max=><label>Max output tokens<input type="number" min={minTurnOutputTokens} max={max()} step="1"
           title="Cap each model response during a turn. Leave blank to use the model limit."
           placeholder={`Auto (${max().toLocaleString()})`} value={props.value.maxOutputTokens??''}
@@ -104,9 +127,9 @@ function ModelFields(props:{role:Role;value:Profile;providers:ProviderChoice[];c
   </fieldset>;
 }
 
-function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void}){
+function RoleFields(props:{role:Role;value:Profile;providers:ProviderChoice[];change:(p:Partial<Profile>)=>void;addProviders:()=>void;inherit?:boolean;singleCommander?:boolean;onSingleCommander?:(enabled:boolean)=>void;singleCommanderSlots?:SlotBudget;singleCommanderTimeoutSeconds?:number;onSingleCommanderBudget?:(update:SingleCommanderBudget)=>void}){
   return <div class="role-columns">
-    <ModelFields role={props.role} value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} singleCommander={props.singleCommander} onSingleCommander={props.onSingleCommander}/>
+    <ModelFields role={props.role} value={props.value} providers={props.providers} change={props.change} addProviders={props.addProviders} disabled={props.inherit} singleCommander={props.singleCommander} onSingleCommander={props.onSingleCommander} singleCommanderSlots={props.singleCommanderSlots} singleCommanderTimeoutSeconds={props.singleCommanderTimeoutSeconds} onSingleCommanderBudget={props.onSingleCommanderBudget}/>
     <textarea class="role-instructions" aria-label={`${roleName[props.role]} additional instructions`} placeholder={`Additional ${roleName[props.role].toLowerCase()} instructions`} rows={4} maxLength={4000} value={props.value.instructions} onInput={e=>props.change({instructions:e.currentTarget.value})}/>
   </div>;
 }
@@ -145,7 +168,7 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
     while(writing)if(!await writing)return false;
     if(!dirty()){if(message()==='Editing…')setMessage('');return true;}
     const snapshot=draft(),p={...snapshot,name:snapshot.name.trim()};
-    if(!p.name||!validSettings(p.settings)){setMessage(`Enter a profile name, a model, a positive review interval and, if set, a whole output limit of at least ${minTurnOutputTokens}.`);return false;}
+    if(!p.name||!validSettings(p.settings)){setMessage(`Enter a profile name, a model, a positive review interval, and valid optional limits (max output ≥ ${minTurnOutputTokens}, timeout ${minRequestTimeoutSeconds}–${maxRequestTimeoutSeconds} s).`);return false;}
     for(const role of configuredRoles(p.settings)){
       const {provider,model,maxOutputTokens}=resolveProfile(p.settings,role);
       const prev=base()?.settings[role];
@@ -209,12 +232,30 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
   function setSingleCommander(enabled:boolean){
     setDraft(p=>{
       const {singleCommander:_,...rest}=p.settings;
-      if(!enabled)return {...p,settings:rest};
+      if(!enabled){
+        const timeout=rest.singleCommanderTimeoutSeconds;
+        const validTimeout=timeout===undefined||(Number.isSafeInteger(timeout)&&timeout>=minRequestTimeoutSeconds&&timeout<=maxRequestTimeoutSeconds);
+        const next={...rest};
+        if(!validTimeout){
+          const savedTimeout=base()?.settings.singleCommanderTimeoutSeconds;
+          if(savedTimeout!==undefined)next.singleCommanderTimeoutSeconds=savedTimeout;
+          else delete next.singleCommanderTimeoutSeconds;
+        }
+        return {...p,settings:next};
+      }
       const saved=base()?.settings;
       const fleet=validBaseProfile(rest.fleet)?rest.fleet:(saved?.fleet??defaults.fleet);
       const strike=validSpecialtyProfile(rest.strike)?rest.strike:(saved?.strike??defaults.strike);
       const submarine=validSpecialtyProfile(rest.submarine)?rest.submarine:(saved?.submarine??defaults.submarine);
       return {...p,settings:{...rest,fleet,strike,submarine,singleCommander:true}};
+    });schedule();
+  }
+  function setSingleCommanderBudget(update:SingleCommanderBudget){
+    setDraft(p=>{
+      const next={...p.settings,...update};
+      if(next.singleCommanderSlots===undefined)delete next.singleCommanderSlots;
+      if(next.singleCommanderTimeoutSeconds===undefined)delete next.singleCommanderTimeoutSeconds;
+      return {...p,settings:next};
     });schedule();
   }
   async function assign(side:CommanderSide){
@@ -261,7 +302,9 @@ function ProfilePicker(props:{library:Library;providers:ProviderChoice[];reloadP
         <h3 id="profile-role-theater"><CommanderIcon role="theater"/>Theater Commander</h3>
         <p>{draft().settings.singleCommander?'Commands every unit and flight deck on the side directly without task commanders or analysis workers.':roleDescription.theater}</p>
         <RoleFields role="theater" value={draft().settings.theater} providers={props.providers} change={update=>change('theater',update)} addProviders={()=>setAddingProviders(true)}
-          singleCommander={draft().settings.singleCommander===true} onSingleCommander={setSingleCommander}/>
+          singleCommander={draft().settings.singleCommander===true} onSingleCommander={setSingleCommander}
+          singleCommanderSlots={draft().settings.singleCommanderSlots} singleCommanderTimeoutSeconds={draft().settings.singleCommanderTimeoutSeconds}
+          onSingleCommanderBudget={setSingleCommanderBudget}/>
       </section>
       <section class="profile-role" aria-label="Task commanders">
         <Show when={!draft().settings.singleCommander} fallback={<p class="single-commander-note">Task commanders are off while Single commander is enabled on Theater. Saved Fleet, Strike, and Submarine settings are kept if you turn it off.</p>}>
@@ -332,6 +375,8 @@ export function CommandersPage(props:{sessions:string;beforeLeave?:BeforeLeave})
             return <small>{roleName[role]}: {inherited()?'Same model & idle review interval as Fleet':`${profile().effort} effort`}
               <Show when={!inherited()&&profile().maxOutputTokens}>{limit=>` · ${limit().toLocaleString()} max output tokens`}</Show>
               <Show when={!inherited()&&profile().toolSchema}>{mode=>` · Tool schema: ${schemaLabel[mode()]}`}</Show>
+              <Show when={role==='theater'&&team().singleCommander&&team().singleCommanderSlots}>{slots=>` · ${slots()==='single'?'1 slot':'2+ slots'}`}</Show>
+              <Show when={role==='theater'&&team().singleCommander&&team().singleCommanderTimeoutSeconds}>{timeout=>` · ${timeout()} s timeout`}</Show>
               {` · ${profile().instructions||'No additional instructions'}`}</small>;
           }}</For>
         </details>}</Show>

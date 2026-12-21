@@ -374,10 +374,16 @@ export function workingCompaction(window:number,totalSlots?:number){
   }
   return {reserveTokens:reserve,backgroundTokens:window-reserve-threshold,keepRecentTokens:keepRecent};
 }
+export function effectiveCompactionSlots(settings:Settings,detectedSlots?:number){
+  if(settings.singleCommander&&settings.singleCommanderSlots!==undefined){
+    return settings.singleCommanderSlots==='single'?1:2;
+  }
+  return detectedSlots;
+}
 export function roleAgent(settings:Settings,role:Role,window:number,instructions:string,totalSlots?:number):AgentChange{
   const p=resolveProfile(settings,role);
   return {model:{provider:p.provider,modelId:p.model},thinkingLevel:p.effort==='default'?null:p.effort as AgentChange['thinkingLevel'],instructions,
-    compaction:workingCompaction(window,totalSlots)};
+    compaction:workingCompaction(window,effectiveCompactionSlots(settings,totalSlots))};
 }
 function missionAreas(areas?:Row){
   if(!areas)return null;
@@ -503,6 +509,8 @@ const defaultTiming:{deadlineMs:number;delayedMs:number;backoffMs:number;streamA
 export async function openTheater(live:LiveSession,data:string,models:Models,settings:MatchSettings,session:string,wallSeconds=()=>performance.now()/1000,timing=defaultTiming){
   const link=live.snapshot?.session_id,openingEpoch=live.playEpoch;
   const singleCommander=settings.singleCommander===true;
+  const timeoutOverrideMs=singleCommander&&settings.singleCommanderTimeoutSeconds!==undefined?settings.singleCommanderTimeoutSeconds*1000:undefined;
+  const delayedMs=timeoutOverrideMs!==undefined?Math.min(timing.delayedMs,Math.floor(timeoutOverrideMs/2)):timing.delayedMs;
   const reviewMode=live.opposing?'opponent':'player';
   const theaterInstructions=singleCommander?singleCommanderPolicy(live.opposing):theaterPolicy(live.opposing),taskInstructions=(name:string,taskRole:TaskRole)=>taskPolicy(name,taskRole,live.opposing);
   const fresh=()=>{if(live.state.session!==session||!live.snapshot||live.snapshot.session_id!==link)throw Error('Match is no longer attached');return live.snapshot;};
@@ -568,17 +576,23 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
     void batch.pending.abort(ctx).catch(()=>{batch.withdrawing=false;});
   }
   const terminatedRefusalAnswers=new Set<EntryId>();
+  function failureDetailText(value:unknown){
+    if(typeof value!=='string')return undefined;
+    const cleaned=value.replace(/\s+/g,' ').trim();
+    if(!cleaned)return undefined;
+    return cleaned.length>400?cleaned.slice(0,399).trimEnd()+'…':cleaned;
+  }
   function settleTurn(id:ConversationId){const n=inFlight.get(id)??0;if(n<=1)inFlight.delete(id);else inFlight.set(id,n-1);}
   async function relayReply(c:Conversation,thread:string,submitted:Submission,model:string,placement:PromptPlacement,epoch:number,placed?:()=>void,finished?:()=>void,review?:{clockGen:number;resetGen:number}){
-    let primary=submitted.id,previous='';
+    let primary=submitted.id,previous='',failureDetail:string|undefined;
     const meta=()=>({submission:primary,model});
-    const recordFailure=(text:string)=>{
+    const recordFailure=(text:string,extra?:Row)=>{
       let seen=reportedFailures.get(c.id);
       if(seen?.has(primary))return;
       if(!seen){seen=new Set();reportedFailures.set(c.id,seen);}
       seen.add(primary);
       if(seen.size>32){const oldest=seen.values().next().value;if(oldest!==undefined)seen.delete(oldest);}
-      record('agent_failure',text,meta(),thread);
+      record('agent_failure',text,{...meta(),...extra},thread);
     };
     function finishPlacement(next:'placed'|'not placed'){
       if(placement!=='queued')return;placement=next;
@@ -595,6 +609,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         if(text!==previous){previous=text;record('agent_partial',text,meta(),thread);}
       }else if(state.runFailure?.inputs.includes(submitted.id)){
         primary=state.runFailure.inputs[0];
+        failureDetail??=failureDetailText(state.runFailure.detail);
       }
     }
     try{
@@ -615,11 +630,16 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         return;
       }
       if(final.status!=='done'||final.type!=='input'){
-        if(primary===submitted.id){
+        const reason=final.status==='unanswered'?final.reason:final.status;
+        let detail=(final.status==='unanswered'?failureDetailText(final.detail):undefined)??failureDetail;
+        if(primary===submitted.id||!detail){
           const liveState=await harness.snapshot(LiveDoc,c.id,ctx).catch(()=>undefined);
-          if(liveState?.runFailure?.inputs.includes(submitted.id))primary=liveState.runFailure.inputs[0];
+          if(liveState?.runFailure?.inputs.includes(submitted.id)){
+            primary=liveState.runFailure.inputs[0];
+            detail??=failureDetailText(liveState.runFailure.detail);
+          }
         }
-        recordFailure(`Turn ended: ${final.status==='unanswered'?final.reason:final.status}`);return;
+        recordFailure(detail?`Turn ended: ${reason} — ${detail}`:`Turn ended: ${reason}`,{reason,...(detail?{detail}:{})});return;
       }
       const answer=await c.commit(tx=>tx.entry(AssistantEntry,final.answer),ctx);
       if(stopped||lastAnswer.get(c.id)===final.answer)return;
@@ -1373,7 +1393,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const w:RequestWatch={name,epoch,scene:s.scene_generation,simulation_s:s.simulation_s,started:performance.now(),stop:new AbortController(),late:setTimeout(()=>{
         if(watches.get(id)!==w||!playing(epoch)||episode.delayed)return;episode.delayed=true;
         record('agent_status','Waiting for model response',{state:'delayed',attempt:episode.failures+1,source_simulation_s:w.simulation_s,wall_elapsed_ms:Math.round(performance.now()-w.started)},name);
-      },timing.delayedMs)};watches.set(id,w);
+      },delayedMs)};watches.set(id,w);
       const sanitized=sanitizeHistoryMessages(messages);
       let base=sanitized??messages;
       let modified=sanitized!==undefined;
@@ -1456,7 +1476,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
           const settled=await withLease(async()=>{
             const all=await current();if(!active()||signal.aborted||id!==root.id&&!all.some(g=>g.id===id))return true;
             const s=fresh();if(!(s.simulation_rate>0)||live.compressionHeld)return false;
-            const latest=missionEvents.cursor,update=prepareReport(id,s,all),generation=clock.generation;
+            const latest=missionEvents.cursor,update=prepareReport(id,s,all,cursors.get(id)?.sequence),generation=clock.generation;
             const {cursor,immediate,deferred}=pendingAlerts(s,all,all.find(g=>g.id===id));
             const triggers=queuedWarnings.has(id)?immediate.filter(e=>!isThreatWarning(e)):immediate;
             const facts={...missionEvents.recoveryFacts(cursor,id===root.id?undefined:w.name),triggering_events:triggers,deferred_events:deferred};
@@ -1756,7 +1776,7 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   let missionOpening=`${openingMarker}${live.state.title}\n${live.state.description}\n${live.state.briefing}\nInitial orders: ${brief?.initial_orders_chunks?.join('')??brief?.text_chunks?.join('')??''}`;
   // Pi's default parks queued follow-ups after a failed run. A parked submission
   // still counts as in flight here, so the review clock can't wake the conversation.
-  const modelDeadline=timing.streamAware?streamAwareDeadline(timing.deadlineMs):timing.deadlineMs;
+  const modelDeadline=timing.streamAware?streamAwareDeadline(timing.deadlineMs,timeoutOverrideMs):timing.deadlineMs;
   harness=await Harness.open(await openNodeSqliteStorage(join(data,'matches',session+'.sqlite')),{models:withModelDeadline(models,modelDeadline),registry,
     settings:{steeringMode:'all',afterFailedRun:'continue',retry:{enabled:false},stream:{maxRetries:0}}},ctx);
   try{

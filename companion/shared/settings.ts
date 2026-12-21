@@ -9,6 +9,9 @@ export type CommanderSide=typeof sides[number];
 export const roleName:Record<Role,string>={theater:'Theater',fleet:'Fleet',strike:'Strike',submarine:'Submarine'};
 export const sideName={player:'Player',opponent:'Opponent'};
 export const minTurnOutputTokens=16;
+export const minRequestTimeoutSeconds=60;
+export const maxRequestTimeoutSeconds=1800;
+export type SlotBudget='single'|'multi';
 export function minutesToSeconds(minutes:number){
   if(!Number.isFinite(minutes)||minutes<=0)return 0;
   return Math.max(1,Math.round(minutes*60));
@@ -21,7 +24,7 @@ export type ToolSchemaMode='original'|'typed';
 export type Profile={provider:string;model:string;effort:string;reviewIntervalSeconds:number;instructions:string;maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type InheritedProfile={inheritFleet:true;instructions:string};
 export type SpecialtyProfile=InheritedProfile|Profile;
-export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile;singleCommander?:boolean};
+export type Settings={theater:Profile;fleet:Profile;strike:SpecialtyProfile;submarine:SpecialtyProfile;singleCommander?:boolean;singleCommanderSlots?:SlotBudget;singleCommanderTimeoutSeconds?:number};
 export type MatchSettings=Settings;
 export type RoleInstructions=Record<Role,string>;
 export type NamedProfile={id:string;name:string;settings:Settings};
@@ -30,7 +33,7 @@ export type Library={version:3;revision:number;profiles:NamedProfile[];assigned:
 export type Choice={id:string;name:string;efforts:string[];maxOutputTokens?:number;toolSchema?:ToolSchemaMode};
 export type AuthMethod='api_key'|'oauth';
 export type EndpointConfig={url:string;contextWindow?:number;reasoning:'server'|'openai'|'qwen'};
-export type ProviderChoice={id:string;name:string;configured:boolean;saved?:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig};
+export type ProviderChoice={id:string;name:string;configured:boolean;saved?:boolean;methods:{type:AuthMethod;label:string}[];models:Choice[];dynamic:boolean;endpoint?:EndpointConfig;endpointSlots?:number};
 export type AzureConfig={url:string;deploymentMap:string;apiVersion:string;hasKey:boolean;hasEnvironmentEndpoint:boolean};
 export const defaults:Settings={
   theater:{provider:'github-copilot',model:'gpt-6.2-sol',effort:'medium',reviewIntervalSeconds:300,instructions:''},
@@ -59,6 +62,8 @@ export function withRoleInstructions(settings:Settings,instructions:RoleInstruct
     strike:isInheritedProfile(settings.strike)?{inheritFleet:true,instructions:instructions.strike}:{...settings.strike,instructions:instructions.strike},
     submarine:isInheritedProfile(settings.submarine)?{inheritFleet:true,instructions:instructions.submarine}:{...settings.submarine,instructions:instructions.submarine},
     ...(settings.singleCommander?{singleCommander:true}:{}),
+    ...(settings.singleCommanderSlots===undefined?{}:{singleCommanderSlots:settings.singleCommanderSlots}),
+    ...(settings.singleCommanderTimeoutSeconds===undefined?{}:{singleCommanderTimeoutSeconds:settings.singleCommanderTimeoutSeconds}),
   };
 }
 export function builtInKeyForProfile(library:Library,id:string|undefined){
@@ -92,15 +97,22 @@ function sameProfile(a:SpecialtyProfile,b:SpecialtyProfile){
   return profileFields.every(key=>a[key]===b[key]);
 }
 export function sameSettings(a:MatchSettings,b:MatchSettings){
-  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)
+    &&(!a.singleCommander||(a.singleCommanderSlots===b.singleCommanderSlots&&a.singleCommanderTimeoutSeconds===b.singleCommanderTimeoutSeconds))
+    &&activeRoles(a).every(role=>sameProfile(a[role],b[role]));
 }
 export function sameStoredSettings(a:Settings,b:Settings){
-  return Boolean(a.singleCommander)===Boolean(b.singleCommander)&&roles.every(role=>sameProfile(a[role],b[role]));
+  return Boolean(a.singleCommander)===Boolean(b.singleCommander)
+    &&a.singleCommanderSlots===b.singleCommanderSlots
+    &&a.singleCommanderTimeoutSeconds===b.singleCommanderTimeoutSeconds
+    &&roles.every(role=>sameProfile(a[role],b[role]));
 }
 
 type LegacyRole=Pick<Profile,'model'|'effort'>&Partial<Profile>;
 type LegacySettings={theater:LegacyRole;subagents:LegacyRole};
 type SavedSettings=LegacySettings|Settings;
+const validSlotBudget=(value:unknown):value is SlotBudget=>value==='single'||value==='multi';
+const validTimeoutSeconds=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=minRequestTimeoutSeconds&&value<=maxRequestTimeoutSeconds;
 function normalizeProfile(p:LegacyRole,defaultInterval:number):Profile{
   return {provider:p.provider??'github-copilot',model:p.model,effort:p.effort,
     reviewIntervalSeconds:p.reviewIntervalSeconds??defaultInterval,instructions:p.instructions??'',
@@ -109,7 +121,11 @@ function normalizeProfile(p:LegacyRole,defaultInterval:number):Profile{
 /** Read both older frozen matches and old installation settings without changing recordings. */
 export function normalizeSavedSettings(saved:SavedSettings):Settings{
   const theater=normalizeProfile(saved.theater,defaults.theater.reviewIntervalSeconds);
-  const single='singleCommander' in saved&&saved.singleCommander===true?{singleCommander:true as const}:{};
+  const single={
+    ...('singleCommander' in saved&&saved.singleCommander===true?{singleCommander:true as const}:{}),
+    ...('singleCommanderSlots' in saved&&validSlotBudget(saved.singleCommanderSlots)?{singleCommanderSlots:saved.singleCommanderSlots}:{}),
+    ...('singleCommanderTimeoutSeconds' in saved&&validTimeoutSeconds(saved.singleCommanderTimeoutSeconds)?{singleCommanderTimeoutSeconds:saved.singleCommanderTimeoutSeconds}:{}),
+  };
   if('fleet' in saved){
     const fleet=normalizeProfile(saved.fleet,defaults.fleet.reviewIntervalSeconds);
     const specialty=(raw:SpecialtyProfile)=>isInheritedProfile(raw)?{inheritFleet:true as const,instructions:raw.instructions}:
@@ -139,13 +155,16 @@ export function validSpecialtyProfile(p:unknown):p is SpecialtyProfile{
   }
   return record.inheritFleet===undefined&&validBaseProfile(p);
 }
+const settingsOptionKeys=new Set(['singleCommander','singleCommanderSlots','singleCommanderTimeoutSeconds']);
 /** Validate the file shape independently of today's catalog or credentials. */
 export function validSettings(value:unknown):value is Settings{
   if(!value||typeof value!=='object'||Array.isArray(value))return false;
   const keys=Object.keys(value);
-  if(!roles.every(role=>Object.hasOwn(value,role))||!keys.every(key=>key==='singleCommander'||roles.some(role=>role===key)))return false;
+  if(!roles.every(role=>Object.hasOwn(value,role))||!keys.every(key=>settingsOptionKeys.has(key)||roles.some(role=>role===key)))return false;
   const s=value as Settings;
   return (s.singleCommander===undefined||typeof s.singleCommander==='boolean')
+    &&(s.singleCommanderSlots===undefined||validSlotBudget(s.singleCommanderSlots))
+    &&(s.singleCommanderTimeoutSeconds===undefined||validTimeoutSeconds(s.singleCommanderTimeoutSeconds))
     &&validBaseProfile(s.theater)&&validBaseProfile(s.fleet)&&validSpecialtyProfile(s.strike)&&validSpecialtyProfile(s.submarine);
 }
 export function validLegacySettings(value:unknown):value is LegacySettings{

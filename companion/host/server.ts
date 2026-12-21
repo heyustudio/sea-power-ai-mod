@@ -9,7 +9,7 @@ import { dirname, resolve, extname, sep, join } from 'node:path';
 import {companionProviders,providerCatalog,checkTeam,CommanderConfigError} from './providers.ts';
 import {providerActions,ProviderError} from './provider-actions.ts';
 import {AzureSetupError} from './azure-setup.ts';
-import {endpointProviders,EndpointError} from './endpoint-providers.ts';
+import {endpointProviders,endpointTotalSlots,EndpointError} from './endpoint-providers.ts';
 import {profileLibrary,ProfileError} from './profile-library.ts';
 import {activeRoles,assignedProfile,nextMatchSettings,readiness,resolveProfile,type CommanderSide,type ProviderChoice} from '../shared/settings.ts';
 import {defaultProfileSettings} from '../shared/default-profile.ts';
@@ -314,7 +314,10 @@ function syncBaseSettings(connected:ProviderChoice[],modelId?:string){
 }
 function refreshSetup(providerId?:string,modelId?:string){
   const task=catalogWrites.then(async()=>{
-    catalogState=(await providerCatalog(models,hasSavedCredentials)).map(p=>({...p,endpoint:endpoints.config(p.id)}));
+    catalogState=(await providerCatalog(models,hasSavedCredentials)).map(p=>{
+      const endpoint=endpoints.config(p.id),endpointSlots=endpointTotalSlots(models,p.id);
+      return {...p,...(endpoint?{endpoint}:{}),...(endpointSlots!==undefined?{endpointSlots}:{})};
+    });
     if(library.warning&&!modelId)return;
     const connected=catalogState.filter(p=>p.configured&&(!providerId||p.id===providerId));
     const base=syncBaseSettings(connected,modelId);

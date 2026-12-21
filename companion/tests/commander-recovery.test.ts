@@ -12,7 +12,7 @@ import {streamSimple} from '@earendil-works/pi-ai/api/openai-responses';
 import {normalizeContext} from '@earendil-works/pi-ai/utils/transcript';
 import {LiveSession} from '../host/live.ts';
 import {openTheater,type ChatLine} from '../host/theater.ts';
-import {withModelDeadline,streamAwareDeadline,deadlineError,parseRetryAfterMs} from '../host/model-deadline.ts';
+import {withModelDeadline,streamAwareDeadline,deadlineForTotalBudget,deadlineError,deadlineSdkBufferMs,parseRetryAfterMs} from '../host/model-deadline.ts';
 import {defaults} from './fixture-settings.ts';
 import type {Row} from '../shared/replay.ts';
 
@@ -33,19 +33,26 @@ test('one inference deadline covers missing headers and a silent SSE body on the
   }finally{server.closeAllConnections();server.close();}
 });
 
-test('stream-aware model deadline allows steady streaming past TTFT, aborts on mid-stream stall, and gives endpoints wider prefill budget',{timeout:10_000},async()=>{
+test('stream-aware model deadline allows steady streaming past TTFT, aborts on mid-stream stall, distinguishes timeout phases, and supports total budget overrides',{timeout:10_000},async()=>{
   const models=createModels();
   const fake=fauxProvider({models:[{id:'m1'}]});models.setProvider(fake.provider);
   const cloudModel=models.getModel(fake.provider.id,'m1')!;
   const endpointModel={...cloudModel,provider:'endpoint-0123456789abcdef01234567'};
   assert.deepEqual(streamAwareDeadline(120_000)(cloudModel),{ttftMs:120_000,stallMs:60_000,totalMs:240_000});
   assert.deepEqual(streamAwareDeadline(120_000)(endpointModel),{ttftMs:180_000,stallMs:60_000,totalMs:300_000});
+  assert.deepEqual(deadlineForTotalBudget(300_000),{ttftMs:180_000,stallMs:60_000,totalMs:300_000});
+  assert.deepEqual(deadlineForTotalBudget(600_000),{ttftMs:360_000,stallMs:120_000,totalMs:600_000});
+  assert.deepEqual(deadlineForTotalBudget(1_800_000),{ttftMs:1_080_000,stallMs:300_000,totalMs:1_800_000});
+  assert.deepEqual(deadlineForTotalBudget(60_000),{ttftMs:36_000,stallMs:30_000,totalMs:60_000});
+  assert.deepEqual(streamAwareDeadline(120_000,900_000)(cloudModel),{ttftMs:540_000,stallMs:180_000,totalMs:900_000});
 
   const {AssistantMessageEventStream}=await import('@earendil-works/pi-ai/utils/event-stream');
   const makeMsg=(text:string)=>({role:'assistant' as const,content:[{type:'text' as const,text}],provider:cloudModel.provider,model:cloudModel.id,api:cloudModel.api,timestamp:0,
     stopReason:'stop' as const,usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
-  let mode:'steady'|'stall'|'silent'='steady';
-  const baseModels={...models,streamSimple:(m:typeof cloudModel,_c:unknown,opts?:{signal?:AbortSignal})=>{
+  let mode:'steady'|'stall'|'silent'|'total'='steady';
+  const seenTimeouts:Array<number|undefined>=[];
+  const baseModels={...models,streamSimple:(m:typeof cloudModel,_c:unknown,opts?:{signal?:AbortSignal;timeoutMs?:number})=>{
+    seenTimeouts.push(opts?.timeoutMs);
     const s=new AssistantMessageEventStream();
     const timers:ReturnType<typeof setTimeout>[]=[];
     opts?.signal?.addEventListener('abort',()=>{for(const t of timers)clearTimeout(t);s.end();},{once:true});
@@ -62,6 +69,11 @@ test('stream-aware model deadline allows steady streaming past TTFT, aborts on m
     }else if(mode==='stall'){
       // First token arrives quickly at 40ms, then hangs forever -> must abort at stallMs (140ms).
       timers.push(setTimeout(()=>{if(!opts?.signal?.aborted)s.push({type:'text_delta',contentIndex:0,delta:'a',partial:makeMsg('a')});},40));
+    }else if(mode==='total'){
+      // Keeps streaming every 60ms forever -> must abort at totalMs (220ms).
+      for(let i=0;i<8;i++){
+        timers.push(setTimeout(()=>{if(!opts?.signal?.aborted)s.push({type:'text_delta',contentIndex:0,delta:'a',partial:makeMsg('a'.repeat(i+1))});},(i+1)*60));
+      }
     }
     // 'silent': sends nothing -> must abort at ttftMs (150ms).
     return s;
@@ -73,10 +85,15 @@ test('stream-aware model deadline allows steady streaming past TTFT, aborts on m
   assert.equal(ok.stopReason,'stop');
   mode='stall';
   const stalled=await guarded.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
-  assert.equal(stalled.stopReason,'error');assert.equal(stalled.errorMessage,deadlineError);
+  assert.equal(stalled.stopReason,'error');assert.equal(stalled.errorMessage,`${deadlineError} (stream stalled for 140 ms)`);
   mode='silent';
   const silent=await guarded.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
-  assert.equal(silent.stopReason,'error');assert.equal(silent.errorMessage,deadlineError);
+  assert.equal(silent.stopReason,'error');assert.equal(silent.errorMessage,`${deadlineError} (no response after 150 ms)`);
+  const shortTotal=withModelDeadline(baseModels,()=>({ttftMs:150,stallMs:140,totalMs:220}));
+  mode='total';
+  const overTotal=await shortTotal.streamSimple(cloudModel,{messages:[{role:'user',content:'hi',timestamp:0}]}).result();
+  assert.equal(overTotal.stopReason,'error');assert.equal(overTotal.errorMessage,`${deadlineError} (exceeded 220 ms total limit)`);
+  assert.deepEqual(seenTimeouts,[600+deadlineSdkBufferMs,600+deadlineSdkBufferMs,600+deadlineSdkBufferMs,220+deadlineSdkBufferMs],'forwards policy.totalMs + SDK buffer as timeoutMs so our deadline fires first');
 });
 
 test('a timeout places one fresh review with a queued directive; other roles and issued work keep running',{timeout:10_000},async()=>{
@@ -190,4 +207,76 @@ test('requestHealth honors HTTP 429 Retry-After headers before dispatching recov
   assert.equal(requestTimes.length,2);
   assert.ok(requestTimes[1]-requestTimes[0]>=160,`expected Retry-After delay (>=160ms), got ${Math.round(requestTimes[1]-requestTimes[0])}ms`);
   assert.equal(lines.filter(l=>l.data?.state==='recovered').length,1);
+});
+
+test('recovery reviews emit deltas once a baseline cursor exists and agent_failure surfaces failure details',{timeout:10_000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-recovery-delta-'));await mkdir(join(dir,'matches'));
+  const live=new LiveSession(dir,dir);
+  live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:'recovery-delta'};live.playEnabled=true;
+  const frame=(seq:number,speed=12)=>{
+    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:seq,simulation_s:30+seq,simulation_rate:1,contacts:[],
+      own_units:[{actor_id:'A',speed_knots:speed,speed:{availability:2}}]};
+    live.emit('snapshot',live.snapshot);
+  };
+  frame(1,12);
+  const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+  const recoveries:Row[]=[];
+  let step=0;
+  fake.setResponses(Array.from({length:6},()=>async context=>{
+    const users=context.messages.filter(m=>m.role==='user').map(m=>String(m.content));
+    const latest=users.at(-1)??'';
+    if(latest.startsWith('Recovery review\n'))recoveries.push(JSON.parse(latest.split('\n')[1]));
+    switch(step++){
+      case 0:return fauxAssistantMessage('Opening complete.');
+      case 1:return fauxAssistantMessage('',{stopReason:'error',errorMessage:'HTTP response headers timed out'});
+      case 2:return fauxAssistantMessage('',{stopReason:'error',errorMessage:'Service temporarily unavailable'});
+      default:return fauxAssistantMessage('Recovered cleanly.');
+    }
+  }));
+  const lines:ChatLine[]=[];live.on('chat',l=>lines.push(l));
+  const seen=async(match:(l:ChatLine)=>boolean)=>{while(!lines.some(match))await once(live,'chat',{signal:t.signal});};
+  const theater=await openTheater(live,dir,models,{...defaults,singleCommander:true},'recovery-delta',()=>0,{deadlineMs:4000,delayedMs:2000,backoffMs:15});
+  t.after(async()=>{await theater.close();live.close();await rm(dir,{recursive:true,force:true});});
+  // Trigger opening Scheduled review (establishes the baseline cursor).
+  frame(2,12);
+  await seen(l=>l.event==='agent_reply'&&l.text==='Opening complete.');
+  // Next turn fails twice with retryable errors before recovering.
+  frame(3,15);
+  await theater.send('Check course.','turn-2');
+  await seen(l=>l.event==='agent_reply'&&l.text==='Recovered cleanly.');
+  assert.equal(recoveries.length,2,'two recovery reviews were dispatched');
+  for(const packet of recoveries){
+    assert.equal(packet.battlefield_baseline,undefined,'recovery after an established cursor does not stack another full baseline');
+    assert.ok(packet.battlefield_delta,'recovery sends a battlefield_delta instead');
+  }
+  assert.equal(recoveries[0].battlefield_delta.base_snapshot_sequence,2);
+  assert.equal(recoveries[1].battlefield_delta.base_snapshot_sequence,3);
+  const failures=lines.filter(l=>l.event==='agent_failure');
+  assert.equal(failures.length,2);
+  assert.equal(failures[0].text,'Turn ended: model_error — HTTP response headers timed out');
+  assert.equal(failures[0].data?.reason,'model_error');
+  assert.equal(failures[0].data?.detail,'HTTP response headers timed out');
+  assert.equal(failures[1].text,'Turn ended: model_error — Service temporarily unavailable');
+  assert.equal(failures[1].data?.detail,'Service temporarily unavailable');
+});
+
+test('openTheater applies singleCommanderTimeoutSeconds only when singleCommander is enabled',{timeout:10_000},async t=>{
+  for(const enabled of [true,false]){
+    const dir=await mkdtemp(join(tmpdir(),'sp-sc-timeout-'));await mkdir(join(dir,'matches'));
+    const live=new LiveSession(dir,dir);
+    live.state={phase:'live',title:'Fixture',briefing:'',description:'',session:`sc-${enabled}`};live.playEnabled=true;
+    live.snapshot={session_id:'link',scene_generation:1,snapshot_sequence:1,simulation_s:1,simulation_rate:1,contacts:[],own_units:[{actor_id:'A'}]};
+    const models=createModels(),fake=fauxProvider({models:[{id:defaults.theater.model,reasoning:true}]});models.setProvider(fake.provider);
+    fake.setResponses([fauxAssistantMessage('Standing by.')]);
+    const origStream=models.streamSimple.bind(models);
+    const seenTimeouts:Array<number|undefined>=[];
+    models.streamSimple=(model,context,options)=>{seenTimeouts.push(options?.timeoutMs);return origStream(model,context,options);};
+    const settings={...defaults,singleCommander:enabled,singleCommanderTimeoutSeconds:720};
+    const theater=await openTheater(live,dir,models,settings,`sc-${enabled}`,()=>0);
+    t.after(async()=>{await theater.close();live.close();await rm(dir,{recursive:true,force:true});});
+    const replied=new Promise<void>(ok=>{function onChat(l:ChatLine){if(l.event==='agent_reply'){live.off('chat',onChat);ok();}}live.on('chat',onChat);});
+    await theater.send('Report.','check');
+    await replied;
+    assert.deepEqual(seenTimeouts,[(enabled?720_000:240_000)+deadlineSdkBufferMs]);
+  }
 });
