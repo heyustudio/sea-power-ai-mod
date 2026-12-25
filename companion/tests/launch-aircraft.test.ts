@@ -58,7 +58,7 @@ test('Theater creates a standby request from stock and cancels its observed ID',
     const cancel=await bridge.command();assert.deepEqual([cancel.kind,cancel.setting_id,cancel.setting_value,cancel.actor_id,cancel.source_snapshot_sequence],[7,'cancel-launch',id,deck,4]);
     assert.equal(owned.delete(cancel.setting_value),true);queue.splice(queue.findIndex(g=>g.launch_id===cancel.setting_value),1);
     await ack(cancel,'native_setting_order_returned_check_observation');await done;
-    assert.equal(refused.length,3);assert.match(refused[0],/Unit not currently owned/);assert.match(refused[1],/unavailable/);assert.match(refused[2],/group limits/);
+    assert.equal(refused.length,3);assert.match(refused[0],/not on the current plot/);assert.match(refused[1],/unavailable/);assert.match(refused[2],/group limits/);
     const receipt=live.chat.find(l=>l.thread==='Theater'&&l.text==='flight_deck'&&l.data?.requested.op==='launch')?.data?.native_receipt;
     assert.equal(receipt?.reason_code,'native_aircraft_launch_queued_not_airborne');assert.equal(receipt.launch_id,undefined);
     const reports=live.chat.filter(l=>l.thread==='Theater'&&l.text==='read_report').map(l=>l.data!.result);

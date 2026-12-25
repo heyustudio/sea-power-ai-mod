@@ -156,6 +156,7 @@ export class MissionEvents {
   private lastBriefingBody?:string;
   private landWarnings=new Map<string,LandWarningState>();
   private destroyedActors=new Set<string>();
+  private landedActors=new Set<string>();
   private lastAffiliation=new Map<string,ReturnType<typeof reportedAffiliation>>();
   private nativeSequence=0;
   private alerts:(Alert & {id:number})[]=[];
@@ -222,6 +223,8 @@ export class MissionEvents {
   }
   // Unheard threats follow a live handoff. Pruning a casualty must never reissue them to Theater.
   retiredWarning(e:MissionEvent){return this.heardWarnings.has(e)||this.destroyedActors.has(e.actor_id);}
+  isDestroyed(actorId:string){return this.destroyedActors.has(actorId);}
+  isLanded(actorId:string){return this.landedActors.has(actorId);}
   shouldSteerWarning(event:MissionEvent,owner?:string){
     if(!isThreatWarning(event)||this.retiredWarning(event))return false;
     if(event.kind!=='own_unit_under_fire')return true;
@@ -316,7 +319,7 @@ export class MissionEvents {
   observe(s:Row,enabled:boolean,openingWarningsAfter?:number){
     const before=this.previous;this.previous=s;
     const same=!!before&&before.session_id===s.session_id&&before.scene_generation===s.scene_generation;
-    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastBriefingBody=undefined;this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
+    if(!same){this.objectives.clear();this.objectivesKnown=false;this.reports.clear();this.lastReports=[];this.lastBriefingBody=undefined;this.lastAffiliation.clear();this.nativeSequence=0;this.alerts=[];this.losses=[];this.landWarnings.clear();this.destroyedActors.clear();this.landedActors.clear();this.shotInfo.clear();this.pendingIntercepts.clear();this.lastInterceptAt.clear();this.readyDeckGroups.clear();this.waypointWakes.clear();this.lastBingoAt.clear();this.activeSalvos.clear();this.shotSalvo.clear();this.lastSalvoAt.clear();this.fastUnknownNotified.clear();}
     const rewind=same&&(s.simulation_s<before.simulation_s||s.snapshot_sequence<before.snapshot_sequence);
     const discontinuity=!same||!enabled||rewind||s.snapshot_sequence>before.snapshot_sequence+1;
     if(discontinuity){
@@ -693,6 +696,7 @@ export class MissionEvents {
       else if(localEvents.has(event.kind)){
         // Theater's event-only notice may arrive after recovery removes the aircraft.
         const landed=event.kind==='own_aircraft_landed';
+        if(landed&&typeof event.actor_id==='string'&&event.actor_id)this.landedActors.add(event.actor_id);
         const name=landed?(s.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name??
           before?.own_units.find((u:Row)=>u.actor_id===event.actor_id)?.identity?.display_name):undefined;
         const rawOwner=landed&&typeof event.actor_id==='string'?this.owners[event.actor_id]:undefined;

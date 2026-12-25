@@ -549,10 +549,20 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
   const current=async()=>{if(cachedRoster!==undefined)return cachedRoster;return cachedRoster=((await harness.snapshot(assignments,root.id,ctx))?.items??[]);};
   const playerExcluded=(s:Row)=>new Set<string>(s.own_units.filter((u:Row)=>u.player_controlled===true).map((u:Row)=>u.actor_id));
   const isPlayerControlled=(s:Row,actor:string)=>s.own_units.some((u:Row)=>u.actor_id===actor&&u.player_controlled===true);
+  const actorDestroyed=(s:Row,actor:string,unit?:Row)=>{
+    const u=unit??s.own_units.find((x:Row)=>x.actor_id===actor);
+    return u?.tactical_state?.damage_state==='destroyed'||missionEvents.isDestroyed(actor)||
+      (s.battlefield_events??[]).some((e:Row)=>e.kind==='own_unit_destroyed'&&e.actor_id===actor);
+  };
+  const actorLanded=(s:Row,actor:string)=>
+    missionEvents.isLanded(actor)||(s.battlefield_events??[]).some((e:Row)=>e.kind==='own_aircraft_landed'&&e.actor_id===actor);
   function assertControl(all:Assignment[],owner:ConversationId|undefined,actor:string){
     const s=fresh(),unit=s.own_units.find((u:Row)=>u.actor_id===actor);
-    if(!unit)throw Error('Unit not currently owned');
-    if(unit.tactical_state?.damage_state==='destroyed')throw Error('Unit is destroyed');
+    if(actorDestroyed(s,actor,unit))throw Error('Unit is destroyed');
+    if(!unit){
+      if(actorLanded(s,actor))throw Error('Unit has already landed');
+      throw Error('Unit is not on the current plot (destroyed, landed, or unknown)');
+    }
     const members=(formationMembers(s,actor)??[actor]).filter(id=>s.own_units.some((u:Row)=>u.actor_id===id&&u.tactical_state?.damage_state!=='destroyed'));
     if(members.some(id=>isPlayerControlled(s,id)))throw Error('Unit or native formation is excluded from AI commanders under direct player control');
     if(members.some(id=>ownerOf(all,id)!==owner))throw Error('Unit or native formation belongs to a different commander');
@@ -995,8 +1005,14 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
             unit=s.own_units.find((u:Row)=>u.actor_id===actorId);
             if(authority==='deck'){
               if(conversation!==root.id)throw Error('Theater commands all flight decks');
-              if(unit?.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
-              if(args.aircraft_actor_id&&isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
+              if(actorDestroyed(s,actorId!,unit))throw Error('Unit is destroyed');
+              if(!unit)throw Error('Unit is not on the current plot (destroyed, landed, or unknown)');
+              if(unit.player_controlled===true)throw Error('Flight deck is excluded from AI commanders under direct player control');
+              if(args.aircraft_actor_id){
+                if(actorDestroyed(s,args.aircraft_actor_id))throw Error('Aircraft is destroyed');
+                if(!s.own_units.some((u:Row)=>u.actor_id===args.aircraft_actor_id)&&actorLanded(s,args.aircraft_actor_id))throw Error('Aircraft has already landed');
+                if(isPlayerControlled(s,args.aircraft_actor_id))throw Error('Aircraft is excluded from AI commanders under direct player control');
+              }
             }else assertControl(all,assignment?.id,actorId!);
             if(args.leader_id)assertControl(all,assignment?.id,args.leader_id);
           }
@@ -1091,6 +1107,10 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
         const snap=fresh();
         if(actors.some(a=>isPlayerControlled(snap,a)))throw Error('Player-controlled units cannot be released by AI commanders');
         const {before,after,name,remaining}=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items);const group=before.find(g=>g.id===api.conversationId);
+          const destroyed=actors.filter(a=>actorDestroyed(snap,a));
+          if(destroyed.length)throw Error(`Cannot release destroyed unit${destroyed.length===1?'':'s'}: ${destroyed.join(', ')}`);
+          const landed=actors.filter(a=>!snap.own_units.some((u:Row)=>u.actor_id===a)&&actorLanded(snap,a));
+          if(landed.length)throw Error(`Cannot release landed aircraft: ${landed.join(', ')}`);
           if(!group||!actors.every(a=>group.actors.includes(a)))throw Error('Release only units in your current assignment');
           const liveIds=liveActorIds(snap);
           const remaining=group.actors.filter(a=>!actors.includes(a)&&liveIds.has(a));const after=before.flatMap(g=>g!==group?[g]:remaining.length?[{...g,actors:remaining}]:[]);requireWholeFormations(snap,after);requirePlay(epoch);state.items=after;
@@ -1557,7 +1577,15 @@ export async function openTheater(live:LiveSession,data:string,models:Models,set
       const roster=args.actors===undefined?undefined:[...new Set(args.actors)],directive=args.order?.trim();
       if((roster===undefined&&directive===undefined)||directive==='')throw Error('Provide actors or a nonblank order');
       const {before,after,target,prevRole,opening,rosterChanged,orderChanged}=await withLease(async()=>{
-        const snap=fresh(),liveIds=liveActorIds(snap);if(roster?.some(id=>!liveIds.has(id)))throw Error('Only currently owned units can be assigned');
+        const snap=fresh(),liveIds=liveActorIds(snap);
+        if(roster?.some(id=>!liveIds.has(id))){
+          const destroyed=roster.filter(id=>actorDestroyed(snap,id));
+          if(destroyed.length)throw Error(`Cannot assign destroyed unit${destroyed.length===1?'':'s'}: ${destroyed.join(', ')}`);
+          const landed=roster.filter(id=>!liveIds.has(id)&&actorLanded(snap,id));
+          if(landed.length)throw Error(`Cannot assign landed aircraft: ${landed.join(', ')}`);
+          const missing=roster.filter(id=>!liveIds.has(id));
+          throw Error(`Only live units on the current plot can be assigned (unavailable: ${missing.join(', ')})`);
+        }
         if(roster?.some(id=>isPlayerControlled(snap,id)))throw Error('Player-controlled units cannot be assigned to AI task groups');
         const change=await root.commit(async tx=>{const state=await tx.doc(assignments,root.id);const before=copyRoster(state.items),prev=before.find(a=>a.name===args.name);
           if(!prev&&(roster===undefined||(roster.length>0&&directive===undefined)))throw Error('A new assignment requires a roster and an order');
