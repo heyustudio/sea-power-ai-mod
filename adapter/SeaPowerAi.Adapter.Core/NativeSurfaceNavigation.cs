@@ -100,7 +100,7 @@ public sealed partial class NativeSurfaceNavigation
     private sealed class PlatformMovement
     {
         private readonly Member leaderStation,stationUnit,independent,independentValue,maximumSpeed;
-        private readonly Member? maximumSpeedSubmerged,subSubmerged,subSubmergedValue,helicopterMaxSpeed;
+        private readonly Member? maximumSpeedSubmerged,subSubmerged,subSubmergedValue,helicopterMaxSpeed,despawned;
         private readonly Member aircraftInFlight,helicopterInFlight,destroyed,landing,flightDeckState,landMobility;
         private readonly MethodInfo getStation,actIndependently,returnToStation;
         private readonly NativeAircraftRecovery recovery;
@@ -117,7 +117,7 @@ public sealed partial class NativeSurfaceNavigation
             aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
             landUnit=game.GetType("SeaPower.LandUnit",true)!;landMobility=Bind(landUnit,"_isMobileAndCanMove");
             aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
-            destroyed=Bind(actor,"IsDestroyed");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
+            destroyed=Bind(actor,"IsDestroyed");despawned=TryBind(actor,"IsDespawned");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
             maximumSpeedSubmerged=TryBind(actor,"MaxForwardSpeedSubmergedInKnots");
             subSubmerged=TryBind(submarine,"IsSubmerged");
             if (subSubmerged!=null) subSubmergedValue=TryBind(subSubmerged.ValueType,"Value");
@@ -178,7 +178,7 @@ public sealed partial class NativeSurfaceNavigation
         }
         private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
         public bool IsRelative(object task)=>task.GetType()==Relative || task.GetType()==RelativeToStation;
-        public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)!;
+        public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)! && !(despawned!=null && despawned.Read(actor) is true);
 
         public object CreateRelative(object graph,object anchor,RelativeWaypoint order)
         {
@@ -270,10 +270,25 @@ public sealed partial class NativeSurfaceNavigation
     public bool HasTerrainMap=>routeTerrain!=null;
     public void ProjectCourseTerrain(ObservationEnvelope observation,long wallMilliseconds,ISet<string>? coastalShips)=>routeTerrain?.ProjectCourses(observation,wallMilliseconds,coastalShips);
     public NativeTerrainMap? ReadTerrainMap(ReferenceRequest request)=>routeTerrain?.ReadMap(request);
+    private bool IsOwnedActorDestroyed(object actor)=>platformMovement!=null ? !platformMovement.IsAlive(actor) : false;
     internal bool TryReadOwnedClock(string actorId,out double simulation)
     {
-        AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) ? source.TryReadOwnedClock(item.Authority,out simulation) :
-            nativeRoutes.TryGetValue(actorId,out var route) && source.TryReadOwnedClock(route.Authority,out simulation);
+        AssertThread();simulation=0;
+        if (owned.TryGetValue(actorId,out var item))
+        {
+            var state=source.InspectCleanupAuthority(item.Authority);
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) return false;
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) return source.TryReadOwnedClock(item.Authority,out simulation);
+            return IsOwnedActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation);
+        }
+        if (nativeRoutes.TryGetValue(actorId,out var route))
+        {
+            var state=source.InspectCleanupAuthority(route.Authority);
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) return false;
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) return source.TryReadOwnedClock(route.Authority,out simulation);
+            return IsOwnedActorDestroyed(route.Authority.Actor) && source.TryReadDestroyedActorClock(route.Authority,out simulation);
+        }
+        return false;
     }
     private readonly Member connectionTarget;
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
@@ -820,6 +835,12 @@ public sealed partial class NativeSurfaceNavigation
         if (nativeRoutes.TryGetValue(actorId,out var route)) return InspectRoute(route);
         if (!owned.TryGetValue(actorId,out var item)) return result;
         result.TaskId=item.Id;result.ActorId=item.ActorId;result.SceneGeneration=item.Scene;result.State=OwnedTaskState.Interrupted;
+        var authorityState=source.InspectCleanupAuthority(item.Authority);
+        if (authorityState!=NativePlayerObservationSource.CleanupAuthorityState.Invalid && IsOwnedActorDestroyed(item.Actor))
+        {
+            result.NativeTaskPresenceKnown=true;result.NativeTaskPresent=false;result.ReasonCode="actor_destroyed";
+            return result;
+        }
         if (!ReferenceEquals(source.ResolveControlledActor(item.Scene,item.ActorId),item.Actor)) {result.ReasonCode="actor_or_lifecycle_changed";return result;}
         if (!ReferenceEquals(root.Read(item.Actor),item.Root)) {result.ReasonCode="native_root_changed";return result;}
         if (!(bool)hasControl.Read(item.Actor)! || !(bool)controllable.Read(item.Actor)! || (bool)graphDestroyed.Read(item.Root)! ||
@@ -864,7 +885,19 @@ public sealed partial class NativeSurfaceNavigation
     }
     private bool CleanUp(Owned item,out string reason)
     {
-        if (item.CleanupAttempted || !source.CanCleanUpOwnedActor(item.Authority) || !ReferenceEquals(root.Read(item.Actor),item.Root) ||
+        var state=source.InspectCleanupAuthority(item.Authority);
+        if (state!=NativePlayerObservationSource.CleanupAuthorityState.Invalid && IsOwnedActorDestroyed(item.Actor))
+        {
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry &&
+                ReferenceEquals(root.Read(item.Actor),item.Root) && ReferenceEquals(rootActor.Read(item.Root),item.Actor) &&
+                !(bool)graphDestroyed.Read(item.Root)!)
+            {
+                try { if (Present(item)) delete.Invoke(item.Root,new[] {item.Task}); }
+                catch (Exception exception) when (!(exception is OutOfMemoryException)) {}
+            }
+            owned.Remove(item.ActorId);reason="actor_destroyed";return true;
+        }
+        if (item.CleanupAttempted || state!=NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry || !ReferenceEquals(root.Read(item.Actor),item.Root) ||
             !ReferenceEquals(rootActor.Read(item.Root),item.Actor) || (bool)graphDestroyed.Read(item.Root)! ||
             !(bool)hasControl.Read(item.Actor)! || !(bool)controllable.Read(item.Actor)! ||
             !CanRemoveWithoutOverwriting(item)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}

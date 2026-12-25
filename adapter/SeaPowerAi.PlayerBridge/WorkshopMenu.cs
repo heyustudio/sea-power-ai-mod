@@ -97,13 +97,27 @@ internal sealed class WorkshopMenu
         setup=new WorkshopSetupView($"http://127.0.0.1:{port}/?embedded=1#{page}",viewport,CloseSetup,()=>{CloseSetup();failedPage=page;});setup.Open();
     }
     private void Bind(Action update){bindings.Add(update);update();}
+    private static readonly string[] WindowXamlPaths=
+        typeof(TacticalDoctrine).GetProperty("AutoEngageRuleSet")!=null
+            ? new[]{"Assets/Scripts/Noesis/View/ControlTemplates/Window.xaml","Assets/Scripts/Campaign/Window.xaml"}
+            : new[]{"Assets/Scripts/Campaign/Window.xaml","Assets/Scripts/Noesis/View/ControlTemplates/Window.xaml"};
+    private ResourceDictionary? LoadWindowResources(){
+        if(windowResources!=null)return windowResources;
+        foreach(string path in WindowXamlPaths){
+            try{
+                if(GUI.LoadXaml(path) is ResourceDictionary dict)return windowResources=dict;
+            }catch(Exception e) when(!(e is OutOfMemoryException)){}
+        }
+        return null;
+    }
     private SeapowerUI.Window Popover(string title,FrameworkElement body,Action close){
         // The game's menu popovers import this dictionary locally. The global theme alone has no title-bar buttons.
-        windowResources??=(ResourceDictionary)GUI.LoadXaml("Assets/Scripts/Campaign/Window.xaml");
-        var popover=new SeapowerUI.Window{Header=title,Content=body,Style=(Style)windowResources[typeof(SeapowerUI.Window)],
-            Template=(ControlTemplate)windowResources["WindowLayoutNoScroll"],ResizeHandleWidth=0,
+        var resources=LoadWindowResources();
+        var popover=new SeapowerUI.Window{Header=title,Content=body,ResizeHandleWidth=0,
             Foreground=window?.TryFindResource("Brush.Foreground.Normal") as Brush??new SolidColorBrush(Color.FromRgb(0x94,0x9a,0xa1)),
             Closable=true,CloseAction=new DelegateCommand(_=>close()),CanResize=false,Draggable=false};
+        if(resources?[typeof(SeapowerUI.Window)] is Style style)popover.Style=style;
+        if(resources?["WindowLayoutNoScroll"] is ControlTemplate template)popover.Template=template;
         // The native drag-delta handler can move a window even when Draggable is false.
         popover.Loaded+=(_,__)=>{if(popover.HeaderThumb is Thumb grip)grip.IsHitTestVisible=false;};
         return popover;

@@ -4,7 +4,7 @@ import {once} from 'node:events';
 import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
-import {LiveSession,missionStarted} from '../host/live.ts';
+import {betaStockHash,LiveSession,missionStarted} from '../host/live.ts';
 import {connectFixtureOffer,fixtureBridge,fixtureReady,fixtureRendezvous} from './fixture-bridge.ts';
 import {compactRecording} from '../host/replay-files.ts';
 import {indexTrace,snapshotPlot} from '../shared/replay.ts';
@@ -332,4 +332,13 @@ test('wire delta rehydration restores unchanged aircraft/presets in memory and t
     const insp2=trackInspection(snaps[1],'actor-2');
     assert.equal(insp2?.kind==='unit'?insp2.canCancelRtb:undefined,true);
   }finally{await live.close();bridge.socket.destroy();await rm(dir,{recursive:true,force:true});}
+});
+
+test('live session accepts both 0.9.3/261116 and 0.9.3/261216 beta assembly hashes',{timeout:5000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'sp-beta-hash-')),live=new LiveSession(dir,dir);
+  t.after(async()=>{await live.close();await rm(dir,{recursive:true,force:true});});
+  const bridge=await fixtureBridge(live,dir,{game_assembly_sha256:betaStockHash});t.after(()=>bridge.socket.destroy());
+  await bridge.observation({session_id:'beta-wire',scene_generation:1,execution_profile_id:'fixture-profile',snapshot_sequence:1,
+    simulation_s:1,simulation_rate:1,contacts:[],own_units:[]});
+  assert.equal(live.state.phase,'live');assert.equal(live.state.error,undefined);
 });

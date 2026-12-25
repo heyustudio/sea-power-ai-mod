@@ -83,3 +83,4 @@ SeaPowerAi.Experiment.Tests.CinemaFramingChecks.Run();
 SeaPowerAi.Experiment.Tests.OpponentNativeAiBoundaryChecks.Run();
 SeaPowerAi.Experiment.Tests.PlayerUnitControlChecks.Run();
 SeaPowerAi.Experiment.Tests.CommanderFeedChecks.Run();
+SeaPowerAi.Experiment.Tests.DualBuildCompatibilityChecks.Run();

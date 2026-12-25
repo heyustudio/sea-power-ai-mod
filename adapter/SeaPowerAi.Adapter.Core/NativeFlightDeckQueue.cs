@@ -25,6 +25,7 @@ public sealed class NativeFlightDeckQueue
     private readonly object instantMode;
     private readonly Type pendingType,launchType,parametersType;
     private readonly MethodInfo create,allow,abort,canForceRecover,tryForceRecover;
+    private readonly bool createHasMissionPreparation;
     private readonly Func<object,object,int,bool> canLaunch;
     private readonly ConditionalWeakTable<Dictionary<string,int>,AircraftLoadoutStore[]> storesByFit=new();
     private readonly ConditionalWeakTable<object,StandbyCache> standbyByDeck=new();
@@ -68,7 +69,14 @@ public sealed class NativeFlightDeckQueue
         machine=Bind(pendingType,"_stateMachine");stateName=Bind(machine.ValueType,"CurrentStateName");
         aircraftFile=Bind(vehicle,"_fileName");aircraftName=Bind(vehicle,"DisplayName");loadouts=Bind(vehicle,"Loadouts");loadoutName=Bind(fit,"DisplayName");
         loadoutAmmunition=Bind(fit,"AmmunitionAmounts");
-        create=Method(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float));
+        if (TryMethod(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float),typeof(bool)) is MethodInfo betaCreate)
+        {
+            create=betaCreate;createHasMissionPreparation=true;
+        }
+        else
+        {
+            create=Method(deck,"createLaunchTask",vehicle,fit,squadron,typeof(string),parameters,typeof(bool),typeof(float));
+        }
         allow=Method(pendingType,"AllowLaunchFunc",typeof(object));
         abort=Method(deck,"abortLaunchTask",typeof(Guid),typeof(bool));
         var canLaunchMethod=Method(deck,"CanLaunchVehicle",fit,typeof(int));
@@ -84,7 +92,8 @@ public sealed class NativeFlightDeckQueue
 
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
     private static Member? TryBind(Type type,string field) {try {return Bind(type,field);} catch {return null;}}
-    private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,args,null)
+    private static MethodInfo? TryMethod(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,args,null);
+    private static MethodInfo Method(Type type,string name,params Type[] args)=>TryMethod(type,name,args)
         ?? throw new MissingMethodException(type.FullName,name);
     private IList? Queue(object deck)=>tasks.Read(deck) is IList list && list.Count<=MaximumQueueScan ? list : null;
     public bool IsInoperable(object deck)=>(inoperable.Read(deck) is object prop && inoperableValue.Read(prop) is true) || deckDestroyed.Read(deck) is true;
@@ -277,7 +286,9 @@ public sealed class NativeFlightDeckQueue
                 object args=Activator.CreateInstance(parametersType)!;
                 vehicleIndex.Write(args,t);squadronIndex.Write(args,s);loadoutIndex.Write(args,fitIndex);requestedCount.Write(args,count);
                 // Stock Launch and Ready use the same overload and differ only in initial launch permission.
-                object? task=create.Invoke(deck,new[]{type,fit,group,callsign,args,command.SettingValue=="start",float.NaN});
+                object? task=create.Invoke(deck,createHasMissionPreparation
+                    ? new object[]{type,fit,group,callsign,args,command.SettingValue=="start",float.NaN,false}
+                    : new object[]{type,fit,group,callsign,args,command.SettingValue=="start",float.NaN});
                 return task!=null && pendingType.IsInstanceOfType(task) && Id(task)!=null;
             }
             return false;

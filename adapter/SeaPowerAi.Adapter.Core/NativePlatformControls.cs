@@ -20,6 +20,9 @@ public sealed class NativePlatformControls
     private readonly MethodInfo? towedSpeedOk,towedAltOk,tooShallow,surfacedSub,subNearBottom,subBelowPeriscope,envExists;
     private readonly PropertyInfo? envInstance,envSeaState;
     private readonly Member? isSubMast,associatedTargets,subParameters,subTelegraphSpeeds,subSurfaceCoefficient,subSubmerged,subSubmergedValue;
+    private readonly Type? madSensor;
+    private readonly Member? isTowedMad,canDeployTowedMad,madAtDeployAltitude,towedMadMinSpeed,towedMadMaxSpeed,actorVelocityUnity,sensorAllowTurnOn;
+    private readonly MethodInfo? retractTowedMad;
     private readonly Member sideWeapons,weaponLauncher,weaponLaunched;
     private readonly Member? weaponOnWire,weaponCanCutWire,weaponAmmo,torpSpeedSettings,torpCanControlDepth,torpHasWireSpeed;
     private readonly MethodInfo? weaponInstanceId,weaponCommandCutWire,torpOrderWireDepth,torpSetWireSpeed;
@@ -83,6 +86,18 @@ public sealed class NativePlatformControls
         tooShallow=system.GetMethod("itIsTooShallow",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
         surfacedSub=system.GetMethod("isSurfacedSubmarine",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
         subNearBottom=system.GetMethod("isSubmarineNearBottom",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{actor},null);
+        madSensor=game.GetType("SeaPower.SensorSystemMAD",false);
+        if (madSensor!=null)
+        {
+            isTowedMad=TryBind(madSensor,"IsTowedMAD");
+            canDeployTowedMad=TryBind(madSensor,"CanDeployTowedMAD");
+            madAtDeployAltitude=TryBind(madSensor,"IsAtDeploymentAltitude");
+            towedMadMinSpeed=TryBind(madSensor,"_towedMadMinDeploySpeed");
+            towedMadMaxSpeed=TryBind(madSensor,"_towedMadMaxDeploySpeed");
+            actorVelocityUnity=TryBind(actor,"_velocityInUnity");
+            sensorAllowTurnOn=TryBind(sensor,"_allowTurnOn");
+            retractTowedMad=madSensor.GetMethod("RetractTowedMAD",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null);
+        }
         isSubMast=TryBind(system,"_isSubmarineMast");
         associatedTargets=TryBind(sensor,"_associatedTargets");
         var envType=game.GetType("SeaPower.Environment",false);
@@ -127,7 +142,13 @@ public sealed class NativePlatformControls
     }
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
     private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
-    private bool IsTowedDeployment(object device)=>(bool)isTowed.Read(device)! || decoySystem.IsInstanceOfType(device);
+    private bool IsTowedDeployment(object device)=>(bool)isTowed.Read(device)! || decoySystem.IsInstanceOfType(device) || IsTowedMadDevice(device);
+    private bool IsTowedMadDevice(object device)=>madSensor!=null && isTowedMad!=null && madSensor.IsInstanceOfType(device) && isTowedMad.Read(device) is true;
+    private void DisableSensor(object device)
+    {
+        if (IsTowedMadDevice(device) && retractTowedMad!=null) retractTowedMad.Invoke(device,null);
+        else disable.Invoke(device,new object[]{false});
+    }
     private bool HasTowedSearchDepth(object device)=>(bool)isTowed.Read(device)! && sonarSensor.IsInstanceOfType(device);
     private bool ApplyWireTorpedo(object actor,CommandEnvelope command,out string reason)
     {
@@ -160,6 +181,19 @@ public sealed class NativePlatformControls
     }
     private string? SensorEnableBlockReason(object actor,object device)
     {
+        if (IsTowedMadDevice(device))
+        {
+            if (madAtDeployAltitude!=null && madAtDeployAltitude.Read(device) is false) return "towed_altitude_out_of_range";
+            if (sensorAllowTurnOn!=null && sensorAllowTurnOn.Read(device) is false) return "sensor_unavailable";
+            if (towedMadMinSpeed!=null && towedMadMaxSpeed!=null && actorVelocityUnity!=null &&
+                NativePlayerObservationSource.FiniteNumber(towedMadMinSpeed.Read(device)) is double minV &&
+                NativePlayerObservationSource.FiniteNumber(towedMadMaxSpeed.Read(device)) is double maxV &&
+                NativePlayerObservationSource.FiniteNumber(actorVelocityUnity.Read(actor)) is double curV &&
+                (curV<minV || curV>maxV))
+                return "towed_speed_out_of_range";
+            if (canDeployTowedMad!=null && canDeployTowedMad.Read(device) is false) return "sensor_unavailable";
+            return null;
+        }
         if (IsTowedDeployment(device))
         {
             if (towedSpeedOk!=null && towedSpeedOk.Invoke(device,new[]{actor}) is false) return "towed_speed_out_of_range";
@@ -222,7 +256,16 @@ public sealed class NativePlatformControls
         if (!deployment) return setting;
         setting.Powered=powered;
         object? state=tow!=null ? towedState.Read(tow) : null;
-        setting.Value=state is Enum value && Enum.IsDefined(value.GetType(),value) ? value.ToString().ToLowerInvariant() : "unknown";
+        setting.Value=state is Enum value && Enum.IsDefined(value.GetType(),value) ? value.ToString().ToLowerInvariant()
+            : IsTowedMadDevice(device) ? (powered ? "systemdeployed" : "systemretracted") : "unknown";
+        if (IsTowedMadDevice(device) && towedMadMinSpeed!=null && towedMadMaxSpeed!=null &&
+            NativePlayerObservationSource.FiniteNumber(towedMadMinSpeed.Read(device)) is double madMin && madMin>=0 &&
+            NativePlayerObservationSource.FiniteNumber(towedMadMaxSpeed.Read(device)) is double madMax && madMax>=madMin)
+        {
+            setting.MinimumDeployKnots=Math.Round((float)madMin*TowedDeploySpeedToKnots);
+            setting.MaximumDeployKnots=Math.Round((float)madMax*TowedDeploySpeedToKnots);
+            return setting;
+        }
         if (deployConditions.Invoke(device,null) is object limits &&
             NativePlayerObservationSource.FiniteNumber(minimumDeploySpeed.Read(limits)) is double minimum && minimum>=0 &&
             NativePlayerObservationSource.FiniteNumber(maximumDeploySpeed.Read(limits)) is double maximum && maximum>=minimum)
@@ -313,7 +356,7 @@ public sealed class NativePlatformControls
                     if (SensorEnableBlockReason(actor,device) is string reason) {blocked??=reason;continue;}
                     enable.Invoke(device,new object[]{false,false});
                 }
-                else disable.Invoke(device,new object[]{false});
+                else DisableSensor(device);
                 applied=true;
             }
         }
@@ -570,7 +613,7 @@ public sealed class NativePlatformControls
                     if (deployWithDepth && searchBelowLayer.Read(device) is object depthProp) boolValue.Write(depthProp,value=="deploy_below_layer");
                     enable.Invoke(device,new object[]{false,false});
                 }
-                else disable.Invoke(device,new object[]{false});
+                else DisableSensor(device);
                 reason="native_setting_order_returned_check_observation";return true;
             }
             reason="unknown_platform_setting";return false;

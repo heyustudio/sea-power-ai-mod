@@ -565,6 +565,59 @@ namespace SeaPowerAi.Experiment.Tests
                     cancelFb.ReasonCode=="native_engagement_cancelled_not_in_firing_arc","recorded native cancellation surfaces exact reason on broker retirement");
                 Check(broker.TryStop(out _) && ship._currentEngageTasks.Count==0,"stop cleans up remaining concurrent engagement");
             }
+            // Destroyed and despawned actors retire active engagements cleanly so PollNative emits actor_destroyed
+            // and TryStop confirms cleanup, while a live actor removed from the side registry still fails closed.
+            {
+                var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+                var alive=new SeaPower.Vessel();var doomed=new SeaPower.Aircraft {_isInFlight=true};var rogue=new SeaPower.Vessel();
+                side._taskforceUnits.Add(alive);side._taskforceUnits.Add(doomed);side._taskforceUnits.Add(rogue);
+                var ammo=new SeaPower.Ammunition();ammo._ap._type=SeaPower.Ammunition.Type.Missile;ammo._ap._targetType=SeaPower.Ammunition.Target.AAW;
+                alive.AmmunitionNameToAmmunitionDictionary.Add("aam",ammo);alive.AmmunitionAmountDictionary.Add("aam",4);
+                doomed.AmmunitionNameToAmmunitionDictionary.Add("aam",ammo);doomed.AmmunitionAmountDictionary.Add("aam",4);
+                rogue.AmmunitionNameToAmmunitionDictionary.Add("aam",ammo);rogue.AmmunitionAmountDictionary.Add("aam",4);
+                var v1=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;v1.AllowExecutionTargetRead=true;v1.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"destroyed-engage",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+                var eng=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source);
+                Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"destroyed-engage platform armed");
+                var broker=new SurfaceCommandBroker(nav,eng);
+                ObservationEnvelope Snap(long wall) {var r=source.Capture(wall).Observation!;nav.ProjectCapabilities(r);eng.ProjectCapabilities(r);broker.Retain(r,wall);return r;}
+                var row=Snap(2000);
+                var doomedObs=row.OwnUnits[1];var rogueObs=row.OwnUnits[2];
+                var cDoomed=SurfaceCommandBrokerChecks.Command(row,"doomed-eng");cDoomed.ActorId=doomedObs.ActorId;cDoomed.Kind=CommandKind.EngageContact;cDoomed.Waypoints=null;cDoomed.NavigationPolicy=NavigationPolicy.Unspecified;cDoomed.TrackId="track-7001";cDoomed.WeaponId=doomedObs.SurfaceWeapons!.Entries[0].WeaponId;cDoomed.Rounds=1;
+                Check(broker.Submit(ContractJson.Encode(cDoomed),2001).Stage==FeedbackStage.Queued && broker.ApplyNext(2002) && broker.TryTakeFeedback(out var adm) && adm!.Stage==FeedbackStage.TaskAdmitted,"doomed aircraft engagement admitted");
+                // Destroy and despawn aircraft (removed from _taskforceUnits as Sea Power does for shot-down aircraft).
+                doomed.IsDestroyed=true;side._taskforceUnits.Remove(doomed);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var deadFb) && deadFb!.Stage==FeedbackStage.Interrupted && deadFb.ReasonCode=="actor_destroyed",
+                    "destroyed and despawned aircraft retires engagement with actor_destroyed");
+                Check(broker.TryStop(out _),"stop confirms cleanup after destroyed aircraft retirement");
+
+                // Now verify a second destroyed+despawned aircraft directly at TryStop (before PollNative ran).
+                var doomed2=new SeaPower.Aircraft {_isInFlight=true};doomed2.AmmunitionNameToAmmunitionDictionary.Add("aam",ammo);doomed2.AmmunitionAmountDictionary.Add("aam",4);side._taskforceUnits.Add(doomed2);
+                var source2=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"destroyed-stop",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav2=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source2,requireExplicitSelection:true);
+                var eng2=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source2);
+                Check(nav2.TrySelectOwnedPlatform(source2.Capture().Observation!,(_,_)=>true),"destroyed-stop platform armed");
+                var broker2=new SurfaceCommandBroker(nav2,eng2);
+                var row2=source2.Capture(3000).Observation!;nav2.ProjectCapabilities(row2);eng2.ProjectCapabilities(row2);broker2.Retain(row2,3000);
+                var doomed2Obs=row2.OwnUnits[2];
+                var cDoomed2=SurfaceCommandBrokerChecks.Command(row2,"doomed2-eng");cDoomed2.ActorId=doomed2Obs.ActorId;cDoomed2.Kind=CommandKind.EngageContact;cDoomed2.Waypoints=null;cDoomed2.NavigationPolicy=NavigationPolicy.Unspecified;cDoomed2.TrackId="track-7001";cDoomed2.WeaponId=doomed2Obs.SurfaceWeapons!.Entries[0].WeaponId;cDoomed2.Rounds=1;
+                Check(broker2.Submit(ContractJson.Encode(cDoomed2),3001).Stage==FeedbackStage.Queued && broker2.ApplyNext(3002) && broker2.TryTakeFeedback(out _),"doomed2 admitted");
+                doomed2.IsDestroyed=true;side._taskforceUnits.Remove(doomed2);
+                Check(broker2.TryStop(out _),"TryStop confirms cleanup for destroyed+despawned actor even before PollNative");
+
+                // Conversely, a live actor removed from _taskforceUnits must still fail closed on TryStop.
+                var source3=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"live-foreign-stop",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav3=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source3,requireExplicitSelection:true);
+                var eng3=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source3);
+                Check(nav3.TrySelectOwnedPlatform(source3.Capture().Observation!,(_,_)=>true),"live-foreign platform armed");
+                var broker3=new SurfaceCommandBroker(nav3,eng3);
+                var row3=source3.Capture(4000).Observation!;nav3.ProjectCapabilities(row3);eng3.ProjectCapabilities(row3);broker3.Retain(row3,4000);
+                var cRogue=SurfaceCommandBrokerChecks.Command(row3,"rogue-eng");cRogue.ActorId=row3.OwnUnits[1].ActorId;cRogue.Kind=CommandKind.EngageContact;cRogue.Waypoints=null;cRogue.NavigationPolicy=NavigationPolicy.Unspecified;cRogue.TrackId="track-7001";cRogue.WeaponId=row3.OwnUnits[1].SurfaceWeapons!.Entries[0].WeaponId;cRogue.Rounds=1;
+                Check(broker3.Submit(ContractJson.Encode(cRogue),4001).Stage==FeedbackStage.Queued && broker3.ApplyNext(4002) && broker3.TryTakeFeedback(out _),"rogue admitted");
+                side._taskforceUnits.Remove(rogue); // Alive actor removed from controlled side!
+                Check(!broker3.TryStop(out var foreignReason) && foreignReason=="actor_or_authority_changed","live actor leaving side registry still fails closed on TryStop");
+            }
         }
     }
 }

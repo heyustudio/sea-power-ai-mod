@@ -14,7 +14,7 @@ npm run dev:game     # launch the private game via Proton
 
 The default root is `~/.local/share/sea-power-commander-dev` (override with `SPAI_DEV_ROOT` outside Steam). Allow roughly 20 GB for a separate, writable game copy. Setup copies the game without production mods, user missions or logs, installs Keel locally in the copy, and stages the current checkout as a local mod. It caches the pinned BepInEx and Windows Node archives; `dev:setup -- --bepinex-zip PATH --node-zip PATH` uses local downloads. Use `--game-dir PATH` for another Steam library; `--steam`, `--runtime`, and `--proton` select non-default Steam/Proton tools. No Steam launch-option change is needed.
 
-**Iteration:** exit the development game and run `npm run dev:deploy` from the worktree under test, then `npm run dev:game`. Deployment replaces only the generated local Commander item. The game copy, loader, `compatdata/` prefix, saves, credentials and recordings persist. When the game baseline changes, create a fresh root rather than mixing game builds. To retire a sandbox, stop its game and host and archive that root; it contains the developer’s data.
+**Iteration:** exit the development game and run `npm run dev:deploy` from the worktree under test, then `npm run dev:game`. Deployment replaces only the generated local Commander item. The game copy, loader, `compatdata/` prefix, saves, credentials and recordings persist. When the Steam game or Keel updates, exit the development game and run `npm run dev:sync` to refresh the stock game copy and Keel in place while preserving sandbox config, user data and local mods, then run `npm run dev:deploy`. To retire a sandbox, stop its game and host and archive that root; it contains the developer’s data.
 
 **Use the in-game menu** to exercise the shipped startup and settings flow. The packaged development host uses the private Proton profile and `http://127.0.0.1:34732/`. Workshop and local builds have **Play** (live map and commander chat), **Commanders**, and **Replays**. Local builds also have **Catalog**; the external development host adds the scenario launcher to **Play**.
 
@@ -51,7 +51,7 @@ Use a scoped [issue](https://github.com/heyustudio/sea-power-ai-mod/issues) for 
 
 ## Staging the Windows Workshop item on Linux
 
-Use the local game references for 0.9.3/build 261116 and the `BepInEx/core` folder from Keel’s clean-install BepInEx 5.4.23.2. Run `npm ci`; download the [official Node 24.22.3 Windows x64 ZIP](https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip) and keep it outside the checkout. The packager verifies its digest and stages a new directory without changing the game:
+Use the local game references for 0.9.3/build 261116 or 0.9.3/build 261216 and the `BepInEx/core` folder from Keel’s clean-install BepInEx 5.4.23.2. Run `npm ci`; download the [official Node 24.22.3 Windows x64 ZIP](https://nodejs.org/dist/v24.22.3/node-v24.22.3-win-x64.zip) and keep it outside the checkout. The packager verifies its digest and stages a new directory without changing the game:
 
 ```sh
 python3 workshop/package.py --game-dir "$SEA_POWER_GAME_DIR" --bepinex-dir "$BEPINEX_CORE" \

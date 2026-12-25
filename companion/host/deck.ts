@@ -12,8 +12,8 @@ export const flightDeckToolArgs=obj({...unitArgs,action:union([
   obj({op:lit('authorize_launch'),launch_id:reportedId('Exact ready launch_id from flight_deck.pending_groups.')}),
   obj({op:lit('cancel_launch',{description:'Cancel aircraft still waiting to spawn using an exact launch_id from flight_deck.owned_pending.'}),
     launch_id:reportedId('Exact cancellable launch_id from flight_deck.owned_pending.')}),
-  obj({op:lit('force_recover',{description:'Force Recover one eligible grounded aircraft blocking the deck.'}),
-    aircraft_actor_id:reportedId('One grounded aircraft ID from flight_deck.force_recoverable_aircraft.')}),
+  obj({op:lit('force_recover',{description:'Abort and Force Recover a grounded launch aircraft back into standby. Use only when a grounded aircraft stays stuck and blocks the deck across checks, not during normal taxi.'}),
+    aircraft_actor_id:reportedId('Grounded aircraft ID from flight_deck.force_recoverable_aircraft (Sea Power lists every taxiing launch aircraft as eligible until takeoff roll).')}),
 ])});
 export function validateFlightDeckInput(_a:Static<typeof flightDeckToolArgs>){}
 export function checkStandbySelection(unit:Row,aircraftId:string,loadoutId:string,count:number){

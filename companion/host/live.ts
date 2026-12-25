@@ -35,8 +35,10 @@ import {briefingTextBody,snapshotBriefing,snapshotObjectives,snapshotReports} fr
 export const gamePath=()=>resolve(process.env.SEA_POWER_GAME_DIR||join(developmentRoot(),'Sea Power'));
 export type LiveState={phase:'waiting'|'menu'|'selected'|'briefing'|'live'|'paused'|'disconnected';title:string;description:string;briefing:string;side?:string;session?:string;error?:string;capturedAt?:number;commandRateLimit?:number;bridgeDetected?:boolean;reconnect?:'available'|'connecting';scenarioToken?:string;scenarioStage?:string};
 export const stockHash='5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44';
+export const betaStockHash='adc9a5677d2b3cda087e66e38050e65daed14445d2b37b533f5f9937e90f8a74';
+export const supportedStockHashes=new Set([stockHash,betaStockHash]);
 // Keep in sync with SeaPowerAi.PlayerBridge/SurfaceBridgePlugin.cs.
-export const bridgeRevision='companion-53';
+export const bridgeRevision='companion-54';
 
 const diskReplaySettingIds=new Set(['emcon','snorkel','radar-air-search','radar-surface-search','sensor-group-other-radar','sensor-group-active-sonar','weapons']);
 const isDiskTowedSetting=(s:Row)=>/^(?:sensor-(?:tow-)?|decoy-tow-)\d+$/.test(String(s.setting_id??''))&&
@@ -1059,7 +1061,7 @@ export class LiveSession extends EventEmitter{
       return;
     }
     if(kind===7){const finish=typeof row.request_id==='string'?this.referencePending.get(row.request_id):undefined;if(finish){const {request_id,...card}=row;finish(card);}return;}
-    if(kind===1){if(row.game_assembly_sha256!==stockHash||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
+    if(kind===1){if(!supportedStockHashes.has(row.game_assembly_sha256)||row.role!==(this.opposing?2:1)||!row.controlled_side_id)throw Error('unexpected game profile');
       const rate=Number(row.native_settings?.find((s:Row)=>s.code==='command_max_simulation_rate'&&s.known===true)?.value);
       if(!Number.isSafeInteger(rate)||rate<1)throw Error('invalid bridge command rate');
       this.referenceCache.clear();this.referenceInFlight.clear();

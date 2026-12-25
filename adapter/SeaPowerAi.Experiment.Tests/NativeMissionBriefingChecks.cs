@@ -207,21 +207,51 @@ namespace SeaPowerAi.Experiment.Tests
             Check(Array.Exists(oppAnns.Entries,e=>e.Source=="patrol_zone" && e.Label=="Red CAP"),"opposing side sees its own patrol zone");
             Check(!Array.Exists(oppAnns.Entries,e=>e.Source=="map_point"),"opposing side does not read player OnMapPoints");
 
-            // Opposing-side mission areas strictly honor AreaDisplaySide.
+            // Opposing-side mission areas strictly honor AreaDisplaySide, including runtime unkeyed conditions
+            // (SceneCreator.ReadCondition does not populate Condition._key during gameplay) and nested conditions.
             manager.OnMapAreas.Clear();
             var trigBoth=new SeaPower.Trigger();trigBoth.Conditions.Add(new SeaPower.Condition {_key="C1",_conditionAreaDisplaySide="Both"});
             var trigBlue=new SeaPower.Trigger();trigBlue.Conditions.Add(new SeaPower.Condition {_key="C2",_conditionAreaDisplaySide="Blue"});
             var trigRed=new SeaPower.Trigger();trigRed.Conditions.Add(new SeaPower.Condition {_key="C3",_conditionAreaDisplaySide="Red"});
+            var trigRuntime=new SeaPower.Trigger();
+            trigRuntime.Conditions.Add(new SeaPower.Condition {
+                _key="",_conditionAreaDisplaySide="Both",_conditionAreaLabel="Sirte SAM Battery",
+                _conditionAreaRadius=110.23798f,_conditionPosition=(true,new SeaPower.GeoPosition(31.1559,16.8558))});
+            var nestedParent=new SeaPower.Condition {_key=""};
+            nestedParent.Conditions.Add(new SeaPower.Condition {
+                _key="",_conditionAreaDisplaySide="Red",_conditionAreaLabel="Nested Red Area",
+                _conditionAreaRadius=27.559496f,_conditionPosition=(true,new SeaPower.GeoPosition(32.5,17.5))});
+            nestedParent.Conditions.Add(new SeaPower.Condition {
+                _key="",_conditionAreaDisplaySide="Blue",_conditionAreaLabel="Nested Blue Area",
+                _conditionAreaRadius=27.559496f,_conditionPosition=(true,new SeaPower.GeoPosition(32.6,17.6))});
+            trigRuntime.Conditions.Add(nestedParent);
+            var trigConflict=new SeaPower.Trigger();
+            trigConflict.Conditions.Add(new SeaPower.Condition {
+                _key="",_conditionAreaDisplaySide="Both",_conditionAreaLabel="Ambiguous",
+                _conditionAreaRadius=27.559496f,_conditionPosition=(true,new SeaPower.GeoPosition(34,19))});
+            trigConflict.Conditions.Add(new SeaPower.Condition {
+                _key="",_conditionAreaDisplaySide="Blue",_conditionAreaLabel="Ambiguous",
+                _conditionAreaRadius=27.559496f,_conditionPosition=(true,new SeaPower.GeoPosition(34,19))});
+
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Shared Zone",Position=new SeaPower.GeoPosition(30,40),Radius=27.559496f,_key="C1",OpposingTrigger=trigBoth});
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Player Only",Position=new SeaPower.GeoPosition(31,41),Radius=27.559496f,_key="C2",OpposingTrigger=trigBlue});
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Red Objective",Position=new SeaPower.GeoPosition(32,42),Radius=55.118992f,_key="C3",OpposingTrigger=trigRed});
             manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Unkeyed Area",Position=new SeaPower.GeoPosition(33,43),Radius=27.559496f,_key="",OpposingTrigger=trigBoth});
-            var oppAreas=new NativeMissionAreasReader(Assembly.GetExecutingAssembly(),includeRadius:true,opposing:true).Capture();
-            Check(oppAreas.Known && oppAreas.Entries.Length==2 &&
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Sirte SAM Battery",Position=new SeaPower.GeoPosition(31.1559,16.8558),Radius=110.23798f,_key="",OpposingTrigger=trigRuntime});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Nested Red Area",Position=new SeaPower.GeoPosition(32.5,17.5),Radius=27.559496f,_key="",OpposingTrigger=trigRuntime});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Nested Blue Area",Position=new SeaPower.GeoPosition(32.6,17.6),Radius=27.559496f,_key="",OpposingTrigger=trigRuntime});
+            manager.OnMapAreas.Add(new SeapowerUI.OnMapAreaViewModel {Label="Ambiguous",Position=new SeaPower.GeoPosition(34,19),Radius=27.559496f,_key="",OpposingTrigger=trigConflict});
+            var oppAreas=new NativeMissionAreasReader(Assembly.GetExecutingAssembly(),includeRadius:true,opposing:true,strictBindings:true).Capture();
+            Check(oppAreas.Known && oppAreas.Entries.Length==4 &&
                 Array.Exists(oppAreas.Entries,e=>e.Label=="Shared Zone") &&
                 Array.Exists(oppAreas.Entries,e=>e.Label=="Red Objective") &&
+                Array.Exists(oppAreas.Entries,e=>e.Label=="Sirte SAM Battery") &&
+                Array.Exists(oppAreas.Entries,e=>e.Label=="Nested Red Area") &&
                 !Array.Exists(oppAreas.Entries,e=>e.Label=="Player Only") &&
-                !Array.Exists(oppAreas.Entries,e=>e.Label=="Unkeyed Area"),"opposing mission areas include Both and Red while failing closed on Blue and unkeyed areas");
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Nested Blue Area") &&
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Ambiguous") &&
+                !Array.Exists(oppAreas.Entries,e=>e.Label=="Unkeyed Area"),
+                "opposing mission areas include keyed and runtime unkeyed Both/Red areas while failing closed on Blue, unmatched, and conflicting areas");
 
             manager.OnMapPoints.Clear();manager.OnMapAreas.Clear();ini.Values.Clear();
         }
@@ -304,6 +334,11 @@ namespace SeaPower
     {
         public string _key="";
         public string _conditionAreaDisplaySide="";
+        public (bool,GeoPosition) _conditionPosition;
+        public object? _conditionPositionAnchorObject;
+        public float _conditionAreaRadius;
+        public string _conditionAreaLabel="";
+        public System.Collections.ArrayList Conditions {get;}=new System.Collections.ArrayList();
     }
     public sealed class Trigger
     {

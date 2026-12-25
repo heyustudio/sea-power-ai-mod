@@ -46,6 +46,19 @@ internal static class OpponentNativeAiBoundaryChecks
         var avoiding=new StubVessel(new VesselStates.AvoidingCollision());
         var wreck=new StubSubmarine(new SubmarineStates.TorpedoEvasion()) { IsDestroyed=true };
 
+        var aiCapUid=Guid.NewGuid();
+        var commanderUid=Guid.NewGuid();
+        var scriptedUid=Guid.NewGuid();
+        var savedUid=Guid.NewGuid();
+        var heldUid=Guid.NewGuid();
+        var airbase=new StubAirbase();
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=aiCapUid,launchAllowed=true,_ltp=new StubLaunchParams {_missionType=StubMissionType.CAP}});
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=commanderUid,launchAllowed=true,_ltp=new StubLaunchParams {_missionType=StubMissionType.None}});
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=scriptedUid,launchAllowed=true,_ltp=new StubLaunchParams {_missionType=StubMissionType.CAP,_fromScript=true}});
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=savedUid,launchAllowed=true,_ltp=new StubLaunchParams {_missionType=StubMissionType.CAP,_fromSave=true}});
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=heldUid,launchAllowed=false,_ltp=new StubLaunchParams {_missionType=StubMissionType.CAP}});
+        airbase._obp._flightDeck.FlightDeckTasks.Add(new PendingLaunchTask {_uid=Guid.NewGuid(),launchAllowed=true,_isCancelled=true,_ltp=new StubLaunchParams {_missionType=StubMissionType.CAP}});
+
         enemy._isOnAlert=true;
         var formation=new StubFormation { _isOnAlert=true };
         enemy.Formations.Add(formation);
@@ -54,6 +67,7 @@ internal static class OpponentNativeAiBoundaryChecks
         enemy._taskforceUnits.Add(baffleVessel);
         enemy._taskforceUnits.Add(avoiding);
         enemy._taskforceUnits.Add(wreck);
+        enemy._taskforceUnits.Add(airbase);
 
         // Mid-game enable: false -> true runs takeover sweep once.
         int enableCount=0,disableCount=0,swept=0;
@@ -74,6 +88,8 @@ internal static class OpponentNativeAiBoundaryChecks
             "stale autonomous contact-prosecution targets cleared");
         Check(sub._ai._autoSelectedMissileTargets.Count==0 && sub._ai._defensiveMissileTargets.Count==0 && sub._ai._taskforceCuedMissileTargets.Count==0,
             "stale auto-selected missile target lists cleared");
+        Check(airbase._obp._flightDeck.Aborted.Count==1 && airbase._obp._flightDeck.Aborted[0]==aiCapUid,
+            "takeover sweep aborts pre-takeover native-AI pending launch while preserving manual, scripted, saved, and held tasks");
 
         // Idempotent enable does not re-sweep.
         Check(!boundary.Sync(true,onEnable:()=>enableCount++),"repeated true->true must be a no-op");
@@ -208,6 +224,22 @@ internal static class OpponentNativeAiBoundaryChecks
         public Func<bool> Condition {get;}
         public StubTransition(object to,Func<bool> condition){To=to;Condition=condition;}
     }
+
+    private enum StubMissionType { None=0, CAP=1 }
+    private sealed class StubLaunchParams { public StubMissionType _missionType; public bool _fromScript,_fromSave; }
+    private sealed class PendingLaunchTask { public Guid _uid; public bool launchAllowed,_isCancelled; public StubLaunchParams? _ltp; }
+    private sealed class StubFlightDeck
+    {
+        public List<object> FlightDeckTasks {get;}=new();
+        public List<Guid> Aborted {get;}=new();
+        public void abortLaunchTask(Guid uid,bool delayed)
+        {
+            Aborted.Add(uid);
+            FlightDeckTasks.RemoveAll(t=>t is PendingLaunchTask p && p._uid==uid);
+        }
+    }
+    private sealed class StubAirbaseParams { public StubFlightDeck _flightDeck=new(); }
+    private sealed class StubAirbase { public bool IsDestroyed {get;set;} public StubAirbaseParams _obp=new(); }
 }
 }
 

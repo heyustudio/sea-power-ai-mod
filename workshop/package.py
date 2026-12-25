@@ -22,8 +22,11 @@ def stage(output, node_zip, game_dir, bepinex_dir, *, development=False, include
     if game_dir:
         game = json.loads((ROOT / 'docs/native_actions.json').read_text())['game']
         assembly = game_dir / 'Sea Power_Data/Managed' / game['assembly']
-        if hashlib.sha256(assembly.read_bytes()).hexdigest() != game['sha256']:
-            raise SystemExit(f'Expected Sea Power {game["version"]} / build {game["build"]}.')
+        supported = game.get('supported_builds') or [game]
+        digest = hashlib.sha256(assembly.read_bytes()).hexdigest()
+        if not any(entry['sha256'] == digest for entry in supported):
+            expected = ', '.join(f'{entry["version"]}/build {entry["build"]}' for entry in supported)
+            raise SystemExit(f'Expected Sea Power {expected}.')
         subprocess.run(['dotnet', 'build', 'adapter/SeaPowerAi.PlayerBridge/SeaPowerAi.PlayerBridge.csproj',
                         '-c', 'Release', f'-p:GameDir={game_dir}', f'-p:BepInExDir={bepinex_dir}'], cwd=ROOT, check=True)
     npm = shutil.which('npm.cmd') or shutil.which('npm')

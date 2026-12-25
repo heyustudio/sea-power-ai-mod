@@ -45,7 +45,27 @@ public sealed class NativePlayerObservationSource
 {
     public const string SupportedAssemblySha256 = "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44";
     public const string SupportedModuleVersionId = "f8b0a944-adb6-4c08-bf6c-352196ebb729";
+    public const string SupportedBetaAssemblySha256 = "adc9a5677d2b3cda087e66e38050e65daed14445d2b37b533f5f9937e90f8a74";
+    public const string SupportedBetaModuleVersionId = "7da4c45c-2757-44ce-89cf-877006fe8545";
+    public static readonly (string Version,int Build,string Sha256,string Mvid)[] SupportedBuilds = {
+        ("0.9.3",261116,SupportedAssemblySha256,SupportedModuleVersionId),
+        ("0.9.3",261216,SupportedBetaAssemblySha256,SupportedBetaModuleVersionId),
+    };
+    public static bool IsSupportedAssembly(string sha256,string mvid)
+    {
+        foreach (var build in SupportedBuilds)
+            if (build.Sha256==sha256 && build.Mvid==mvid) return true;
+        return false;
+    }
+    public static string? SupportedAssemblySha256ForModule(Assembly game)
+    {
+        string mvid=game.ManifestModule.ModuleVersionId.ToString("D");
+        foreach (var build in SupportedBuilds)
+            if (build.Mvid==mvid) return build.Sha256;
+        return null;
+    }
     private readonly string session;
+    private readonly string assemblySha256;
     private readonly string profileNamespace;
     private readonly bool allowSurfaceCommands;
     private readonly CompanionMatchIdentity? companionIdentity;
@@ -62,7 +82,8 @@ public sealed class NativePlayerObservationSource
     private readonly Member? opponent, actorTaskforce;
     private readonly Member isOwn, ownPosition, speed, latitude, longitude;
     private readonly Member trackTable, trackSide, self, reactive, trackId, estimate, tuplePoint, bearingFan;
-    private readonly Member subAi, aircraftAi, experimentalAir, advancedEvasion;
+    private readonly Member subAi, aircraftAi, experimentalAir;
+    private readonly Member? advancedEvasion;
     private readonly MethodInfo paused, visible;
     private readonly MethodInfo reportedRelationship;
     private readonly Member sessionTime,detectedEpoch,hasDetectedEpoch;
@@ -123,9 +144,10 @@ public sealed class NativePlayerObservationSource
 
     // Resolve the native read allowlist once. The plot readers use reported data only.
     // The optional loss tracker can read the stock Destroyed flag of already admitted units.
-    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10,bool opposing=false)
+    public NativePlayerObservationSource(Assembly game, string sessionId,bool allowSurfaceCommands=false,bool capturePlayerObjectives=false,bool captureMissionBriefing=false,string? surfaceEngagementMode=null,bool enableRadioIdentification=false,CompanionMatchIdentity? companionIdentity=null,int maximumCommandRate=10,bool opposing=false,string? gameAssemblySha256=null)
     {
         session=sessionId;
+        assemblySha256=gameAssemblySha256 ?? SupportedAssemblySha256ForModule(game) ?? SupportedAssemblySha256;
         this.companionIdentity=companionIdentity;
         this.maximumCommandRate=maximumCommandRate;
         if (companionIdentity!=null) clockReader=new NativeMissionClockReader(game);
@@ -160,7 +182,7 @@ public sealed class NativePlayerObservationSource
         tuplePoint=Bind(tuple,"Item1");
         if (tuplePoint.ValueType!=geo || ownPosition.ValueType!=geo) throw new InvalidOperationException("unsupported_position_shape");
         subAi=Bind(Type(game,"DM"),"_subAIAppliesToPlayer");aircraftAi=Bind(Type(game,"DM_TestTools"),"_aircraftAIWorksForPlayer");
-        experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=Bind(globals,"useAdvancedEvasion");
+        experimentalAir=Bind(globals,"useExperimentalAircraftAI");advancedEvasion=TryBind(globals,"useAdvancedEvasion");
         vessel=Type(game,"Vessel");submarine=Type(game,"Submarine");aircraft=Type(game,"Aircraft");helicopter=Type(game,"Helicopter");landUnit=Type(game,"LandUnit");
         classifications=new PlayerPlotClassificationReader(game);
         signals=new PlayerPlotSignalReader(game);
@@ -213,6 +235,12 @@ public sealed class NativePlayerObservationSource
             if (property!=null && property.GetIndexParameters().Length==0 && property.GetGetMethod(true)!=null) return new Member(property);
         }
         throw new MissingMemberException(type.FullName,name);
+    }
+
+    internal static Member? TryBind(Type type, string name)
+    {
+        try {return Bind(type,name);}
+        catch (MissingMemberException) {return null;}
     }
 
     // Only these locally defined codes may cross the capture diagnostic boundary.
@@ -426,28 +454,42 @@ public sealed class NativePlayerObservationSource
         double result=Convert.ToDouble(value,CultureInfo.InvariantCulture);
         return double.IsNaN(result) || double.IsInfinity(result) ? (double?)null : result;
     }
-    internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
+    internal enum CleanupAuthorityState { Invalid, OwnedInRegistry, MissingFromRegistry }
+
+    internal bool IsSameSideAndScene(ActorCleanupAuthority authority)
     {
         AssertThread();
         object? current=CurrentTaskforce();
         // Observation faults may invalidate handles while accepted native work still exists.
         // Only this pre-retained exact resource can be cleaned up, and only while fresh native
         // player/side/registry authority still agrees. No stale commander admission is restored.
-        if (!ReferenceEquals(current,authority.Side) || !SceneReady(current) ||
-            Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)!=authority.SideValue || (bool)reactiveBool.Read(enemyControl.Read())!) return false;
-        var registry=(IList)units.Read(current)!;
-        foreach (object? candidate in registry)
-            if (ReferenceEquals(candidate,authority.Actor)) return BelongsTo(authority.Actor,authority.Side);
-        return false;
+        return ReferenceEquals(current,authority.Side) && SceneReady(current) &&
+            Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==authority.SideValue && !(bool)reactiveBool.Read(enemyControl.Read())!;
     }
+    internal CleanupAuthorityState InspectCleanupAuthority(ActorCleanupAuthority authority)
+    {
+        if (!IsSameSideAndScene(authority)) return CleanupAuthorityState.Invalid;
+        var registry=(IList)units.Read(authority.Side)!;
+        for (int i=0;i<registry.Count;i++)
+            if (ReferenceEquals(registry[i],authority.Actor))
+                return BelongsTo(authority.Actor,authority.Side) ? CleanupAuthorityState.OwnedInRegistry : CleanupAuthorityState.Invalid;
+        return CleanupAuthorityState.MissingFromRegistry;
+    }
+    internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)=>InspectCleanupAuthority(authority)==CleanupAuthorityState.OwnedInRegistry;
+    internal bool CanCleanUpDestroyedActor(ActorCleanupAuthority authority)=>InspectCleanupAuthority(authority)!=CleanupAuthorityState.Invalid;
     internal bool TryReadOwnedClock(ActorCleanupAuthority authority,out double simulation)
     {
         simulation=0;if (authority.Scene!=generation || !CanCleanUpOwnedActor(authority)) return false;
         simulation=Number(sim.Read());return simulation>=0;
     }
+    internal bool TryReadDestroyedActorClock(ActorCleanupAuthority authority,out double simulation)
+    {
+        simulation=0;if (authority.Scene!=generation || !CanCleanUpDestroyedActor(authority)) return false;
+        simulation=Number(sim.Read());return simulation>=0;
+    }
 
     private int BehaviorSettingsMask()=>((bool)subAi.Read()! ? 1 : 0)|((bool)aircraftAi.Read()! ? 2 : 0)|
-        ((bool)experimentalAir.Read()! ? 4 : 0)|((bool)advancedEvasion.Read()! ? 8 : 0);
+        ((bool)experimentalAir.Read()! ? 4 : 0)|((advancedEvasion==null || (bool)advancedEvasion.Read()!) ? 8 : 0);
 
     internal bool CheckCommandBoundary(CommandEnvelope command,out double simulation,out string reason)
     {
@@ -543,7 +585,7 @@ public sealed class NativePlayerObservationSource
         {
             settingsMask=mask;profileRevision=checked(profileRevision+1);
             profile=new ExecutionProfileDeclaration {SchemaVersion=ProtocolVersion.CandidateV1,ProfileId=profileNamespace+"-"+profileRevision.ToString(CultureInfo.InvariantCulture),
-                GameAssemblySha256=SupportedAssemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
+                GameAssemblySha256=assemblySha256,ControlledSideId="side-"+sideValue.ToString(CultureInfo.InvariantCulture),
                 Role=IsOpposing ? ControlRole.Adversary : ControlRole.PlayerBenchmark,Scope=ExecutionScope.ControlledUnits,
                 NativeSettings=new[] {Setting("sub_ai_gate",(mask&1)!=0),Setting("aircraft_ai_player",(mask&2)!=0),
                     Setting("experimental_aircraft_ai",(mask&4)!=0),Setting("advanced_evasion",(mask&8)!=0),

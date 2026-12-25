@@ -150,7 +150,12 @@ internal sealed class CinemaCameraInput
         hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(MapUnitViewModel),"Selected"),prefix:Patch(nameof(BeforeUnitSelection)));
         hooks.Patch(AccessTools.DeclaredPropertySetter(typeof(MapFormationViewModel),"Selected"),prefix:Patch(nameof(BeforeFormationSelection)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(EngagementTrackViewModel),"SelectTrack"),prefix:Patch(nameof(BeforePlayerSelection)));
-        hooks.Patch(AccessTools.DeclaredMethod(AccessTools.Inner(typeof(MainGameViewModel),"<>c"),"<OnStart>b__246_1"),transpiler:Patch(nameof(SelectFromInput)));
+        const BindingFlags declaredAny=BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Static|BindingFlags.Public|BindingFlags.NonPublic;
+        var onStartSwitch=AccessTools.Inner(typeof(MainGameViewModel),"<>c") is Type mgc
+            ? (mgc.GetMethod("<OnStart>b__246_1",declaredAny,null,new[]{typeof(object)},null)
+                ?? mgc.GetMethod("<OnStart>b__247_1",declaredAny,null,new[]{typeof(object)},null))
+            : null;
+        hooks.Patch(onStartSwitch ?? throw new MissingMethodException("SeapowerUI.ViewModels.MainGameViewModel+<>c","<OnStart>b__246_1|<OnStart>b__247_1"),transpiler:Patch(nameof(SelectFromInput)));
         hooks.Patch(AccessTools.DeclaredMethod(typeof(InputHandler),"handleMouseInputs"),transpiler:Patch(nameof(SelectFromInput)));
 
         // These stock actions also read the camera directly. Route those reads to the
