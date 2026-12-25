@@ -69,10 +69,11 @@ public sealed class NativeSurfaceEngagement
     private long cacheScene,nextWeapon;private int issued,nextTask;
     private sealed class Owned
     {
-        public string Id="",ActorId="";public long Scene;public object Actor=null!,Task=null!;
+        public string Id="",ActorId="",AmmunitionCode="";public long Scene;public object Actor=null!,Task=null!;
         public NativePlayerObservationSource.ActorCleanupAuthority Authority=null!;
         public bool ReleaseAttempted;public int RequestedRounds;
         public bool IsGun;public double? GunDeadline;public bool GunExecutionObserved;
+        public bool ExecutionObserved;
     }
     public NativeSurfaceEngagement(Assembly game,NativePlayerObservationSource source,bool observeNativeEngagements=false)
     {
@@ -141,10 +142,14 @@ public sealed class NativeSurfaceEngagement
                 var chaffRoundReadyMethod=chaff.GetMethod("RoundReady",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType},null);
                 if (chaffRoundReadyMethod!=null)
                 {
-                    var pMount=Expression.Parameter(typeof(object),"m");
-                    var pRound=Expression.Parameter(typeof(object),"r");
-                    chaffRoundReady=Expression.Lambda<Func<object,object,bool>>(
-                        Expression.Call(Expression.Convert(pMount,chaff),chaffRoundReadyMethod,Expression.Convert(pRound,roundType)),pMount,pRound).Compile();
+                    if (chaffRoundReadyMethod.IsPublic)
+                    {
+                        var pMount=Expression.Parameter(typeof(object),"m");
+                        var pRound=Expression.Parameter(typeof(object),"r");
+                        chaffRoundReady=Expression.Lambda<Func<object,object,bool>>(
+                            Expression.Call(Expression.Convert(pMount,chaff),chaffRoundReadyMethod,Expression.Convert(pRound,roundType)),pMount,pRound).Compile();
+                    }
+                    else chaffRoundReady=(mount,round)=>chaffRoundReadyMethod.Invoke(mount,new[]{round}) is true;
                 }
                 chaffLaunchRound=chaff.GetMethod("LaunchRound",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType,typeof(string)},null);
             }
@@ -307,9 +312,10 @@ public sealed class NativeSurfaceEngagement
     }
     private bool Present(Owned item)=>FindRequest(item)!=null;
 
+    private bool IsExecuting(Owned item)=>(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
     private void StopGunMounts(Owned item)
     {
-        if (!(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!) return;
+        if (!IsExecuting(item)) return;
         object? parametersValue=actorParameters!.Read(item.Actor);
         if (parametersValue==null || !(gunMounts!.Read(parametersValue) is IList mounts) || mounts.Count>MaximumGunMounts)
             throw new InvalidOperationException("owned_gun_mounts_unavailable");
@@ -433,7 +439,7 @@ public sealed class NativeSurfaceEngagement
             object local=toLocal.Invoke(null,new[] {point,center.Read()})!;
              task=makeTask.Invoke(new object[] {ammunitionCode,local,authority.Actor,taskRounds,1000,false,false});
         }
-        var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=taskRounds,IsGun=gun,GunDeadline=gunDeadline};
+        var resource=new Owned {Id="engagement-"+(++nextTask).ToString(CultureInfo.InvariantCulture),ActorId=actorId,AmmunitionCode=ammunitionCode,Scene=scene,Actor=authority.Actor,Authority=authority,Task=task,RequestedRounds=taskRounds,IsGun=gun,GunDeadline=gunDeadline};
         if (!owned.TryGetValue(actorId,out var list)) {list=new List<Owned>();owned[actorId]=list;}
         list.Add(resource);CountRequest(actorId);taskId=resource.Id;
         try {add.Invoke(resource.Actor,new[] {task});}
@@ -486,7 +492,7 @@ public sealed class NativeSurfaceEngagement
         {
             // The queue may retire before the mount stops. Keep the owned resource until
             // the mount ends (or the legacy salvo window expires); a queue counter is not a shell count.
-            bool executing=(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
+            bool executing=IsExecuting(item);
             item.GunExecutionObserved|=executing;
             result.RequestPresent|=executing;
             result.CanRelease=!item.ReleaseAttempted;
@@ -498,13 +504,27 @@ public sealed class NativeSurfaceEngagement
             return result;
         }
         int remaining=(int)shots.Read(item.Task)!;result.RoundsRemaining=remaining>=0 && remaining<=item.RequestedRounds ? remaining : (int?)null;
-        // The native final-round path removes the scheduler entry without zeroing its
-        // salvo counter. Confirm handoff using the retained request's immutable native UID
-        // and the game's own executing-system lookup; absence alone is never acceptance.
-        if (!result.RequestPresent) result.NativeExecutionAccepted=(bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!;
-        string? cancelled=!result.RequestPresent && !result.NativeExecutionAccepted && cancelledReasons.TryGetValue(item.Task,out var cancelCode) ? cancelCode : null;
-        result.ReasonCode=result.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" : result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" : result.RequestPresent ?
-            IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch" : cancelled ?? "native_point_request_absent_not_launch_proof";
+        bool executingNow=IsExecuting(item);
+        if (executingNow || (result.RoundsRemaining is int left && left<item.RequestedRounds)) item.ExecutionObserved=true;
+        if (!result.RequestPresent)
+        {
+            string? cancelled=cancelledReasons.TryGetValue(item.Task,out var cancelCode) ? cancelCode : null;
+            bool ammoEmpty=item.AmmunitionCode.Length>0 && amount(item.Actor,item.AmmunitionCode)<=0;
+            if (cancelled=="native_engagement_cancelled_no_launcher" && ammoEmpty) cancelled="native_engagement_cancelled_launchers_empty";
+            // The native final-round path removes the scheduler entry without zeroing its salvo counter.
+            // Latching exact-UID mount execution or round decrements preserves handoff when the mount
+            // finishes launching between polls or empties the final launcher.
+            bool emptyAfterHandoff=cancelled=="native_engagement_cancelled_launchers_empty" && item.ExecutionObserved && ammoEmpty;
+            result.NativeExecutionAccepted=executingNow || (item.ExecutionObserved && (cancelled==null || emptyAfterHandoff));
+            if (result.NativeExecutionAccepted) cancelled=null;
+            result.ReasonCode=result.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" : result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" :
+                cancelled ?? "native_point_request_absent_not_launch_proof";
+        }
+        else
+        {
+            result.ReasonCode=result.SalvoProcessed ? "native_salvo_processed_not_launch_proof" :
+                IsGuided ? "native_contact_request_pending_not_launch" : "native_point_request_pending_not_launch";
+        }
         return result;
     }
     public SurfaceEngagementStatus Inspect(string actorId)=>FindOwned(actorId) is { } item ? InspectItem(item) : new SurfaceEngagementStatus();
@@ -626,7 +646,7 @@ public sealed class NativeSurfaceEngagement
                 var request=FindRequest(item);
                 if (request!=null) remove.Invoke(item.Actor,new[] {request});
                 StopGunMounts(item);
-                if (Present(item) || (bool)anyExecuting.Invoke(item.Actor,new[] {requestUid.Read(item.Task)})!)
+                if (Present(item) || IsExecuting(item))
                     {reason="native_engagement_cleanup_unconfirmed";return false;}
                 RemoveOwned(actorId,item);reason="exact_native_gun_request_ended";return true;
             }

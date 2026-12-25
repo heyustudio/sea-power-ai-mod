@@ -39,7 +39,7 @@ test('Theater authorizes one exact ready group; a later takeoff names the deck a
     }));
     const done=new Promise<void>(ok=>{function finished(l:ChatLine){if(l.thread==='Theater'&&l.event==='agent_reply'){live.off('chat',finished);ok();}}live.on('chat',finished);});
     theater=await openTheater(live,dir,models,defaults,live.state.session!);await theater.send('Authorize the held group when ready.','deck-fixture');
-    const cmd=await bridge.command();assert.equal(refused.length,3);assert.match(refused[0],/Unit not currently owned/);assert.match(refused[1],/Unknown launch_id/);assert.match(refused[2],/not ready/);
+    const cmd=await bridge.command();assert.equal(refused.length,3);assert.match(refused[0],/not on the current plot/);assert.match(refused[1],/Unknown launch_id/);assert.match(refused[2],/not ready/);
     assert.equal(cmd.source_snapshot_sequence,3);assert.equal(cmd.actor_id,deck);assert.equal(cmd.kind,7);assert.equal(cmd.setting_id,'launch-prepared-aircraft');assert.equal(cmd.setting_value,id);
     for(const key of ['aircraft_id','aircraft_count','loadout_id','target_task_id'])assert.equal(cmd[key],undefined);
     await bridge.receipt({session_id:link,scene_generation:1,actor_id:deck,command_id:cmd.command_id,simulation_s:3,stage:8,reason_code:'native_prepared_launch_authorized_not_airborne'});await done;

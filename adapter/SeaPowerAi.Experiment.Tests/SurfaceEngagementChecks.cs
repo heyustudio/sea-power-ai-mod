@@ -618,6 +618,77 @@ namespace SeaPowerAi.Experiment.Tests
                 side._taskforceUnits.Remove(rogue); // Alive actor removed from controlled side!
                 Check(!broker3.TryStop(out var foreignReason) && foreignReason=="actor_or_authority_changed","live actor leaving side registry still fails closed on TryStop");
             }
+            // Post-salvo handoff latching and empty-launcher cancellation handling:
+            // (1) multi-round salvo whose mount finishes firing between polls stays Completed (handed off),
+            // (2) Weapon_NoLauncherAvailable when launchers hit 0 rounds after observed execution stays Completed,
+            // (3) Weapon_NoLauncherAvailable when launchers hit 0 rounds with zero execution maps to launchers_empty,
+            // (4) genuine mid-salvo cancellation while ammo remains stays Interrupted with exact reason.
+            {
+                var side=PlayerObservationChecks.World();side._taskforceUnits.Clear();
+                var ship=new SeaPower.Vessel();side._taskforceUnits.Add(ship);
+                var asm=new SeaPower.Ammunition();asm._ap._type=SeaPower.Ammunition.Type.Missile;asm._ap._targetType=SeaPower.Ammunition.Target.ASuW;
+                ship.AmmunitionNameToAmmunitionDictionary.Add("ssn9",asm);ship.AmmunitionAmountDictionary.Add("ssn9",6);
+                var v1=(SeaPower.Vehicle)side.PlottingTable.Vehicles[0]!;v1.AllowExecutionTargetRead=true;v1.ExecutionTarget=new SeaPower.Vessel {Owned=false};
+                var source=new NativePlayerObservationSource(Assembly.GetExecutingAssembly(),"salvo-handoff",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode);
+                var nav=new NativeSurfaceNavigation(Assembly.GetExecutingAssembly(),source,requireExplicitSelection:true);
+                var eng=new NativeSurfaceEngagement(Assembly.GetExecutingAssembly(),source);
+                Check(nav.TrySelectOwnedPlatform(source.Capture().Observation!,(_,_)=>true),"salvo-handoff platform armed");
+                var broker=new SurfaceCommandBroker(nav,eng);
+                ObservationEnvelope Snap(long wall) {var r=source.Capture(wall).Observation!;nav.ProjectCapabilities(r);eng.ProjectCapabilities(r);broker.Retain(r,wall);return r;}
+
+                // Case 1: mount executes and finishes before the final poll (no cancellation).
+                var row=Snap(5000);
+                var weaponId=row.OwnUnits[0].SurfaceWeapons!.Entries[0].WeaponId;
+                var c1=SurfaceCommandBrokerChecks.Command(row,"salvo-between-polls");c1.Kind=CommandKind.EngageContact;c1.Waypoints=null;c1.NavigationPolicy=NavigationPolicy.Unspecified;c1.TrackId="track-7001";c1.WeaponId=weaponId;c1.Rounds=6;
+                Check(broker.Submit(ContractJson.Encode(c1),5001).Stage==FeedbackStage.Queued && broker.ApplyNext(5002) && broker.TryTakeFeedback(out _),"salvo-between-polls admitted");
+                var t1=ship._currentEngageTasks[0];
+                ship.ExecutingEngagementUid=t1._uid;t1._shotsToFire=2;
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var run1) && run1!.Stage==FeedbackStage.NativeTaskRunning,"mid-salvo poll latches execution");
+                ship.ExecutingEngagementUid=null;ship._currentEngageTasks.Remove(t1);t1._shotsToFire=1;
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var done1) && done1!.Stage==FeedbackStage.Completed && done1.ReasonCode=="native_request_handed_off_not_launch_proof",
+                    "salvo retiring after mount finishes between polls reports Completed handoff");
+
+                // Case 2: Weapon_NoLauncherAvailable when launchers hit 0 rounds after observed execution.
+                ship.AmmunitionAmountDictionary["ssn9"]=6;
+                row=Snap(5100);
+                var c2=SurfaceCommandBrokerChecks.Command(row,"salvo-empty-after-fire");c2.Kind=CommandKind.EngageContact;c2.Waypoints=null;c2.NavigationPolicy=NavigationPolicy.Unspecified;c2.TrackId="track-7001";c2.WeaponId=weaponId;c2.Rounds=6;
+                Check(broker.Submit(ContractJson.Encode(c2),5101).Stage==FeedbackStage.Queued && broker.ApplyNext(5102) && broker.TryTakeFeedback(out _),"salvo-empty-after-fire admitted");
+                var t2=ship._currentEngageTasks[0];
+                ship.ExecutingEngagementUid=t2._uid;t2._shotsToFire=1;
+                Check(broker.PollNative() && broker.TryTakeFeedback(out _),"case 2 running");
+                ship.ExecutingEngagementUid=null;ship.AmmunitionAmountDictionary["ssn9"]=0;
+                eng.RecordNativeCancellation(t2,"Weapon_NoLauncherAvailable");
+                ship._currentEngageTasks.Remove(t2);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var done2) && done2!.Stage==FeedbackStage.Completed && done2.ReasonCode=="native_request_handed_off_not_launch_proof",
+                    "post-salvo Weapon_NoLauncherAvailable with empty tubes after observed execution reports Completed handoff");
+
+                // Case 3: Weapon_NoLauncherAvailable when launchers hit 0 rounds with zero execution maps to launchers_empty.
+                ship.AmmunitionAmountDictionary["ssn9"]=6;
+                row=Snap(5200);
+                var c3=SurfaceCommandBrokerChecks.Command(row,"salvo-empty-no-fire");c3.Kind=CommandKind.EngageContact;c3.Waypoints=null;c3.NavigationPolicy=NavigationPolicy.Unspecified;c3.TrackId="track-7001";c3.WeaponId=weaponId;c3.Rounds=6;
+                Check(broker.Submit(ContractJson.Encode(c3),5201).Stage==FeedbackStage.Queued && broker.ApplyNext(5202) && broker.TryTakeFeedback(out _),"salvo-empty-no-fire admitted");
+                var t3=ship._currentEngageTasks[0];
+                ship.AmmunitionAmountDictionary["ssn9"]=0;
+                eng.RecordNativeCancellation(t3,"Weapon_NoLauncherAvailable");
+                ship._currentEngageTasks.Remove(t3);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var fail3) && fail3!.Stage==FeedbackStage.Interrupted && fail3.ReasonCode=="native_engagement_cancelled_launchers_empty",
+                    "Weapon_NoLauncherAvailable with 0 ammo and zero execution reports launchers_empty interruption");
+
+                // Case 4: Mid-salvo cancellation while ammo remains stays Interrupted with exact reason.
+                ship.AmmunitionAmountDictionary["ssn9"]=6;
+                row=Snap(5300);
+                var c4=SurfaceCommandBrokerChecks.Command(row,"salvo-mid-arc-cancel");c4.Kind=CommandKind.EngageContact;c4.Waypoints=null;c4.NavigationPolicy=NavigationPolicy.Unspecified;c4.TrackId="track-7001";c4.WeaponId=weaponId;c4.Rounds=6;
+                Check(broker.Submit(ContractJson.Encode(c4),5301).Stage==FeedbackStage.Queued && broker.ApplyNext(5302) && broker.TryTakeFeedback(out _),"salvo-mid-arc-cancel admitted");
+                var t4=ship._currentEngageTasks[0];
+                ship.ExecutingEngagementUid=t4._uid;t4._shotsToFire=4;ship.AmmunitionAmountDictionary["ssn9"]=4;
+                Check(broker.PollNative() && broker.TryTakeFeedback(out _),"case 4 running");
+                ship.ExecutingEngagementUid=null;
+                eng.RecordNativeCancellation(t4,"Weapon_TargetIsNotInFiringArcs");
+                ship._currentEngageTasks.Remove(t4);
+                Check(broker.PollNative() && broker.TryTakeFeedback(out var fail4) && fail4!.Stage==FeedbackStage.Interrupted && fail4.ReasonCode=="native_engagement_cancelled_not_in_firing_arc",
+                    "mid-salvo firing-arc cancellation with remaining ammo stays Interrupted with exact cancellation reason");
+                Check(broker.TryStop(out _),"salvo-handoff cleanup confirmed");
+            }
         }
     }
 }

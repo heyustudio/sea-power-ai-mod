@@ -1393,11 +1393,11 @@ test('ordering a destroyed or vanished unit reports unit unavailability instead 
   const live=new LiveSession(dir,dir);live.state={phase:'live',title:'Dead unit order fixture',briefing:'',description:'',session};
   live.playEnabled=true;
   let seq=0;
-  const setSnap=(t:number,own_units:Row[])=>{
-    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events:[]};
+  const setSnap=(t:number,own_units:Row[],battlefield_events:Row[]=[])=>{
+    live.snapshot={session_id:'link',scene_generation:1,simulation_s:t,simulation_rate:1,snapshot_sequence:++seq,contacts:[],own_units,battlefield_events};
     live.emit('snapshot',live.snapshot);
   };
-  setSnap(10,[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'}]);
+  setSnap(10,[{actor_id:'A'},{actor_id:'B'},{actor_id:'C'},{actor_id:'D'},{actor_id:'E'}]);
   const models=createModels(),fake=fauxProvider({models:[defaults.theater,defaults.fleet].map(s=>({id:s.model,reasoning:true}))});models.setProvider(fake.provider);
   let theaterTurn=0,taskTurn=0;
   const errors:string[]=[];
@@ -1405,15 +1405,28 @@ test('ordering a destroyed or vanished unit reports unit unavailability instead 
     const last=messages.at(-1);
     if(last?.role==='toolResult'&&last.isError)errors.push(JSON.stringify(last.content));
     if(model.id===defaults.theater.model){
-      if(theaterTurn++===0)return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Strike',actors:['A','B','C'],order:'Strike.'}),{stopReason:'toolUse'});
+      if(theaterTurn++===0)return fauxAssistantMessage(fauxToolCall('assign_task_group',{name:'Strike',actors:['A','B','C','D','E'],order:'Strike.'}),{stopReason:'toolUse'});
+      if(theaterTurn===2){
+        return fauxAssistantMessage([
+          fauxToolCall('assign_task_group',{name:'Strike',actors:['A','D'],order:'Reassign.'}),
+          fauxToolCall('assign_task_group',{name:'Strike',actors:['A','E'],order:'Reassign.'}),
+        ],{stopReason:'toolUse'});
+      }
       return fauxAssistantMessage('Assigned.');
     }
     if(taskTurn++===0){
-      // B vanished from own_units; C is still in own_units with damage_state=destroyed.
-      setSnap(20,[{actor_id:'A'},{actor_id:'C',tactical_state:{damage_state:'destroyed'}}]);
+      // B vanished without an event; C is still in own_units with damage_state=destroyed;
+      // D vanished with own_unit_destroyed; E vanished with own_aircraft_landed.
+      setSnap(20,[{actor_id:'A'},{actor_id:'C',tactical_state:{damage_state:'destroyed'}}],[
+        {sequence:1,kind:'own_unit_destroyed',actor_id:'D',label:'Ship D',simulation_s:19},
+        {sequence:2,kind:'own_aircraft_landed',actor_id:'E',simulation_s:19},
+      ]);
       return fauxAssistantMessage([
         fauxToolCall('act',{actor_id:'B',action:{op:'set_doctrine',value:'hold'}}),
         fauxToolCall('act',{actor_id:'C',action:{op:'set_doctrine',value:'hold'}}),
+        fauxToolCall('act',{actor_id:'D',action:{op:'set_doctrine',value:'hold'}}),
+        fauxToolCall('act',{actor_id:'E',action:{op:'set_doctrine',value:'hold'}}),
+        fauxToolCall('release_units',{actors:['D'],handoff:'Lost.'}),
       ],{stopReason:'toolUse'});
     }
     return fauxAssistantMessage('Handled.');
@@ -1427,8 +1440,22 @@ test('ordering a destroyed or vanished unit reports unit unavailability instead 
     const done=Promise.all([waitReply('Theater'),waitReply('Strike')]);
     await theater.send('Assign Strike.','assign-dead');
     await done;
+    const theaterCheck=waitReply('Theater');
+    await theater.send('Reassign Strike.','reassign-dead');
+    await theaterCheck;
     const refused=live.chat.filter(l=>l.event==='agent_tool_refused'&&l.thread==='Strike').map(l=>l.text);
-    assert.deepEqual(refused,['Unit not currently owned','Unit is destroyed']);
+    assert.deepEqual(refused,[
+      'Unit is not on the current plot (destroyed, landed, or unknown)',
+      'Unit is destroyed',
+      'Unit is destroyed',
+      'Unit has already landed',
+      'Cannot release destroyed unit: D',
+    ]);
+    const theaterRefused=live.chat.filter(l=>l.event==='agent_tool_refused'&&l.thread==='Theater').map(l=>l.text);
+    assert.deepEqual(theaterRefused,[
+      'Cannot assign destroyed unit: D',
+      'Cannot assign landed aircraft: E',
+    ]);
     assert.equal(errors.some(e=>e.includes('different commander')),false);
   }finally{await theater.close();live.close();await rm(dir,{recursive:true,force:true});}
 });
