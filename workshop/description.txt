@@ -1,4 +1,4 @@
-Command your fleet with words, face LLM-powered enemy AI, watch the actions unfold like a movie, and review replays on a map.
+Command your fleet in natural language, face LLM-powered enemy AI, watch the actions unfold like a movie, and review replays on a map.
 
 [quote][b]Requires the [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3835527459]R.A.T.S. Keel Mod Loader[/url][/b]. For LLM AI features, you need to [b]provide your own API key[/b] or sign in to your provider. This mod is local only and won't collect any data.[/quote]
 
@@ -44,6 +44,10 @@ Command your fleet with words, face LLM-powered enemy AI, watch the actions unfo
 
 [h1]How Does It Work[/h1]
 Each AI side runs a Theater commander (overall planning agent) that delegates execution to task commanders (subagents). Sea Power itself still handles all sensors, kinematics, hits, and scoring. Commanders only see their own side's reports and contacts.
+
+[h1]Source and Contribute[/h1]
+Source code: https://github.com/heyustudio/sea-power-ai-mod
+This mod is open sourced under MIT license. Contribution is welcomed.
 
 [h1]Notes[/h1]
 [list]

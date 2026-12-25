@@ -47,6 +47,7 @@ def stage(output, node_zip, game_dir, bepinex_dir, *, development=False, include
             shutil.copy(ROOT / 'workshop/_info.ini', item)
             if include_preview:
                 shutil.copy(ROOT / 'workshop/preview.jpg', item)
+        shutil.copy(ROOT / 'LICENSE', item)
         shutil.copy(ROOT / 'workshop/NOTICE.txt', item)
         shutil.copy(ROOT / 'node_modules/fflate/LICENSE', item / 'fflate-LICENSE.txt')
         subprocess.run(['node', 'workshop/bundle-host.mjs', str(app)], cwd=ROOT, check=True)

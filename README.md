@@ -46,4 +46,4 @@ Exit Sea Power and let Steam update the Workshop items before restarting. Keelâ€
 
 ## Credits
 
-[NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). The source repository has no public code license. The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.
+[NTDS Icons attribution and license](companion/web/public/fonts/ntds/SOURCE.txt). Released under the [MIT License](LICENSE). The Workshop package includes [third-party notices](workshop/NOTICE.txt). This project is unaffiliated with Triassic Games or MicroProse.
