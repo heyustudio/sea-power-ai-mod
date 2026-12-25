@@ -100,7 +100,7 @@ public sealed partial class NativeSurfaceNavigation
     private sealed class PlatformMovement
     {
         private readonly Member leaderStation,stationUnit,independent,independentValue,maximumSpeed;
-        private readonly Member? maximumSpeedSubmerged,subSubmerged,subSubmergedValue,helicopterMaxSpeed;
+        private readonly Member? maximumSpeedSubmerged,subSubmerged,subSubmergedValue,helicopterMaxSpeed,despawned;
         private readonly Member aircraftInFlight,helicopterInFlight,destroyed,landing,flightDeckState,landMobility;
         private readonly MethodInfo getStation,actIndependently,returnToStation;
         private readonly NativeAircraftRecovery recovery;
@@ -117,7 +117,7 @@ public sealed partial class NativeSurfaceNavigation
             aircraft=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;
             landUnit=game.GetType("SeaPower.LandUnit",true)!;landMobility=Bind(landUnit,"_isMobileAndCanMove");
             aircraftInFlight=Bind(aircraft,"_isInFlight");helicopterInFlight=Bind(helicopter,"_isInFlight");
-            destroyed=Bind(actor,"IsDestroyed");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
+            destroyed=Bind(actor,"IsDestroyed");despawned=TryBind(actor,"IsDespawned");landing=Bind(actor,"IsLanding");flightDeckState=Bind(actor,"_flightDeckState");maximumSpeed=Bind(actor,"MaxForwardSpeedInKnots");
             maximumSpeedSubmerged=TryBind(actor,"MaxForwardSpeedSubmergedInKnots");
             subSubmerged=TryBind(submarine,"IsSubmerged");
             if (subSubmerged!=null) subSubmergedValue=TryBind(subSubmerged.ValueType,"Value");
@@ -178,7 +178,7 @@ public sealed partial class NativeSurfaceNavigation
         }
         private static Member? TryBind(Type type,string name) {try {return Bind(type,name);} catch {return null;}}
         public bool IsRelative(object task)=>task.GetType()==Relative || task.GetType()==RelativeToStation;
-        public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)!;
+        public bool IsAlive(object actor)=>!(bool)destroyed.Read(actor)! && !(despawned!=null && despawned.Read(actor) is true);
 
         public object CreateRelative(object graph,object anchor,RelativeWaypoint order)
         {
@@ -273,7 +273,8 @@ public sealed partial class NativeSurfaceNavigation
     internal bool TryReadOwnedClock(string actorId,out double simulation)
     {
         AssertThread();simulation=0;return owned.TryGetValue(actorId,out var item) ? source.TryReadOwnedClock(item.Authority,out simulation) :
-            nativeRoutes.TryGetValue(actorId,out var route) && source.TryReadOwnedClock(route.Authority,out simulation);
+            nativeRoutes.TryGetValue(actorId,out var route) && (source.TryReadOwnedClock(route.Authority,out simulation) ||
+                (platformMovement!=null && !platformMovement.IsAlive(route.Authority.Actor) && source.TryReadDestroyedActorClock(route.Authority,out simulation)));
     }
     private readonly Member connectionTarget;
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);

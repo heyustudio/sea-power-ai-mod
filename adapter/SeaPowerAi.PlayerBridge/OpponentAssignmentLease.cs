@@ -19,6 +19,7 @@ internal sealed class OpponentAssignmentLease
     private readonly Harmony harmony=new Harmony("SeaPowerAi.PlayerBridge.OpponentAssignment");
     private static readonly OpponentNativeAiBoundary Boundary=new();
     private static readonly HashSet<Type> BlockedStateTypes=new();
+    private static NativeTacticalDoctrine? doctrineAdapter;
     [ThreadStatic] private static ObjectBase? activeStateMachineOwner;
     private bool installed;
 
@@ -47,14 +48,13 @@ internal sealed class OpponentAssignmentLease
     {
         try
         {
+            doctrineAdapter??=new NativeTacticalDoctrine(typeof(ObjectBase).Assembly);
             // 1. Taskforce / formation / carrier producers
             PatchPrefix(typeof(Taskforce),"CheckAI",nameof(SkipTaskforce));
             PatchPrefix(typeof(UnitFormation),"CheckAI",nameof(SkipFormation));
             PatchPrefix(typeof(AI),"HandleCarrierFunctions",nameof(SkipAi));
-            harmony.Patch(AccessTools.DeclaredMethod(typeof(FlightDeck),"launchVehicle",new[]{typeof(Elevator),typeof(int),typeof(int),
-                typeof(int),typeof(int),typeof(UnitFormation).MakeByRefType(),typeof(bool),typeof(LaunchTaskParameters)})
-                ?? throw new MissingMethodException(typeof(FlightDeck).FullName,"launchVehicle"),
-                postfix:new HarmonyMethod(typeof(OpponentAssignmentLease),nameof(AfterOpponentLaunch)));
+            var launchMethod=FindLaunchVehicleMethod() ?? throw new MissingMethodException(typeof(FlightDeck).FullName,"launchVehicle");
+            harmony.Patch(launchMethod,postfix:new HarmonyMethod(typeof(OpponentAssignmentLease),nameof(AfterOpponentLaunch)));
 
             // 2. Periodic radar scans and automatic alert EMCON / Weapons Free overrides
             PatchPrefix(typeof(UnitFormation),"CheckForRadarScan",nameof(SkipFormation));
@@ -179,10 +179,27 @@ internal sealed class OpponentAssignmentLease
         return false;
     }
 
+    private static System.Reflection.MethodInfo? FindLaunchVehicleMethod()
+    {
+        const System.Reflection.BindingFlags declared=System.Reflection.BindingFlags.DeclaredOnly|System.Reflection.BindingFlags.Instance|
+            System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
+        var deck=typeof(FlightDeck);
+        var slot=deck.Assembly.GetType("SeaPower.FlightDeckParking+Slot",false);
+        var launchPoint=deck.Assembly.GetType("SeaPower.LaunchPoint",false);
+        if (slot!=null && launchPoint!=null)
+        {
+            var beta=deck.GetMethod("launchVehicle",declared,null,new[]{typeof(Elevator),typeof(int),typeof(int),
+                typeof(int),typeof(int),typeof(UnitFormation).MakeByRefType(),typeof(bool),typeof(LaunchTaskParameters),slot,launchPoint},null);
+            if (beta!=null) return beta;
+        }
+        return deck.GetMethod("launchVehicle",declared,null,new[]{typeof(Elevator),typeof(int),typeof(int),
+            typeof(int),typeof(int),typeof(UnitFormation).MakeByRefType(),typeof(bool),typeof(LaunchTaskParameters)},null);
+    }
+
     private static void AfterOpponentLaunch(ObjectBase? __result)
     {
         if (__result==null || __result is not (Aircraft or Helicopter) || !Suppressed(__result)) return;
-        if (__result.TacticalDoctrine?.AutoAttackSurface is { } surface){surface.Value=false;surface.IsSet=true;}
+        doctrineAdapter?.TryDisableSurfaceAutoAttack(__result);
         __result.SetWeaponStatus(ObjectBase.WeaponStatus.Tight,false);
     }
 

@@ -1,6 +1,16 @@
 {
   "catalog_version": 1,
-  "game": {"version": "0.9.3", "build": 261116, "assembly": "Seapower-Scripts.dll", "sha256": "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44", "mvid": "f8b0a944-adb6-4c08-bf6c-352196ebb729"},
+  "game": {
+    "version": "0.9.3",
+    "build": 261116,
+    "assembly": "Seapower-Scripts.dll",
+    "sha256": "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44",
+    "mvid": "f8b0a944-adb6-4c08-bf6c-352196ebb729",
+    "supported_builds": [
+      {"version": "0.9.3", "build": 261116, "sha256": "5e9d1a19fb48fefdc1647eeab028021085dc3f34d6151591ec2c6865503a8b44", "mvid": "f8b0a944-adb6-4c08-bf6c-352196ebb729"},
+      {"version": "0.9.3", "build": 261216, "sha256": "adc9a5677d2b3cda087e66e38050e65daed14445d2b37b533f5f9937e90f8a74", "mvid": "7da4c45c-2757-44ce-89cf-877006fe8545"}
+    ]
+  },
   "bridge_baseline": "Companion waypoint-v1 extends the previously verified platform orders. Live evidence is recorded per action; the multiplayer cross-check is static only.",
   "reference_audits": {
     "multiplayer": {

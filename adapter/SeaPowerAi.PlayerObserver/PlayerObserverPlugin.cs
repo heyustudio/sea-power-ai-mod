@@ -89,7 +89,7 @@ public sealed class PlayerObserverPlugin : BaseUnityPlugin
             using (var stream=new FileStream(output,FileMode.CreateNew,FileAccess.Write,FileShare.Read))
             using (var writer=new PlayerCaptureJsonlWriter(stream,hash,mvid,CaptureProvenance.Native))
             {
-                if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || mvid!=NativePlayerObservationSource.SupportedModuleVersionId)
+                if (!NativePlayerObservationSource.IsSupportedAssembly(hash,mvid))
                 {writer.Complete(ObserverStopReason.UnsupportedAssembly);failed=true;return;}
                 NativePlayerObservationSource reader;
                 try {reader=new NativePlayerObservationSource(game,"link-"+Guid.NewGuid().ToString("N").Substring(0,8));}

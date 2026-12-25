@@ -18,7 +18,8 @@ public sealed class NativeMissionAreasReader
     private readonly MethodInfo exists;
     private readonly MethodInfo? sceneExists;
     private readonly Member instance,areas,sideKnown,enabled,label,position,latitude,longitude,anchor,completed;
-    private readonly Member? radius,areaKey,parentTrigger,triggerConditions,conditionKey,conditionDisplaySide,sceneInstance,enemySideName;
+    private readonly Member? radius,areaKey,parentTrigger,triggerConditions,nestedConditions,conditionKey,conditionDisplaySide,
+        conditionPosition,conditionPositionHasValue,conditionPositionGeo,conditionAnchor,conditionRadius,conditionLabel,sceneInstance,enemySideName;
     private Dictionary<object,string> ids=new Dictionary<object,string>();
     private MissionAreas? previous;
     private long nextId;
@@ -43,8 +44,18 @@ public sealed class NativeMissionAreasReader
                 triggerConditions=OptionalBind(trigger,"Conditions");
             if (game.GetType("SeaPower.Condition",false) is Type condition)
             {
+                nestedConditions=OptionalBind(condition,"Conditions");
                 conditionKey=OptionalBind(condition,"_key");
                 conditionDisplaySide=OptionalBind(condition,"_conditionAreaDisplaySide");
+                conditionPosition=OptionalBind(condition,"_conditionPosition");
+                if (conditionPosition!=null)
+                {
+                    conditionPositionHasValue=OptionalBind(conditionPosition.ValueType,"Item1");
+                    conditionPositionGeo=OptionalBind(conditionPosition.ValueType,"Item2");
+                }
+                conditionAnchor=OptionalBind(condition,"_conditionPositionAnchorObject");
+                conditionRadius=OptionalBind(condition,"_conditionAreaRadius");
+                conditionLabel=OptionalBind(condition,"_conditionAreaLabel");
             }
             if (game.GetType("SeaPower.SceneCreator",false) is Type creator)
             {
@@ -53,8 +64,9 @@ public sealed class NativeMissionAreasReader
                 sceneInstance=OptionalBind(creatorSingleton,"Instance");
                 enemySideName=OptionalBind(creator,"EnemySideName");
             }
-            if (strictBindings && (areaKey==null || parentTrigger==null || triggerConditions==null || conditionKey==null ||
-                conditionDisplaySide==null || sceneExists==null || sceneInstance==null || enemySideName==null))
+            if (strictBindings && (areaKey==null || parentTrigger==null || triggerConditions==null || nestedConditions==null || conditionKey==null ||
+                conditionDisplaySide==null || conditionPosition==null || conditionPositionHasValue==null || conditionPositionGeo==null ||
+                conditionAnchor==null || conditionRadius==null || conditionLabel==null || sceneExists==null || sceneInstance==null || enemySideName==null))
                 throw new MissingMemberException("opposing_mission_areas_bindings");
         }
     }
@@ -65,22 +77,81 @@ public sealed class NativeMissionAreasReader
         catch(MissingMemberException){return null;}
     }
     public void Reset() {ids.Clear();previous=null;Revision=0;}
+    private void CollectConditions(IList source,List<object> output,int depth)
+    {
+        if (depth>8 || output.Count>=128) return;
+        foreach (object? cond in source)
+        {
+            if (cond==null) continue;
+            output.Add(cond);
+            if (output.Count>=128) return;
+            if (nestedConditions?.Read(cond) is IList children && children.Count>0)
+                CollectConditions(children,output,depth+1);
+        }
+    }
+    private bool MatchesUnkeyedCondition(object row,object cond)
+    {
+        if (conditionPosition==null || conditionPositionHasValue==null || conditionPositionGeo==null) return false;
+        if (!string.IsNullOrWhiteSpace(conditionKey?.Read(cond) as string)) return false;
+        object? posTuple=conditionPosition.Read(cond);
+        if (posTuple==null || conditionPositionHasValue.Read(posTuple) is not true) return false;
+        object? rowAnchor=anchor.Read(row);
+        if (conditionAnchor!=null && !ReferenceEquals(conditionAnchor.Read(cond),rowAnchor)) return false;
+        if (conditionLabel!=null)
+        {
+            string rowText=label.Read(row) as string ?? "";
+            string condText=conditionLabel.Read(cond) as string ?? "";
+            if (!string.Equals(rowText,condText,StringComparison.Ordinal)) return false;
+        }
+        if (radius!=null && conditionRadius!=null &&
+            radius.Read(row) is float rowRad && conditionRadius.Read(cond) is float condRad &&
+            Math.Abs(rowRad-condRad)>1e-3f)
+            return false;
+        // Anchored areas follow a moving object after load, so only compare coordinates for static areas.
+        if (rowAnchor==null)
+        {
+            object? rowPos=position.Read(row);
+            object? condPos=conditionPositionGeo.Read(posTuple);
+            if (rowPos==null || condPos==null) return false;
+            double rowLat=Convert.ToDouble(latitude.Read(rowPos),CultureInfo.InvariantCulture);
+            double rowLon=Convert.ToDouble(longitude.Read(rowPos),CultureInfo.InvariantCulture);
+            double condLat=Convert.ToDouble(latitude.Read(condPos),CultureInfo.InvariantCulture);
+            double condLon=Convert.ToDouble(longitude.Read(condPos),CultureInfo.InvariantCulture);
+            if (Math.Abs(rowLat-condLat)>1e-5 || Math.Abs(rowLon-condLon)>1e-5) return false;
+        }
+        return true;
+    }
     private bool VisibleForOpposing(object row,string? controlledSide)
     {
         if (string.IsNullOrWhiteSpace(controlledSide) || areaKey==null || parentTrigger==null || triggerConditions==null || conditionKey==null || conditionDisplaySide==null) return false;
-        string? key=areaKey.Read(row) as string;
-        if (string.IsNullOrWhiteSpace(key)) return false;
         object? trigger=parentTrigger.Read(row);
-        if (trigger==null || triggerConditions.Read(trigger) is not IList conditions) return false;
-        foreach (object? cond in conditions)
+        if (trigger==null || triggerConditions.Read(trigger) is not IList rootConditions) return false;
+        var conditions=new List<object>();
+        CollectConditions(rootConditions,conditions,0);
+        string? key=areaKey.Read(row) as string;
+        if (!string.IsNullOrWhiteSpace(key))
         {
-            if (cond==null) continue;
-            if (!string.Equals(conditionKey.Read(cond) as string,key,StringComparison.Ordinal)) continue;
-            string? displaySide=conditionDisplaySide.Read(cond) as string;
-            if (string.IsNullOrWhiteSpace(displaySide)) return false;
-            return NativeMapAnnotationsReader.SideMatches(displaySide,controlledSide!);
+            foreach (object cond in conditions)
+            {
+                if (!string.Equals(conditionKey.Read(cond) as string,key,StringComparison.Ordinal)) continue;
+                string? displaySide=conditionDisplaySide.Read(cond) as string;
+                if (string.IsNullOrWhiteSpace(displaySide)) return false;
+                return NativeMapAnnotationsReader.SideMatches(displaySide,controlledSide!);
+            }
+            return false;
         }
-        return false;
+        // Sea Power's runtime SceneCreator.ReadCondition does not populate Condition._key (only MissionEditor does).
+        // Fall back to matching the condition by its copied area properties, failing closed on zero or conflicting matches.
+        bool matched=false;
+        foreach (object cond in conditions)
+        {
+            if (!MatchesUnkeyedCondition(row,cond)) continue;
+            string? displaySide=conditionDisplaySide.Read(cond) as string;
+            if (string.IsNullOrWhiteSpace(displaySide) || !NativeMapAnnotationsReader.SideMatches(displaySide,controlledSide!))
+                return false;
+            matched=true;
+        }
+        return matched;
     }
     private static bool Same(MissionAreas a,MissionAreas b)
     {

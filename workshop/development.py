@@ -67,6 +67,26 @@ def copy_stock(source, target):
                 subprocess.run(['cp', '-RL', '--reflink=auto', '--', path, dest / path.name], check=True)
 
 
+def install_keel(keel, game):
+    assets = game / 'Sea Power_Data/StreamingAssets'
+    shutil.copytree(keel, assets / 'SeaPowerKeel')
+    plugins = game / 'BepInEx/plugins'
+    plugins.mkdir(exist_ok=True)
+    shutil.copy(keel / 'copy-to-BepInEx-plugins/SeaPowerKeel.Stub.dll', plugins)
+    patcher = keel / 'SeaPowerKeel.Patcher.dll'
+    if patcher.is_file():
+        patchers = game / 'BepInEx/patchers'
+        patchers.mkdir(exist_ok=True)
+        shutil.copy(patcher, patchers)
+
+
+def extract_bepinex(bep, game):
+    with ZipFile(bep) as archive:
+        for name in archive.namelist():
+            if name in ('winhttp.dll', 'doorstop_config.ini') or name.startswith('BepInEx/core/'):
+                archive.extract(name, game)
+
+
 def setup(root, args):
     if root.exists():
         config = configuration(root)
@@ -94,15 +114,8 @@ def setup(root, args):
         bep = checked_archive(cache, BEP, f'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/{BEP}', BEP_SHA256, args.bepinex_zip)
         game = env / 'Sea Power'
         copy_stock(source, game)
-        with ZipFile(bep) as archive:
-            for name in archive.namelist():
-                if name in ('winhttp.dll', 'doorstop_config.ini') or name.startswith('BepInEx/core/'):
-                    archive.extract(name, game)
-        assets = game / 'Sea Power_Data/StreamingAssets'
-        shutil.copytree(keel, assets/'SeaPowerKeel')
-        plugins = game / 'BepInEx/plugins'
-        plugins.mkdir()
-        shutil.copy(keel/'copy-to-BepInEx-plugins/SeaPowerKeel.Stub.dll', plugins)
+        extract_bepinex(bep, game)
+        install_keel(keel, game)
         discovery = game / 'BepInEx/config/SeaPowerCompanion'
         discovery.mkdir(parents=True, mode=0o700)
         (discovery/'enabled').write_text('companion discovery v1\n')
@@ -113,6 +126,57 @@ def setup(root, args):
                                                 proton=str(proton), runtime=str(runtime)), indent=2)+'\n')
         env.rename(root)
     print(f'Development environment ready: {root}')
+
+
+def sync(root, config):
+    source = Path(config['source']).resolve()
+    if not (source / 'Sea Power.exe').is_file():
+        fail(f'Source game not found: {source}')
+    keel = source.parents[1] / 'workshop/content/1286220/3835527459'
+    if not (keel / 'SeaPowerKeel.dll').is_file():
+        fail(f'Keel subscription not found: {keel}')
+    bep = checked_archive(root / 'cache', BEP, f'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/{BEP}', BEP_SHA256, None)
+    target = root / 'Sea Power'
+    with exclusive(root, 'game'), tempfile.TemporaryDirectory(dir=root, prefix='.sync-') as tmp:
+        staged = Path(tmp) / 'Sea Power'
+        previous = Path(tmp) / 'previous'
+        copy_stock(source, staged)
+        extract_bepinex(bep, staged)
+        install_keel(keel, staged)
+        # Preserve sandbox BepInEx config, user data, Commander and any unrelated local mods/plugins.
+        if (target / 'BepInEx/config').is_dir():
+            shutil.copytree(target / 'BepInEx/config', staged / 'BepInEx/config', symlinks=True)
+        for rel, skip in (('BepInEx/plugins', {'SeaPowerKeel.Stub.dll'}),
+                          ('BepInEx/patchers', {'SeaPowerKeel.Patcher.dll'})):
+            old_dir = target / rel
+            if old_dir.is_dir():
+                dest_dir = staged / rel
+                dest_dir.mkdir(exist_ok=True)
+                for entry in old_dir.iterdir():
+                    if entry.name in skip:
+                        continue
+                    dest = dest_dir / entry.name
+                    if entry.is_dir():
+                        shutil.copytree(entry, dest, symlinks=True)
+                    else:
+                        shutil.copy2(entry, dest)
+        old_assets = target / 'Sea Power_Data/StreamingAssets'
+        new_assets = staged / 'Sea Power_Data/StreamingAssets'
+        for entry in old_assets.iterdir():
+            dest = new_assets / entry.name
+            if dest.exists():
+                continue
+            if entry.is_dir():
+                subprocess.run(['cp', '-a', '--reflink=auto', '--', entry, dest], check=True)
+            else:
+                shutil.copy2(entry, dest)
+        target.rename(previous)
+        try:
+            staged.rename(target)
+        except BaseException:
+            previous.rename(target)
+            raise
+    print(f'Development game and Keel synced from {source}: {target}')
 
 
 def configuration(root):
@@ -272,6 +336,7 @@ def main():
     for name in ['game-dir', 'proton', 'runtime', 'node-zip', 'bepinex-zip']:
         init.add_argument('--'+name, type=Path)
     subs.add_parser('deploy')
+    subs.add_parser('sync')
     run = subs.add_parser('game')
     run.add_argument('--external-host', action='store_true')
     run.add_argument('--ticket')
@@ -286,6 +351,9 @@ def main():
     config = configuration(root)
     if args.action == 'deploy':
         deploy(root)
+        return 0
+    if args.action == 'sync':
+        sync(root, config)
         return 0
     if args.action == 'game':
         return launch(root, config, args.external_host, args.ticket)

@@ -672,7 +672,24 @@ public sealed partial class NativeSurfaceNavigation
     }
     private bool StopRoute(QueuedRoute r,out string reason,bool preserveOtherSteering=false)
     {
-        if (!CanEditRoute(r)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+        bool canEdit=CanEditRoute(r);
+        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor) && (canEdit || source.CanCleanUpDestroyedActor(r.Authority)))
+        {
+            if (canEdit)
+            {
+                try
+                {
+                    var wreckLegs=PresentLegs(r);
+                    r.Interrupted=true;
+                    var wreckFuture=wreckLegs.FindAll(l=>Status(l.Task)!="Running");
+                    if (wreckFuture.Count>0) RemoveLegs(r,wreckFuture,out _);
+                    RemoveLegs(r,wreckLegs.FindAll(l=>!wreckFuture.Contains(l)),out _,preserveOtherSteering);
+                }
+                catch (Exception ex) when (!(ex is OutOfMemoryException)) {}
+            }
+            ForgetRoute(r);reason="actor_destroyed";return true;
+        }
+        if (!canEdit) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         var present=PresentLegs(r);
         r.Interrupted=true;
         var future=present.FindAll(l=>Status(l.Task)!="Running");
@@ -683,7 +700,13 @@ public sealed partial class NativeSurfaceNavigation
     private SurfaceNavigationStatus InspectRoute(QueuedRoute r)
     {
         var s=new SurfaceNavigationStatus {ActorId=r.ActorId,TaskId=r.Id,SceneGeneration=r.Scene,State=OwnedTaskState.Interrupted,ReasonCode="native_route_unavailable"};
-        if (!SameRoot(r) || !source.CanCleanUpOwnedActor(r.Authority)) return s;
+        bool canCleanAlive=source.CanCleanUpOwnedActor(r.Authority);
+        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(r.Authority)))
+        {
+            s.NativeTaskPresenceKnown=true;s.NativeTaskPresent=false;s.ReasonCode="actor_destroyed";
+            return s;
+        }
+        if (!SameRoot(r) || !canCleanAlive) return s;
         var present=PresentLegs(r);s.NativeTaskPresenceKnown=true;s.NativeTaskPresent=present.Count>0;
         s.RetainedRouteIntact=FormationMatchesAtTrigger(r);s.NativeRouteFinished=!s.NativeTaskPresent&&!r.Interrupted&&r.Legs.Count>0&&r.Legs.TrueForAll(l=>l.Finished);
         s.CanCancelSafely=present.Count>0;

@@ -157,9 +157,45 @@ public sealed class OpponentNativeAiBoundary
                 if (ReadMember(unitType,unit,"IsDestroyed") is true) continue;
                 if (TryExitOpponentOnlyState(unitType,unit)) exitedStates++;
                 ClearStaleAiState(unitType,unit);
+                AbortNativeAiPendingLaunches(unitType,unit);
             }
         }
         return exitedStates;
+    }
+
+    private static void AbortNativeAiPendingLaunches(Type unitType,object unit)
+    {
+        object? obp=ReadMember(unitType,unit,"_obp");
+        if (obp==null) return;
+        object? deck=ReadMember(obp.GetType(),obp,"_flightDeck");
+        if (deck==null) return;
+        var deckType=deck.GetType();
+        if (ReadMember(deckType,deck,"FlightDeckTasks") is not IEnumerable tasks) return;
+        var abort=deckType.GetMethod("abortLaunchTask",MemberFlags,null,new[]{typeof(Guid),typeof(bool)},null);
+        if (abort==null) return;
+        List<Guid>? toAbort=null;
+        foreach (object? task in tasks)
+        {
+            if (task==null) continue;
+            var taskType=task.GetType();
+            if (taskType.Name!="PendingLaunchTask") continue;
+            if (ReadMember(taskType,task,"_isCancelled") is true) continue;
+            if (ReadMember(taskType,task,"launchAllowed") is not true) continue;
+            object? ltp=ReadMember(taskType,task,"_ltp");
+            if (ltp==null) continue;
+            var ltpType=ltp.GetType();
+            if (ReadMember(ltpType,ltp,"_fromScript") is true || ReadMember(ltpType,ltp,"_fromSave") is true) continue;
+            object? missionType=ReadMember(ltpType,ltp,"_missionType");
+            if (missionType==null || Convert.ToInt32(missionType)==0) continue;
+            if (ReadMember(taskType,task,"_uid") is Guid uid && uid!=Guid.Empty)
+            {
+                toAbort??=new List<Guid>();
+                toAbort.Add(uid);
+            }
+        }
+        if (toAbort==null) return;
+        foreach (var uid in toAbort)
+            abort.Invoke(deck,new object[]{uid,false});
     }
 
     private static bool TryExitOpponentOnlyState(Type unitType,object unit)

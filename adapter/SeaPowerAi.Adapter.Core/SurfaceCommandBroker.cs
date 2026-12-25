@@ -665,11 +665,12 @@ public sealed class SurfaceCommandBroker
         var inspection=engagement.Inspect(actor,taskId!);double simulation=engagement.TryReadOwnedClock(actor,taskId!,out double now) ? now : entry.Latest.SimulationSeconds;
         CommandFeedback? update=null;bool retired=false;
         if (!inspection.PresenceKnown) update=Outcome(entry.Command,FeedbackStage.Interrupted,"engagement_cleanup_authority_unconfirmed",simulation,taskId);
-        else if (inspection.GunWindowEnded || inspection.SalvoProcessed || !inspection.RequestPresent)
+        else if (inspection.ActorDestroyed || inspection.GunWindowEnded || inspection.SalvoProcessed || !inspection.RequestPresent)
         {
             retired=engagement.TryRelease(actor,inspection.TaskId,out string releaseReason);
-            bool processed=inspection.SalvoProcessed || inspection.NativeExecutionAccepted || inspection.GunExecutionObserved;
+            bool processed=!inspection.ActorDestroyed && (inspection.SalvoProcessed || inspection.NativeExecutionAccepted || inspection.GunExecutionObserved);
             string reason=!retired ? "native_engagement_cleanup_unconfirmed" :
+                inspection.ActorDestroyed ? releaseReason :
                 !processed && inspection.ReasonCode.StartsWith("native_engagement_cancelled",StringComparison.Ordinal) ? inspection.ReasonCode :
                 releaseReason=="exact_native_gun_request_ended" ? releaseReason :
                 inspection.NativeExecutionAccepted ? "native_request_handed_off_not_launch_proof" :

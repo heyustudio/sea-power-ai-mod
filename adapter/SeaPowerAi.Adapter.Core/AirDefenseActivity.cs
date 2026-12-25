@@ -11,11 +11,11 @@ namespace SeaPowerAi.Adapter.Core;
 internal sealed class AirDefenseActivity
 {
     private readonly NativePlayerObservationSource source;
+    private readonly NativeTacticalDoctrine tacticalDoctrine;
     private readonly Type weapon;
-    private readonly Member queue,shots,destroyed,ammoType,taskTarget,actorParameters,mounts,unitRoles,takenTask,executing,automatic,mountTarget,
-        sideWeapons,launcher,launched,shotAmmo,shotTarget,isPlayer,doctrine,tightAircraft,autoSurface,samSurface,asmSurface,allowAlignment,aaSalvoSize,
-        fightersDoNotEngage,resolved,optionResolved,sprintAndDrift,legacyFightersDoNotEngage,boolValue;
-    private readonly object missileType,fighterRole,salvoOne,salvoTwo,salvoSaturation;
+    private readonly Member queue,shots,destroyed,ammoType,taskTarget,actorParameters,mounts,takenTask,executing,automatic,mountTarget,
+        sideWeapons,launcher,launched,shotAmmo,shotTarget;
+    private readonly object missileType;
     private readonly MethodInfo isAirTarget,mapVehicle;
 
     internal sealed class Work
@@ -30,7 +30,6 @@ internal sealed class AirDefenseActivity
         isAirTarget=actor.GetMethod("isAirTarget",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,Type.EmptyTypes,null)
             ?? throw new MissingMethodException(actor.FullName,"isAirTarget");
         taskTarget=Bind(task,"_targetObject");actorParameters=Bind(actor,"_obp");mounts=Bind(actorParameters.ValueType,"_weaponSystems");
-        unitRoles=Bind(actorParameters.ValueType,"_unitRoles");fighterRole=Enum.Parse(unitRoles.ValueType.GetGenericArguments()[0],"Fighter");
         Type system=game.GetType("SeaPower.WeaponSystem",true)!;
         takenTask=Bind(system,"_takenEngageTask");executing=Bind(system,"_executingEngageTask");automatic=Bind(system,"_isAutoEngaging");mountTarget=Bind(system,"_targetObject");
         var side=game.GetType("SeaPower.Taskforce",true)!;
@@ -38,52 +37,13 @@ internal sealed class AirDefenseActivity
             ?? throw new MissingMethodException(actor.FullName,"GetMapVehicle");
         sideWeapons=Bind(side,"_taskforceWeapons");weapon=game.GetType("SeaPower.WeaponBase",true)!;
         launcher=Bind(weapon,"_launchPlatform");launched=Bind(weapon,"_isLaunched");shotAmmo=Bind(weapon,"_ap");shotTarget=Bind(weapon,"_currentIntendedTargetObject");
-        isPlayer=Bind(actor,"IsPlayerObject");
-        doctrine=Bind(actor,"TacticalDoctrine");var settings=doctrine.ValueType;
-        tightAircraft=Bind(settings,"ShipsOnWeaponsTightEngageHostileAircraft");autoSurface=Bind(settings,"AutoAttackSurface");
-        samSurface=Bind(settings,"ShipsAutoUseSAMsAgainstSurfaceTargets");asmSurface=Bind(settings,"ShipsAutoUseAntiShipMissilesAgainstSurfaceTargets");
-        allowAlignment=Bind(settings,"AllowAlignment");aaSalvoSize=Bind(settings,"AASalvoSize");
-        fightersDoNotEngage=Bind(settings,"FightersDoNotEngageAntiShipMissiles");
-        resolved=Bind(tightAircraft.ValueType,"ResolvedValue");optionResolved=Bind(aaSalvoSize.ValueType,"ResolvedValue");
-        salvoOne=Enum.Parse(optionResolved.ValueType,"One");salvoTwo=Enum.Parse(optionResolved.ValueType,"Two");
-        salvoSaturation=Enum.Parse(optionResolved.ValueType,"Saturation");
-        sprintAndDrift=Bind(actor,"SprintAndDriftDoctrine");legacyFightersDoNotEngage=Bind(actor,"FighterDoNotEngageAntiShipMissilesDoctrine");
-        boolValue=Bind(sprintAndDrift.ValueType,"Value");
+        tacticalDoctrine=new NativeTacticalDoctrine(game);
     }
     private static Member Bind(Type type,string field)=>NativePlayerObservationSource.Bind(type,field);
     private bool IsAirTarget(object target)=>(bool)isAirTarget.Invoke(target,null)!;
     private bool LiveTarget(object? target)=>target!=null && !(bool)destroyed.Read(target)!;
-    private bool IsFighter(object actor)=>actorParameters.Read(actor) is object p && unitRoles.Read(p) is IList roles && roles.Contains(fighterRole);
-    private bool? FlagValue(Member flag,object actor)=>flag.Read(actor) is object reactive ? boolValue.Read(reactive) as bool? : null;
 
-    private NativeAutoEngagementDoctrine? ResolvedDoctrine(object actor)
-    {
-        if(doctrine.Read(actor) is not object d)return null;
-        bool? Value(Member setting)=>setting.Read(d) is object item ? resolved.Read(item) as bool? : null;
-        bool player=(bool)isPlayer.Read(actor)!;
-        var kind=source.Kind(actor);
-        var result=new NativeAutoEngagementDoctrine {AutoAttackSurface=Value(autoSurface)};
-        if(kind==UnitKind.Surface)
-        {
-            result.AllowAlignment=Value(allowAlignment);
-            result.SprintAndDrift=FlagValue(sprintAndDrift,actor);
-            // Sea Power gates these four surface doctrines on IsPlayerObject; omit them on opponent ships.
-            if(player)
-            {
-                result.WeaponsTightHostileAircraft=Value(tightAircraft);
-                result.AutoUseSamsAgainstSurface=Value(samSurface);
-                result.AutoUseAntiShipMissilesAgainstSurface=Value(asmSurface);
-                if(aaSalvoSize.Read(d) is object salvo && optionResolved.Read(salvo) is object salvoVal)
-                    result.AaSalvoSize=Equals(salvoVal,salvoOne) ? "one" : Equals(salvoVal,salvoTwo) ? "two" : Equals(salvoVal,salvoSaturation) ? "saturation" : null;
-            }
-        }
-        else if(kind==UnitKind.Aircraft && player && IsFighter(actor))
-        {
-            bool? blocked=Value(fightersDoNotEngage),legacy=FlagValue(legacyFightersDoNotEngage,actor);
-            if(blocked.HasValue || legacy.HasValue) result.FightersEngageAshm=!(blocked==true || legacy==true);
-        }
-        return result;
-    }
+    private NativeAutoEngagementDoctrine? ResolvedDoctrine(object actor)=>tacticalDoctrine.ReadResolved(actor,source.Kind(actor));
 
     private IEnumerable<Work> LocalWork(object actor)
     {

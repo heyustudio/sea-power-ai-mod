@@ -26,7 +26,13 @@ public sealed class NativeMapAnnotationsReader
     private readonly Member managerInstance,sceneInstance,missionIni,playerSideName,languageInstance,language,latitude,longitude;
     private readonly Member? enemySideName,mapPoints,pointPosition,pointLabel,pointVisible;
     private readonly Member? taskforcePatrolZones,zoneId,zoneName,zoneType,zoneCenter,zoneAltitude,zoneAttached;
-    private object? cachedIni;
+    private readonly Member? sceneMapContent,mcContent,mcSymbols,mcZones,
+        mcSymId,mcSymKind,mcSymLabelKey,mcSymSide,mcSymViews,mcSymGeometry,mcSymStyle,
+        mcZoneId,mcZoneType,mcZoneSide,mcZoneLabelKey,mcZoneNameKey,mcZoneViews,mcZoneGeometry,mcZoneStyle,
+        mcGeoShape,mcGeoCentre,mcGeoRadius,mcGeoRadiusX,mcGeoRadiusY,mcGeoWidth,mcGeoHeight,mcGeoBearing,mcGeoPoints,mcGeoCurvePoints,
+        mcPointLat,mcPointLon,mcStyleColor;
+    private readonly MethodInfo? mcText;
+    private object? cachedIni,cachedMapContent;
     private string? cachedLanguage,cachedSide;
     private MapAnnotation[] cachedAuthored=Array.Empty<MapAnnotation>();
     private MapAnnotations? cachedStaticResult;
@@ -76,9 +82,52 @@ public sealed class NativeMapAnnotationsReader
             }
         }
 
+        sceneMapContent=OptionalBind(creator,"MapContent");
+        if(sceneMapContent!=null)
+        {
+            Type mcResultType=sceneMapContent.ValueType;
+            mcContent=OptionalBind(mcResultType,"MapContent");
+            mcText=mcResultType.GetMethod("Text",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{missionIni.ValueType,typeof(string),typeof(string)},null);
+            if(mcContent!=null)
+            {
+                mcSymbols=OptionalBind(mcContent.ValueType,"Symbols");
+                mcZones=OptionalBind(mcContent.ValueType,"Zones");
+            }
+            if(game.GetType("Seapower.MapContent.MapSymbol",false) is Type symType)
+            {
+                mcSymId=OptionalBind(symType,"Id");mcSymKind=OptionalBind(symType,"Kind");
+                mcSymLabelKey=OptionalBind(symType,"LabelKey");mcSymSide=OptionalBind(symType,"UnitSide");
+                mcSymViews=OptionalBind(symType,"Views");mcSymGeometry=OptionalBind(symType,"Geometry");mcSymStyle=OptionalBind(symType,"Style");
+            }
+            if(game.GetType("Seapower.MapContent.MapZone",false) is Type znType)
+            {
+                mcZoneId=OptionalBind(znType,"Id");mcZoneType=OptionalBind(znType,"Type");mcZoneSide=OptionalBind(znType,"Side");
+                mcZoneLabelKey=OptionalBind(znType,"LabelKey");mcZoneNameKey=OptionalBind(znType,"NameKey");
+                mcZoneViews=OptionalBind(znType,"Views");mcZoneGeometry=OptionalBind(znType,"Geometry");mcZoneStyle=OptionalBind(znType,"Style");
+            }
+            if(game.GetType("Seapower.MapContent.MapGeometry",false) is Type geoType)
+            {
+                mcGeoShape=OptionalBind(geoType,"Shape");mcGeoCentre=OptionalBind(geoType,"Centre");
+                mcGeoRadius=OptionalBind(geoType,"RadiusNm");mcGeoRadiusX=OptionalBind(geoType,"RadiusXNm");mcGeoRadiusY=OptionalBind(geoType,"RadiusYNm");
+                mcGeoWidth=OptionalBind(geoType,"WidthNm");mcGeoHeight=OptionalBind(geoType,"HeightNm");mcGeoBearing=OptionalBind(geoType,"BearingDeg");
+                mcGeoPoints=OptionalBind(geoType,"Points");mcGeoCurvePoints=OptionalBind(geoType,"CurvePoints");
+            }
+            if(game.GetType("Seapower.MapContent.MapGeoPoint",false) is Type ptType)
+            {
+                mcPointLat=OptionalBind(ptType,"Latitude");mcPointLon=OptionalBind(ptType,"Longitude");
+            }
+            if(game.GetType("Seapower.MapContent.MapStyle",false) is Type styleType)
+                mcStyleColor=OptionalBind(styleType,"Color");
+        }
+
         if(strictBindings && (enemySideName==null || mapPoints==null || pointPosition==null || pointLabel==null || pointVisible==null ||
             taskforcePatrolZones==null || zoneId==null || zoneName==null || zoneType==null || zoneCenter==null ||
-            zoneAltitude==null || zoneAttached==null || getPatrolPoints==null))
+            zoneAltitude==null || zoneAttached==null || getPatrolPoints==null ||
+            (sceneMapContent!=null && (mcContent==null || mcText==null || mcSymbols==null || mcZones==null ||
+                mcSymId==null || mcSymKind==null || mcSymLabelKey==null || mcSymSide==null || mcSymViews==null || mcSymGeometry==null || mcSymStyle==null ||
+                mcZoneId==null || mcZoneType==null || mcZoneSide==null || mcZoneLabelKey==null || mcZoneNameKey==null || mcZoneViews==null || mcZoneGeometry==null || mcZoneStyle==null ||
+                mcGeoShape==null || mcGeoCentre==null || mcGeoRadius==null || mcGeoRadiusX==null || mcGeoRadiusY==null || mcGeoWidth==null || mcGeoHeight==null || mcGeoBearing==null || mcGeoPoints==null || mcGeoCurvePoints==null ||
+                mcPointLat==null || mcPointLon==null || mcStyleColor==null))))
             throw new MissingMemberException("native_map_annotations_bindings");
     }
 
@@ -101,7 +150,7 @@ public sealed class NativeMapAnnotationsReader
 
     public void Reset()
     {
-        cachedIni=null;cachedLanguage=null;cachedSide=null;
+        cachedIni=null;cachedMapContent=null;cachedLanguage=null;cachedSide=null;
         cachedAuthored=Array.Empty<MapAnnotation>();
         cachedStaticResult=null;
     }
@@ -147,16 +196,121 @@ public sealed class NativeMapAnnotationsReader
         string? side=(opposing ? enemySideName!.Read(creator) : playerSideName.Read(creator)) as string;
         if(string.IsNullOrWhiteSpace(side)) return Array.Empty<MapAnnotation>();
         string selectedLang=languageExists(false) ? language.Read(languageInstance.Read()) as string ?? "en" : "en";
-        if(ReferenceEquals(ini,cachedIni) && selectedLang==cachedLanguage && side==cachedSide) return cachedAuthored;
+        object? mcResult=sceneMapContent?.Read(creator);
+        if(ReferenceEquals(ini,cachedIni) && ReferenceEquals(mcResult,cachedMapContent) && selectedLang==cachedLanguage && side==cachedSide) return cachedAuthored;
 
-        cachedIni=ini;cachedLanguage=selectedLang;cachedSide=side;cachedStaticResult=null;
+        cachedIni=ini;cachedMapContent=mcResult;cachedLanguage=selectedLang;cachedSide=side;cachedStaticResult=null;
         var entries=new List<MapAnnotation>();
         var usedIds=new HashSet<string>(StringComparer.Ordinal);
-        ReadAuthoredCollection(ini,selectedLang,side!,"MapSymbols","NumberOfSymbols","Symbol",isZone:false,entries,usedIds);
-        ReadAuthoredCollection(ini,selectedLang,side!,"Zones","NumberOfZones","Zone",isZone:true,entries,usedIds);
+        if(mcResult!=null && mcContent!=null && mcContent.Read(mcResult) is object content)
+            ReadMapContent(mcResult,content,ini,selectedLang,side!,entries,usedIds);
+        if(entries.Count==0)
+        {
+            ReadAuthoredCollection(ini,selectedLang,side!,"MapSymbols","NumberOfSymbols","Symbol",isZone:false,entries,usedIds);
+            ReadAuthoredCollection(ini,selectedLang,side!,"Zones","NumberOfZones","Zone",isZone:true,entries,usedIds);
+        }
         cachedAuthored=entries.ToArray();
         return cachedAuthored;
     }
+
+    private void ReadMapContent(object mcResult,object content,object ini,string lang,string controlledSide,
+        List<MapAnnotation> entries,HashSet<string> usedIds)
+    {
+        if(mcSymbols?.Read(content) is IList symbols)
+        {
+            for(int i=0;i<symbols.Count && entries.Count<MapAnnotation.MaximumEntries;i++)
+            {
+                if(symbols[i] is not object sym) continue;
+                var item=ReadMapContentItem(mcResult,ini,lang,controlledSide,sym,isZone:false,entries.Count+1);
+                if(item!=null && usedIds.Add(item.AnnotationId)) entries.Add(item);
+            }
+        }
+        if(mcZones?.Read(content) is IList zones)
+        {
+            for(int i=0;i<zones.Count && entries.Count<MapAnnotation.MaximumEntries;i++)
+            {
+                if(zones[i] is not object zn) continue;
+                var item=ReadMapContentItem(mcResult,ini,lang,controlledSide,zn,isZone:true,entries.Count+1);
+                if(item!=null && usedIds.Add(item.AnnotationId)) entries.Add(item);
+            }
+        }
+    }
+
+    private MapAnnotation? ReadMapContentItem(object mcResult,object ini,string lang,string controlledSide,object item,bool isZone,int index)
+    {
+        object? viewsVal=(isZone ? mcZoneViews : mcSymViews)?.Read(item);
+        if(viewsVal==null || (Convert.ToInt32(viewsVal,CultureInfo.InvariantCulture)&1)==0) return null;
+        string? rawSide=(isZone ? mcZoneSide : mcSymSide)?.Read(item) as string;
+        if(!VisibleForControlledSide(rawSide,controlledSide,isZone,opposing)) return null;
+
+        object? geometry=(isZone ? mcZoneGeometry : mcSymGeometry)?.Read(item);
+        if(geometry==null) return null;
+        string rawKind=(isZone ? mcGeoShape?.Read(geometry) : mcSymKind?.Read(item))?.ToString() ?? "";
+        string? kind=MapKind(rawKind);
+        if(kind==null) return null;
+
+        GeoPoint? center=ReadMapGeoPoint(mcGeoCentre?.Read(geometry));
+        GeoPoint[]? points=ReadMapGeoPoints(mcGeoPoints?.Read(geometry)) ?? ReadMapGeoPoints(mcGeoCurvePoints?.Read(geometry));
+        if(center==null && (points==null || points.Length==0)) return null;
+
+        string? labelKey=(isZone ? mcZoneLabelKey : mcSymLabelKey)?.Read(item) as string;
+        string? nameKey=isZone ? mcZoneNameKey?.Read(item) as string : null;
+        string? label=ResolveMapContentText(mcResult,ini,lang,labelKey) ?? ResolveMapContentText(mcResult,ini,lang,nameKey);
+        object? style=(isZone ? mcZoneStyle : mcSymStyle)?.Read(item);
+        string? color=style!=null ? CleanColor(mcStyleColor?.Read(style)?.ToString()) : null;
+        string? zt=isZone ? CleanText(mcZoneType?.Read(item)?.ToString()) : null;
+        string rawId=(isZone ? mcZoneId : mcSymId)?.Read(item) as string ?? index.ToString(CultureInfo.InvariantCulture);
+
+        return new MapAnnotation
+        {
+            AnnotationId=CleanId((isZone ? "zone-" : "sym-")+rawId,index),
+            Kind=kind,
+            Source=isZone ? "authored_zone" : "authored_symbol",
+            Label=label,
+            Color=color,
+            ZoneType=zt,
+            Center=center,
+            RadiusNauticalMiles=PositiveNumber(mcGeoRadius?.Read(geometry)),
+            RadiusXNauticalMiles=PositiveNumber(mcGeoRadiusX?.Read(geometry)),
+            RadiusZNauticalMiles=PositiveNumber(mcGeoRadiusY?.Read(geometry)),
+            WidthNauticalMiles=PositiveNumber(mcGeoWidth?.Read(geometry)),
+            HeightNauticalMiles=PositiveNumber(mcGeoHeight?.Read(geometry)),
+            BearingDegrees=FiniteNumber(mcGeoBearing?.Read(geometry)),
+            Points=points,
+        };
+    }
+
+    private string? ResolveMapContentText(object mcResult,object ini,string lang,string? key)
+    {
+        if(string.IsNullOrWhiteSpace(key)) return null;
+        string? resolved=mcText?.Invoke(mcResult,new[]{ini,key!,lang}) as string;
+        if(!string.IsNullOrWhiteSpace(resolved)) return CleanText(resolved);
+        return CleanText(ReadLocalizedKey(ini,lang,key!) ?? key);
+    }
+
+    private GeoPoint? ReadMapGeoPoint(object? value)
+    {
+        if(value==null || mcPointLat==null || mcPointLon==null) return null;
+        double lat=Convert.ToDouble(mcPointLat.Read(value),CultureInfo.InvariantCulture);
+        double lon=Convert.ToDouble(mcPointLon.Read(value),CultureInfo.InvariantCulture);
+        if(double.IsNaN(lat) || double.IsInfinity(lat) || double.IsNaN(lon) || double.IsInfinity(lon) || lat<-90 || lat>90 || lon<-180 || lon>180) return null;
+        return new GeoPoint {LatitudeDegrees=Math.Round(lat,5),LongitudeDegrees=Math.Round(lon,5)};
+    }
+
+    private GeoPoint[]? ReadMapGeoPoints(object? value)
+    {
+        if(value is not IList list || list.Count==0) return null;
+        var pts=new List<GeoPoint>(Math.Min(list.Count,MapAnnotation.MaximumPoints));
+        for(int i=0;i<list.Count && pts.Count<MapAnnotation.MaximumPoints;i++)
+            if(ReadMapGeoPoint(list[i]) is GeoPoint pt) pts.Add(pt);
+        return pts.Count>0 ? pts.ToArray() : null;
+    }
+
+    private static double? FiniteNumber(object? value)=>
+        NativePlayerObservationSource.FiniteNumber(value) is double v ? Math.Round(v,4) : (double?)null;
+
+    private static double? PositiveNumber(object? value)=>
+        FiniteNumber(value) is double v && v>=0 ? v : (double?)null;
 
     private void ReadAuthoredCollection(object ini,string lang,string controlledSide,string indexSection,string countKey,string itemPrefix,bool isZone,
         List<MapAnnotation> entries,HashSet<string> usedIds)
@@ -398,7 +552,7 @@ public sealed class NativeMapAnnotationsReader
         if(string.Equals(raw,"Oval",StringComparison.OrdinalIgnoreCase)) return "oval";
         if(string.Equals(raw,"Rectangle",StringComparison.OrdinalIgnoreCase) || string.Equals(raw,"Square",StringComparison.OrdinalIgnoreCase)) return "rectangle";
         if(string.Equals(raw,"Polygon",StringComparison.OrdinalIgnoreCase)) return "polygon";
-        if(string.Equals(raw,"Line",StringComparison.OrdinalIgnoreCase)) return "line";
+        if(string.Equals(raw,"Line",StringComparison.OrdinalIgnoreCase) || string.Equals(raw,"Polyline",StringComparison.OrdinalIgnoreCase)) return "line";
         return null;
     }
 

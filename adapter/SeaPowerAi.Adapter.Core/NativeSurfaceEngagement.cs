@@ -22,6 +22,7 @@ public sealed class SurfaceEngagementStatus
     public bool NativeExecutionAccepted {get;internal set;}
     public bool GunWindowEnded {get;internal set;}
     public bool GunExecutionObserved {get;internal set;}
+    public bool ActorDestroyed {get;internal set;}
     public bool SalvoProcessed=>RoundsRemaining==0;
     public string ReasonCode {get;internal set;}="unverified";
 }
@@ -46,7 +47,7 @@ public sealed class NativeSurfaceEngagement
     private readonly Member controllable,hasControl,destroyed,formation,manual,stateMachine,currentState,course,courseValue,currentOrder,orderValue,orderType,
         ammunition,ammunitionCount,entryKey,entryValue,parameters,ammoType,targetType,label,queue,shots,requestUid,center;
     private readonly object missileType,surfaceTarget,airTarget;
-    private readonly Member? hasSecondaryTarget,secondaryTarget,ammoSubtype;
+    private readonly Member? hasSecondaryTarget,secondaryTarget,ammoSubtype,despawned;
     private readonly object? projectileType;
     private readonly Member? actorParameters,gunMounts,mountExecuting,mountUid,mountInoperable,inoperableValue,mountOffline;
     private readonly MethodInfo? endMountTask,ammoCompatible;
@@ -57,8 +58,8 @@ public sealed class NativeSurfaceEngagement
     private readonly MethodInfo toLocal,add,remove,anyExecuting;
     private readonly Func<object,string,int> amount;
     private readonly Func<object,object,bool> requiresTarget;
-    private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff;
-    private readonly Member? chaffMounts,chaffAmmo,airborne,helicopterAirborne;
+    private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff, chaffRoundReady, chaffLaunchRound;
+    private readonly Member? chaffMounts,chaffAmmo,chaffRounds,chaffRoundAmmo,chaffEmpty,airborne,helicopterAirborne;
     private readonly Type? helicopter;
     private readonly AirDefenseActivity? airDefense;
     private ConditionalWeakTable<object,Dictionary<string,string>> weaponIds=new ConditionalWeakTable<object,Dictionary<string,string>>();
@@ -77,7 +78,7 @@ public sealed class NativeSurfaceEngagement
         this.source=source;
         Type actor=game.GetType("SeaPower.ObjectBase",true)!,ammo=game.GetType("SeaPower.Ammunition",true)!,request=game.GetType("SeaPower.EngageTask",true)!;
         vessel=game.GetType("SeaPower.Vessel",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;defaultState=game.GetType("VesselStates.Default",true)!;
-        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");despawned=TryBind(actor,"IsDespawned");formation=Bind(actor,"Formation");manual=Bind(actor,"_playerCommandOverride");
         stateMachine=Bind(actor,"StateMachine");currentState=Bind(stateMachine.ValueType,"CurrentState");course=Bind(actor,"CourseCommand");courseValue=Bind(course.ValueType,"Value");
         currentOrder=Bind(actor,"CurrentOrder");orderValue=Bind(currentOrder.ValueType,"Value");orderType=Bind(orderValue.ValueType,"OrderType");
         ammunition=Bind(actor,"AmmunitionNameToAmmunitionDictionary");ammunitionCount=Bind(ammunition.ValueType,"Count");
@@ -130,6 +131,15 @@ public sealed class NativeSurfaceEngagement
             chaffMounts=Bind(actorParameters!.ValueType,"_chaffWeapons");chaffAmmo=Bind(chaff,"_ammoInUse");
             chaffReady=chaff.GetMethod("readyToLaunch",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_readiness");
             launchChaff=chaff.GetMethod("launchChaff",Type.EmptyTypes) ?? throw new MissingMethodException("native_chaff_launch");
+            chaffRounds=TryBind(chaff,"_rounds");
+            if (chaffRounds!=null && chaffRounds.ValueType.IsGenericType)
+            {
+                Type roundType=chaffRounds.ValueType.GetGenericArguments()[0];
+                chaffRoundAmmo=TryBind(roundType,"Ammo");
+                chaffEmpty=TryBind(chaff,"_isEmpty");
+                chaffRoundReady=chaff.GetMethod("RoundReady",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType},null);
+                chaffLaunchRound=chaff.GetMethod("LaunchRound",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType,typeof(string)},null);
+            }
             var ammoSystemsMethod=actor.GetMethod("GetWeaponSystemsForAmmunition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool)},null);
             if (ammoSystemsMethod!=null)
             {
@@ -188,12 +198,27 @@ public sealed class NativeSurfaceEngagement
         foreach (var item in list) if (item.Id==taskId) return item;
         return null;
     }
+    private bool TryFindReadyChaffRound(object mount,object ammo,out object? round)
+    {
+        round=null;
+        if (chaffRounds!=null && chaffRoundAmmo!=null && chaffRoundReady!=null)
+        {
+            if (chaffEmpty!=null && chaffEmpty.Read(mount) is true) return false;
+            if (chaffRounds.Read(mount) is not IList rounds) return false;
+            for (int i=0;i<rounds.Count;i++)
+                if (rounds[i] is object candidate && ReferenceEquals(chaffRoundAmmo.Read(candidate),ammo) &&
+                    (bool)chaffRoundReady.Invoke(mount,new[]{candidate})!)
+                {round=candidate;return true;}
+            return false;
+        }
+        return ReferenceEquals(chaffAmmo!.Read(mount),ammo) && (bool)chaffReady!.Invoke(mount,null)!;
+    }
     private bool HasReadyChaffMount(object actor,object? ammo)
     {
         if (ammo==null || chaffMounts==null || chaffAmmo==null || chaffReady==null || actorParameters==null) return false;
         if (chaffMounts.Read(actorParameters.Read(actor)) is not IList mounts) return false;
         foreach (object? mount in mounts)
-            if (mount!=null && ReferenceEquals(chaffAmmo.Read(mount),ammo) && (bool)chaffReady.Invoke(mount,null)!) return true;
+            if (mount!=null && TryFindReadyChaffRound(mount,ammo,out _)) return true;
         return false;
     }
     private int Remaining(string actorId)=>PlatformCommand ? Math.Max(0,MaxConcurrentOwned-(ActorOwned(actorId)?.Count ?? 0)) : RequestLimit-issued;
@@ -374,9 +399,13 @@ public sealed class NativeSurfaceEngagement
             foreach (object entry in (IEnumerable)ammunitionData!)
                  if (Equals(entryKey.Read(entry),ammunitionCode)) {requested=entryValue.Read(entry);break;}
             if (requested!=null && chaffMounts!.Read(actorParameters!.Read(authority.Actor)) is IList mounts)
-                foreach (object mount in mounts)
-                    if (ReferenceEquals(chaffAmmo!.Read(mount),requested) && (bool)chaffReady!.Invoke(mount,null)!)
-                     {launchChaff!.Invoke(mount,null);CountRequest(actorId);reason="native_chaff_order_returned_check_observation";return true;}
+                foreach (object? mount in mounts)
+                    if (mount!=null && TryFindReadyChaffRound(mount,requested,out object? round))
+                    {
+                        if (round!=null && chaffLaunchRound!=null) chaffLaunchRound.Invoke(mount,new[]{round,"release"});
+                        else launchChaff!.Invoke(mount,null);
+                        CountRequest(actorId);reason="native_chaff_order_returned_check_observation";return true;
+                    }
             reason="no_ready_chaff_mount";return false;
         }
         double? gunDeadline=null;
@@ -432,10 +461,18 @@ public sealed class NativeSurfaceEngagement
         cancelledReasons.Remove(task);
         cancelledReasons.Add(task,code);
     }
+    private bool IsActorDestroyed(object actor)=>(bool)destroyed.Read(actor)! || (despawned!=null && despawned.Read(actor) is true);
     private SurfaceEngagementStatus InspectItem(Owned item)
     {
         var result=new SurfaceEngagementStatus {TaskId=item.Id,ActorId=item.ActorId,SceneGeneration=item.Scene};
-        if (!source.CanCleanUpOwnedActor(item.Authority)) {result.ReasonCode="actor_or_authority_changed";return result;}
+        bool canCleanAlive=source.CanCleanUpOwnedActor(item.Authority);
+        if (IsActorDestroyed(item.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(item.Authority)))
+        {
+            result.PresenceKnown=true;result.RequestPresent=false;result.CanRelease=true;result.ActorDestroyed=true;
+            result.ReasonCode="actor_destroyed";
+            return result;
+        }
+        if (!canCleanAlive) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
         if (item.IsGun)
         {
@@ -473,9 +510,19 @@ public sealed class NativeSurfaceEngagement
     }
     public bool HasTask(string actorId,string taskId)=>FindOwned(actorId,taskId)!=null;
     internal bool TryReadOwnedClock(string actor,out double simulation)
-    {simulation=0;return FindOwned(actor) is { } item && source.TryReadOwnedClock(item.Authority,out simulation);}
+    {
+        simulation=0;
+        if (FindOwned(actor) is not { } item) return false;
+        return source.TryReadOwnedClock(item.Authority,out simulation) ||
+            (IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation));
+    }
     internal bool TryReadOwnedClock(string actor,string taskId,out double simulation)
-    {simulation=0;return FindOwned(actor,taskId) is { } item && source.TryReadOwnedClock(item.Authority,out simulation);}
+    {
+        simulation=0;
+        if (FindOwned(actor,taskId) is not { } item) return false;
+        return source.TryReadOwnedClock(item.Authority,out simulation) ||
+            (IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation));
+    }
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
         if (source.SurfaceEngagementMode==null) return;
@@ -535,7 +582,28 @@ public sealed class NativeSurfaceEngagement
     public bool TryRelease(string actorId,string taskId,out string reason)
     {
         if (FindOwned(actorId,taskId) is not { } item) {reason="foreign_or_unknown_task";return false;}
-        if (!source.CanCleanUpOwnedActor(item.Authority)) {reason="actor_or_authority_changed";return false;}
+        bool canCleanAlive=source.CanCleanUpOwnedActor(item.Authority);
+        if (IsActorDestroyed(item.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(item.Authority)))
+        {
+            // A destroyed or despawned actor can no longer execute weapon tasks; best-effort clear any
+            // leftover entries while the wreck is still in the registry, then retire the owned record.
+            if (canCleanAlive)
+            {
+                try
+                {
+                    if (item.IsGun)
+                    {
+                        var request=FindRequest(item);
+                        if (request!=null) remove.Invoke(item.Actor,new[] {request});
+                        StopGunMounts(item);
+                    }
+                    else if (Present(item)) remove.Invoke(item.Actor,new[] {item.Task});
+                }
+                catch (Exception exception) when (!(exception is OutOfMemoryException)) {}
+            }
+            RemoveOwned(actorId,item);reason="actor_destroyed";return true;
+        }
+        if (!canCleanAlive) {reason="actor_or_authority_changed";return false;}
         try
         {
             if (item.IsGun)

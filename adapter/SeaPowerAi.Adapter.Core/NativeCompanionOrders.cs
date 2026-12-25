@@ -12,12 +12,12 @@ namespace SeaPowerAi.Adapter.Core;
 public sealed class NativeCompanionOrders
 {
     private readonly NativePlayerObservationSource source;
+    private readonly NativeTacticalDoctrine doctrineAdapter;
     private readonly Type airplane,helicopter,submarine;
-    private readonly Member controllable,hasControl,destroyed,isPlayer,airborne,helicopterAirborne,parameters,deck,unitRoles,
+    private readonly Member controllable,hasControl,destroyed,airborne,helicopterAirborne,parameters,deck,unitRoles,
         cavitationForbidden,cavitationValue,weaponStatus,airParams,helicopterParams,airHeights,helicopterHeights,
-        initialLoadout,hasSonobuoys,sonobuoyState,sonobuoyValue,tacticalDoctrine,autoAttackSurface,allowAlignment,aaSalvoSize,
-        fightersDoNotEngage,surfaceOverride,surfaceValue,optionOverride,optionValue,sprintAndDrift,legacyFightersDoNotEngage,doctrineBoolValue;
-    private readonly object airfieldRole,carrierRole,cvsRole,cvlRole,fighterRole,salvoOne,salvoTwo,salvoSaturation;
+        initialLoadout,hasSonobuoys,sonobuoyState,sonobuoyValue;
+    private readonly object airfieldRole,carrierRole,cvsRole,cvlRole;
     private readonly MethodInfo setDepth,airHeight,helicopterHeight,setPosture,toFeet;
     private readonly Member stateMachine,currentState,statePriority,subDefault,torpedoEvasion,threateningTorpedo,unitDefense,manual,despawned;
     private readonly MethodInfo setState;
@@ -34,13 +34,13 @@ public sealed class NativeCompanionOrders
             onBoard=game.GetType("SeaPower.VehicleTypeOnBoard",true)!,squadron=game.GetType("SeaPower.Squadron",true)!;
         airplane=game.GetType("SeaPower.Aircraft",true)!;helicopter=game.GetType("SeaPower.Helicopter",true)!;submarine=game.GetType("SeaPower.Submarine",true)!;
         Type launchParameters=game.GetType("SeaPower.LaunchTaskParameters",true)!;
-        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");isPlayer=Bind(actor,"IsPlayerObject");
+        controllable=Bind(actor,"IsControllable");hasControl=Bind(actor,"HasControl");destroyed=Bind(actor,"IsDestroyed");
         airborne=Bind(airplane,"_isInFlight");helicopterAirborne=Bind(helicopter,"_isInFlight");
         parameters=Bind(actor,"_obp");deck=Bind(parameters.ValueType,"_flightDeck");
         unitRoles=Bind(parameters.ValueType,"_unitRoles");
         var roleType=unitRoles.ValueType.GetGenericArguments()[0];
         airfieldRole=Enum.Parse(roleType,"Airfield");carrierRole=Enum.Parse(roleType,"Carrier");
-        cvsRole=Enum.Parse(roleType,"CVS");cvlRole=Enum.Parse(roleType,"CVL");fighterRole=Enum.Parse(roleType,"Fighter");
+        cvsRole=Enum.Parse(roleType,"CVS");cvlRole=Enum.Parse(roleType,"CVL");
         deckQueue=new NativeFlightDeckQueue(game,deck.ValueType,onBoard,fit,squadron,launchParameters);
         airParams=Bind(airplane,"Ap");helicopterParams=Bind(helicopter,"_hp");airHeights=Bind(airParams.ValueType,"_presetAltitudes");helicopterHeights=Bind(helicopterParams.ValueType,"_presetAltitudes");
         airHeight=Method(airplane,"setPresetHeight",typeof(int),typeof(bool));helicopterHeight=Method(helicopter,"setPresetHeight",typeof(int),typeof(bool));
@@ -54,15 +54,7 @@ public sealed class NativeCompanionOrders
         toFeet=game.GetType("SeaPower.Utils",true)!.GetMethod("unityHeightToFeet",new[]{typeof(float)}) ?? throw new MissingMethodException("native_height_conversion");
         cavitationForbidden=Bind(actor,"CavitationForbidden");cavitationValue=Bind(cavitationForbidden.ValueType,"Value");
         weaponStatus=Bind(actor,"_weaponStatus");setPosture=Method(actor,"SetWeaponStatus",weaponStatus.ValueType,typeof(bool));
-        tacticalDoctrine=Bind(actor,"TacticalDoctrine");autoAttackSurface=Bind(tacticalDoctrine.ValueType,"AutoAttackSurface");
-        allowAlignment=Bind(tacticalDoctrine.ValueType,"AllowAlignment");aaSalvoSize=Bind(tacticalDoctrine.ValueType,"AASalvoSize");
-        fightersDoNotEngage=Bind(tacticalDoctrine.ValueType,"FightersDoNotEngageAntiShipMissiles");
-        surfaceOverride=Bind(autoAttackSurface.ValueType,"IsSet");surfaceValue=Bind(autoAttackSurface.ValueType,"Value");
-        optionOverride=Bind(aaSalvoSize.ValueType,"IsSet");optionValue=Bind(aaSalvoSize.ValueType,"Value");
-        salvoOne=Enum.Parse(optionValue.ValueType,"One");salvoTwo=Enum.Parse(optionValue.ValueType,"Two");
-        salvoSaturation=Enum.Parse(optionValue.ValueType,"Saturation");
-        sprintAndDrift=Bind(actor,"SprintAndDriftDoctrine");legacyFightersDoNotEngage=Bind(actor,"FighterDoNotEngageAntiShipMissilesDoctrine");
-        doctrineBoolValue=Bind(sprintAndDrift.ValueType,"Value");
+        doctrineAdapter=new NativeTacticalDoctrine(game);
         initialLoadout=Bind(actor,"_initialLoadoutCapabilities");hasSonobuoys=Bind(initialLoadout.ValueType,"_hasSonobuoys");
         sonobuoyState=Bind(actor,"SonoDeployState");sonobuoyValue=Bind(sonobuoyState.ValueType,"Value");
         recovery=new NativeAircraftRecovery(actor);
@@ -249,72 +241,8 @@ public sealed class NativeCompanionOrders
         reason=start?"native_evasion_started":"native_evasion_stopped";return true;
     }
 
-    private bool IsFighter(object actor)=>parameters.Read(actor) is object p && unitRoles.Read(p) is IList roles && roles.Contains(fighterRole);
-    private bool TrySetDoctrine(object actor,CommandEnvelope command)
-    {
-        string? value=command.SettingValue;
-        bool updateOnly=value=="update";
-        string? posture=updateOnly ? null : value switch {"hold"=>"Hold","tight"=>"Tight","free_air" or "free_air_surface"=>"Free",_=>null};
-        bool hasStandingOrders=command.SprintAndDrift!=null || command.AllowAlignment!=null || command.AaSalvoSize!=null || command.FightersEngageAshm!=null;
-        if ((!updateOnly && posture==null) || (updateOnly && !hasStandingOrders)) return false;
-
-        var kind=source.Kind(actor);
-        bool player=(bool)isPlayer.Read(actor)!;
-        object? doctrine=tacticalDoctrine.Read(actor);
-
-        // Validate every requested change before mutating any native setting.
-        object? surfaceSetting=null;
-        if (posture=="Free")
-        {
-            // The stock target picker bypasses AutoAttackSurface for land units.
-            if (kind==UnitKind.Unknown || (kind==UnitKind.Land && value=="free_air") ||
-                doctrine==null || autoAttackSurface.Read(doctrine) is not object setting) return false;
-            surfaceSetting=setting;
-        }
-        object? sprintFlag=null;
-        if (command.SprintAndDrift!=null)
-        {
-            if (kind!=UnitKind.Surface || sprintAndDrift.Read(actor) is not object flag) return false;
-            sprintFlag=flag;
-        }
-        object? alignSetting=null;
-        if (command.AllowAlignment!=null)
-        {
-            if (kind!=UnitKind.Surface || doctrine==null || allowAlignment.Read(doctrine) is not object setting) return false;
-            alignSetting=setting;
-        }
-        object? salvoSetting=null;object? salvoEnum=null;
-        if (command.AaSalvoSize!=null)
-        {
-            salvoEnum=command.AaSalvoSize switch {"one"=>salvoOne,"two"=>salvoTwo,"saturation"=>salvoSaturation,_=>null};
-            if (salvoEnum==null || kind!=UnitKind.Surface || !player || doctrine==null || aaSalvoSize.Read(doctrine) is not object setting) return false;
-            salvoSetting=setting;
-        }
-        object? fighterSetting=null;object? legacyFighterFlag=null;
-        if (command.FightersEngageAshm!=null)
-        {
-            if (kind!=UnitKind.Aircraft || !player || !IsFighter(actor) || doctrine==null ||
-                fightersDoNotEngage.Read(doctrine) is not object setting || legacyFightersDoNotEngage.Read(actor) is not object legacy) return false;
-            fighterSetting=setting;legacyFighterFlag=legacy;
-        }
-
-        if (sprintFlag!=null) doctrineBoolValue.Write(sprintFlag,command.SprintAndDrift!.Value);
-        if (alignSetting!=null) {surfaceOverride.Write(alignSetting,true);surfaceValue.Write(alignSetting,command.AllowAlignment!.Value);}
-        if (salvoSetting!=null) {optionOverride.Write(salvoSetting,true);optionValue.Write(salvoSetting,salvoEnum!);}
-        if (fighterSetting!=null)
-        {
-            bool block=!command.FightersEngageAshm!.Value;
-            surfaceOverride.Write(fighterSetting,true);surfaceValue.Write(fighterSetting,block);
-            // Clear/match the legacy per-unit flag that Sea Power ORs with TacticalDoctrine.
-            doctrineBoolValue.Write(legacyFighterFlag!,block);
-        }
-        if (posture!=null)
-        {
-            if (surfaceSetting!=null) {surfaceOverride.Write(surfaceSetting,true);surfaceValue.Write(surfaceSetting,value=="free_air_surface");}
-            setPosture.Invoke(actor,new[]{Enum.Parse(weaponStatus.ValueType,posture),(object)false});
-        }
-        return true;
-    }
+    private bool TrySetDoctrine(object actor,CommandEnvelope command)=>
+        doctrineAdapter.TryApply(actor,source.Kind(actor),command,setPosture,weaponStatus.ValueType);
     private bool OwnedDeck(long scene,object candidate)=>source.OwnActorId(candidate) is string id &&
         ReferenceEquals(source.ResolveControlledActor(scene,id),candidate) && !(bool)destroyed.Read(candidate)! && Deck(candidate)!=null;
 

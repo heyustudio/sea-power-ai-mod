@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev:setup": "python3 workshop/development.py setup",
+    "dev:sync": "python3 workshop/development.py sync",
     "dev:deploy": "python3 workshop/development.py deploy",
     "dev:game": "python3 workshop/development.py game",
     "workshop:publish": "python3 workshop/publish.py",

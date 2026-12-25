@@ -24,7 +24,7 @@ namespace SeaPowerAi.PlayerBridge;
 public sealed class SurfaceBridgePlugin : BaseUnityPlugin
 {
     // Keep in sync with companion/host/live.ts when changing the live bridge contract.
-    private const string CompanionBridgeRevision="companion-53";
+    private const string CompanionBridgeRevision="companion-54";
     private readonly Stopwatch lifetime=new Stopwatch();
     private readonly ManualResetEvent gameClosing=new ManualResetEvent(false);
     private readonly ManualResetEvent captureRequested=new ManualResetEvent(false);
@@ -561,8 +561,8 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             string hash;
             using (var stream=File.OpenRead(game.Location)) using (var sha=SHA256.Create())
                 hash=BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();
-            if (hash!=NativePlayerObservationSource.SupportedAssemblySha256 || game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId){
-                Logger.LogWarning("Unsupported Sea Power build. This Commander bridge needs 0.9.3/build 261116. Update Commander and restart the game.");return;
+            if (!NativePlayerObservationSource.IsSupportedAssembly(hash,game.ManifestModule.ModuleVersionId.ToString("D"))){
+                Logger.LogWarning("Unsupported Sea Power build. This Commander bridge supports 0.9.3/build 261116 and 0.9.3/build 261216. Update Commander and restart the game.");return;
             }
             if(packaged){
                 string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Sea Power Commander");

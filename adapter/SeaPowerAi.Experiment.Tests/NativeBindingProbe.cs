@@ -22,12 +22,13 @@ public static class NativeBindingProbe
         try
         {
             string path=Path.Combine(directory,"Seapower-Scripts.dll");
+            string hash;
             using (var stream=File.OpenRead(path))
-                if (Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant()!=NativePlayerObservationSource.SupportedAssemblySha256)
-                    throw new InvalidDataException("unsupported_metadata_fingerprint");
+                hash=Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             var game=AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
-            if (game.ManifestModule.ModuleVersionId.ToString("D")!=NativePlayerObservationSource.SupportedModuleVersionId)
-                throw new InvalidDataException("unsupported_metadata_module");
+            string mvid=game.ManifestModule.ModuleVersionId.ToString("D");
+            if (!NativePlayerObservationSource.IsSupportedAssembly(hash,mvid))
+                throw new InvalidDataException("unsupported_metadata_fingerprint");
             phase="source_constructor";
             var source=new NativePlayerObservationSource(game,"local-metadata-audit",allowSurfaceCommands:true);
             phase="objective_constructor";_=new PlayerMissionObjectivesReader(game);
@@ -46,6 +47,8 @@ public static class NativeBindingProbe
             phase="contact_engagement_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"guided-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.GuidedMode));
             phase="surface_salvo_constructor";_=new NativeSurfaceEngagement(game,new NativePlayerObservationSource(game,"salvo-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.SalvoMode));
             phase="platform_constructor";var platform=new NativePlayerObservationSource(game,"platform-metadata-audit",allowSurfaceCommands:true,surfaceEngagementMode:NativeSurfaceEngagement.PlatformMode,companionIdentity:new CompanionMatchIdentity());var engagement=new NativeSurfaceEngagement(game,platform,observeNativeEngagements:true);_=new NativePlatformControls(game,platform);
+            var tacticalDoctrine=new NativeTacticalDoctrine(game);
+            if (!tacticalDoctrine.HasAutoEngageCleanupBindings) throw new MissingMemberException("SeaPower.ObjectBase","auto_engage_cleanup_bindings");
             phase="engagement_range_metadata";_=new NativeEngagementRange(game,platform,engagement);
             phase="platform_movement_constructor";_=new NativeSurfaceNavigation(game,platform,requireExplicitSelection:true);
             phase="battlefield_metadata";_=new NativeBattlefieldTelemetry(game,platform);_=new NativeCompanionOrders(game,platform);
@@ -124,11 +127,27 @@ public static class NativeBindingProbe
                 throw new MissingFieldException("FlightDeck","_currentAmmo");
             if(flightDeckType.GetField("_accountableAmmunition",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)?.FieldType!=typeof(System.Collections.Generic.Dictionary<string,int>))
                 throw new MissingFieldException("FlightDeck","_accountableAmmunition");
-            var launch=flightDeckType.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
+            var slotType=game.GetType("SeaPower.FlightDeckParking+Slot",false);
+            var launchPointType=game.GetType("SeaPower.LaunchPoint",false);
+            var launch=slotType!=null && launchPointType!=null
+                ? flightDeckType.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
+                    null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
+                        game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!,slotType,launchPointType},null)
+                : null;
+            launch??=flightDeckType.GetMethod("launchVehicle",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,
                 null,new[]{game.GetType("SeaPower.Elevator",true)!,typeof(int),typeof(int),typeof(int),typeof(int),
                     game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);
             if(launch?.ReturnType!=game.GetType("SeaPower.ObjectBase",true))throw new MissingMethodException("FlightDeck","launchVehicle");
+            phase="tactical_doctrine_metadata";
+            _=new NativeTacticalDoctrine(game);
             phase="cinema_selection_hooks";
+            var mainGameInner=game.GetType("SeapowerUI.ViewModels.MainGameViewModel+<>c",true)!;
+            if((mainGameInner.GetMethod("<OnStart>b__246_1",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(object)},null)
+                ?? mainGameInner.GetMethod("<OnStart>b__247_1",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(object)},null))==null)
+                throw new MissingMethodException("MainGameViewModel+<>c","<OnStart>b__246_1|<OnStart>b__247_1");
+            if(game.GetType("SeapowerUI.ViewModels.MissionEditorGameplayAnchorItem",true)!.GetMethod("<get_ReturnSelectedAircraftCommand>b__46_0",
+                BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                throw new MissingMethodException("MissionEditorGameplayAnchorItem","<get_ReturnSelectedAircraftCommand>b__46_0");
             foreach(var typeName in new[]{"SeapowerUI.MapUnitViewModel","SeapowerUI.MapFormationViewModel"})
             {
                 var prop=game.GetType(typeName,true)!.GetProperty("Selected",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic);

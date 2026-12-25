@@ -15,6 +15,7 @@ public sealed class NativeEngagementRange
     private readonly Member plotActor,identified,identifiedValue,destroyed,geoPosition,transform,position,x,y,z,
         parameters,ammoType,guidanceType,launchRanges,minimum,kinematic,sensor,terrain,unscreened;
     private readonly MethodInfo getAmmo,compatible,getRanges,slantToHorizontal;
+    private readonly bool getRangesHasRangeOnly;
 
     public NativeEngagementRange(Assembly game,NativePlayerObservationSource source,NativeSurfaceEngagement weapons)
     {
@@ -28,14 +29,23 @@ public sealed class NativeEngagementRange
         compatible=Method(actor,"DoesAmmoMatchTarget",typeof(string),actor,typeof(bool));
         parameters=Bind(getAmmo.ReturnType,"_ap");ammoType=Bind(parameters.ValueType,"_type");guidanceType=Bind(parameters.ValueType,"_guidanceType");
         launchRanges=Bind(parameters.ValueType,"_launchRangesInUnity");minimum=Bind(launchRanges.ValueType,"x");
-        getRanges=Method(actor,"GetMaxEngagementRanges",actor,getAmmo.ReturnType,typeof(bool),typeof(bool),typeof(bool),typeof(Nullable<>).MakeGenericType(vector));
+        var nullableVector=typeof(Nullable<>).MakeGenericType(vector);
+        if (TryMethod(actor,"GetMaxEngagementRanges",actor,getAmmo.ReturnType,typeof(bool),typeof(bool),typeof(bool),nullableVector,typeof(bool)) is MethodInfo betaRanges)
+        {
+            getRanges=betaRanges;getRangesHasRangeOnly=true;
+        }
+        else
+        {
+            getRanges=Method(actor,"GetMaxEngagementRanges",actor,getAmmo.ReturnType,typeof(bool),typeof(bool),typeof(bool),nullableVector);
+        }
         kinematic=Bind(getRanges.ReturnType,"KinematicRange");sensor=Bind(getRanges.ReturnType,"SensorRange");
         terrain=Bind(getRanges.ReturnType,"TerrainRange");unscreened=Bind(getRanges.ReturnType,"UnscreenedSensorRange");
         slantToHorizontal=Method(game.GetType("SeaPower.Utils",true)!,"SlantToHorizontalRange",typeof(float),typeof(float));
     }
 
     private static Member Bind(Type type,string name)=>NativePlayerObservationSource.Bind(type,name);
-    private static MethodInfo Method(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static,null,args,null)
+    private static MethodInfo? TryMethod(Type type,string name,params Type[] args)=>type.GetMethod(name,BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance|BindingFlags.Static,null,args,null);
+    private static MethodInfo Method(Type type,string name,params Type[] args)=>TryMethod(type,name,args)
         ??throw new MissingMethodException(type.FullName,name);
     private static float Read(Member member,object instance)=>(float)member.Read(instance)!;
 
@@ -54,7 +64,9 @@ public sealed class NativeEngagementRange
 
         // Same engine query and limits as UpdateDisplayedRange, including its unidentified-track
         // masking and the bomb slant-to-horizontal conversion. Never export the true target pose.
-        var result=getRanges.Invoke(actor,new object?[]{target,ammo,false,false,true,null})!;
+        var result=getRanges.Invoke(actor,getRangesHasRangeOnly
+            ? new object?[]{target,ammo,false,false,true,null,false}
+            : new object?[]{target,ammo,false,false,true,null})!;
         float travel=Read(kinematic,result),guidance=Read(sensor,result),sight=Read(terrain,result),withoutScreen=Read(unscreened,result);
         var origin=position.Read(transform.Read(actor))!;var destination=position.Read(transform.Read(target))!;
         float dy=Read(y,origin)-Read(y,destination);

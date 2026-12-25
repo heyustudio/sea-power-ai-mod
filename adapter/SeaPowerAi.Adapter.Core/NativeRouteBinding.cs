@@ -22,7 +22,8 @@ public sealed partial class NativeSurfaceNavigation
         private readonly Type aircraft,refuelSystem;
         private readonly object refuel;
         private readonly Member aircraftInFlight,parameters,equipment,canTanker,canReceive,currentOrder,orderValue,orderType,orderTarget;
-        private readonly Member? supplySystems,isAerialRefuelSystem,supplyCanRefuel,fuelCargoCurrent,fuelCargoCapacity,activeAerialReceiver,aerialRefuelReceivers;
+        private readonly Member? supplySystems,isAerialRefuelSystem,supplyCanRefuel,fuelCargoCurrent,fuelCargoCapacity,
+            activeAerialReceiver,activeAerialReceivers,connectedAerialReceivers,aerialRefuelReceivers;
         private readonly Member weaponStatus,plotTarget,stations,leaderStation,stationUnit,mode,attackTriggered,waypointPosition,attackAmmo,attackCount;
         private readonly Member stationPosition,rotationOverride,overrideEnabled,overrideRotates,rotateStations,pattern,spacing,east,up,north;
         private readonly Member airRadar,surfaceRadar,sonar,tow;
@@ -143,7 +144,11 @@ public sealed partial class NativeSurfaceNavigation
                 supplyCanRefuel=Bind(supplyType,"CanRefuel");
                 fuelCargoCurrent=Bind(supplyType,"FuelCargoCurrent");
                 fuelCargoCapacity=Bind(supplyType,"FuelCargoCapacity");
-                activeAerialReceiver=Bind(supplyType,"_activeAerialRefuelReceiver");
+                activeAerialReceiver=TryBind(supplyType,"_activeAerialRefuelReceiver");
+                activeAerialReceivers=TryBind(supplyType,"_aerialRefuelActive");
+                connectedAerialReceivers=TryBind(supplyType,"_aerialRefuelConnected");
+                if (activeAerialReceiver==null && activeAerialReceivers==null)
+                    throw new MissingMemberException(supplyType.FullName,"_activeAerialRefuelReceiver");
                 aerialRefuelReceivers=Bind(supplyType,"_aerialRefuelReceivers");
             }
             plotTarget=Bind(game.GetType("SeaPower.Vehicle",true)!,"Object");
@@ -221,6 +226,27 @@ public sealed partial class NativeSurfaceNavigation
             return null;
         }
         public bool TankerHasFuel(object tanker)=>AerialSupplySystem(tanker) is not object system || Equals(supplyCanRefuel!.Read(system),true);
+        private string? FirstActiveReceiverId(object system,Func<object,string?> ownActorId)
+        {
+            if (activeAerialReceiver!=null)
+                return activeAerialReceiver.Read(system) is object active ? ownActorId(active) : null;
+            if (connectedAerialReceivers?.Read(system) is IEnumerable connected)
+                foreach (object? member in connected)
+                    if (member!=null && ownActorId(member) is string id) return id;
+            if (activeAerialReceivers?.Read(system) is IEnumerable activeSet)
+                foreach (object? member in activeSet)
+                    if (member!=null && ownActorId(member) is string id) return id;
+            return null;
+        }
+        private bool IsActiveReceiver(object system,object receiver)
+        {
+            if (activeAerialReceiver!=null) return ReferenceEquals(activeAerialReceiver.Read(system),receiver);
+            if (connectedAerialReceivers?.Read(system) is IEnumerable connected)
+                foreach (object? member in connected) if (ReferenceEquals(member,receiver)) return true;
+            if (activeAerialReceivers?.Read(system) is IEnumerable activeSet)
+                foreach (object? member in activeSet) if (ReferenceEquals(member,receiver)) return true;
+            return false;
+        }
         public TankerRefuelStatus? ReadTankerStatus(object tanker,Func<object,string?> ownActorId)
         {
             if (AerialSupplySystem(tanker) is not object system) return null;
@@ -229,7 +255,7 @@ public sealed partial class NativeSurfaceNavigation
             if (NativePlayerObservationSource.FiniteNumber(fuelCargoCurrent!.Read(system)) is double current &&
                 NativePlayerObservationSource.FiniteNumber(fuelCargoCapacity!.Read(system)) is double capacity)
                 cargoPct=capacity>0 ? Math.Round(Math.Max(0,Math.Min(100,100*current/capacity)),1) : 0;
-            string? activeId=activeAerialReceiver!.Read(system) is object active ? ownActorId(active) : null;
+            string? activeId=FirstActiveReceiverId(system,ownActorId);
             string[]? queueIds=null;
             if (aerialRefuelReceivers!.Read(system) is IList receivers && receivers.Count>0)
             {
@@ -246,9 +272,8 @@ public sealed partial class NativeSurfaceNavigation
             bool active=false;int? position=null;string? activeId=null;
             if (AerialSupplySystem(tanker) is object system)
             {
-                object? current=activeAerialReceiver!.Read(system);
-                active=ReferenceEquals(current,receiver);
-                if (!active && current!=null) activeId=ownActorId(current);
+                active=IsActiveReceiver(system,receiver);
+                if (!active) activeId=FirstActiveReceiverId(system,ownActorId);
                 if (aerialRefuelReceivers!.Read(system) is IList receivers)
                     for (int i=0;i<receivers.Count;i++)
                         if (ReferenceEquals(receivers[i],receiver)) {position=i+1;break;}
