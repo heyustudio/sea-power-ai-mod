@@ -120,6 +120,12 @@ internal static class DualBuildCompatibilityChecks
 
         public sealed class ReactiveBool { public bool Value {get;set;} }
 
+        public sealed class AlignUnitToTarget
+        {
+            public int _uid;
+            public object? _guidedWeapon;
+        }
+
         public sealed class EngageTask
         {
             public bool _isAutoAttack;
@@ -131,6 +137,7 @@ internal static class DualBuildCompatibilityChecks
         {
             public bool _executingEngageTask;
             public bool _isAutoEngaging;
+            public int _alignmentUID;
             public EngageTask? _takenEngageTask;
             public ObjectBase? _targetObject;
             public int EndCalls;
@@ -162,6 +169,7 @@ internal static class DualBuildCompatibilityChecks
             public ReactiveBool SprintAndDriftDoctrine {get;}=new();
             public WeaponStatus _weaponStatus=WeaponStatus.Tight;
             public List<EngageTask> _currentEngageTasks=new();
+            public List<AlignUnitToTarget> _alignmentTasks=new();
             public List<int> EndedAlignments=new();
             public void SetWeaponStatus(WeaponStatus status,bool _)=>_weaponStatus=status;
             public void RemoveEngageTask(int index)=>_currentEngageTasks.RemoveAt(index);
@@ -205,20 +213,25 @@ internal static class DualBuildCompatibilityChecks
         public enum MapZoneType {Deployment=0,Patrol=1,Spawn=2}
         public enum MapShape {Point=0,Circle=1,Oval=2,Rectangle=3,Polygon=4,Polyline=5}
         public struct MapGeoPoint { public double Latitude,Longitude; }
+        public struct MapItemColor
+        {
+            public string Raw;
+            public override string ToString()=>Raw;
+        }
         public sealed class MapGeometry
         {
             public MapShape Shape {get;set;}
             public MapGeoPoint? Centre {get;set;}
-            public float? RadiusNm {get;set;}
-            public float? RadiusXNm {get;set;}
-            public float? RadiusYNm {get;set;}
-            public float? WidthNm {get;set;}
-            public float? HeightNm {get;set;}
+            public double? RadiusNm {get;set;}
+            public double? RadiusXNm {get;set;}
+            public double? RadiusYNm {get;set;}
+            public double? WidthNm {get;set;}
+            public double? HeightNm {get;set;}
             public double? BearingDeg {get;set;}
             public List<MapGeoPoint>? Points {get;set;}
             public List<MapGeoPoint>? CurvePoints {get;set;}
         }
-        public sealed class MapStyle { public string? Color {get;set;} }
+        public sealed class MapStyle { public MapItemColor? Color {get;set;} }
         public sealed class MapSymbol
         {
             public string Id {get;set;}="";
@@ -248,6 +261,7 @@ internal static class DualBuildCompatibilityChecks
         public sealed class MissionMapContentResult
         {
             public MapContent MapContent {get;}=new();
+            public List<string> LegacySections {get;}=new();
             public Dictionary<string,string> Texts=new();
             public string? Text(SeaPower.IniHandler _,string key,string lang)=>Texts.TryGetValue(key,out var v)?v:null;
         }
@@ -296,6 +310,7 @@ internal static class DualBuildCompatibilityChecks
     {
         var asm=new MappedAssembly(new Dictionary<string,Type> {
             ["SeaPower.ObjectBase"]=typeof(Beta261216.ObjectBase),
+            ["SeaPower.AlignUnitToTarget"]=typeof(Beta261216.AlignUnitToTarget),
             ["SeaPower.EngageTask"]=typeof(Beta261216.EngageTask),
             ["SeaPower.WeaponSystem"]=typeof(Beta261216.WeaponSystem),
             ["SeaPower.AutoEngageRule"]=typeof(Beta261216.AutoEngageRule),
@@ -326,8 +341,17 @@ internal static class DualBuildCompatibilityChecks
         Check(ship.TacticalDoctrine.AutoEngageRuleSet.IsSet,"override marked IsSet");
         var d1=adapter.ReadResolved(ship,UnitKind.Surface)!;
         Check(d1.AutoAttackSurface==true && d1.AaSalvoSize=="one" && d1.AllowAlignment==false && d1.SprintAndDrift==true &&
-            d1.AutoUseAntiShipMissilesAgainstSurface==true,"261216 ship override reads back (IsSet before ReplaceRules preserved rules)");
+            d1.WeaponsTightHostileAircraft==false && d1.AutoUseAntiShipMissilesAgainstSurface==true,
+            "261216 ship override reads back (IsSet before ReplaceRules preserved rules, WeaponsTightHostileAircraft unchanged)");
         Check(playerRoot.ResolvedRules.Count==3,"parent root rule set was not mutated");
+        // Verify missile-defense saturation rule uses WeaponsTight so FirstPassingSaturation matches on Weapons Tight.
+        var ashmBit=1<<(int)Beta261216.AutoEngageTargetCategory.AntiShipMissile;
+        var medAirBit=1<<(int)Beta261216.AutoEngageTargetCategory.MediumAircraft;
+        var tightMissileSat=ship.TacticalDoctrine.AutoEngageRuleSet.Rules.Find(r=>r.HasSaturation && (r.TargetMask&ashmBit)!=0);
+        var freeAirSat=ship.TacticalDoctrine.AutoEngageRuleSet.Rules.Find(r=>r.HasSaturation && (r.TargetMask&medAirBit)!=0);
+        Check(tightMissileSat!=null && tightMissileSat.Policy==Beta261216.AutoEngagePolicy.WeaponsTight && tightMissileSat.SaturationValue==1f &&
+            freeAirSat!=null && freeAirSat.Policy==Beta261216.AutoEngagePolicy.WeaponsFree && freeAirSat.SaturationValue==1f,
+            "aa_salvo_size splits missile defense onto WeaponsTight while preserving aircraft WeaponsFree policy");
 
         // Switch salvo to two then back to saturation, and back to free_air
         Check(adapter.TryApply(ship,UnitKind.Surface,new CommandEnvelope {SettingValue="update",AaSalvoSize="two"},setPosture,wsType),"salvo=two");
@@ -360,21 +384,37 @@ internal static class DualBuildCompatibilityChecks
         var airTarget=new Beta261216.ObjectBase(new Beta261216.TacticalDoctrine(playerRoot,new())) {AirTarget=true};
         var missileTarget=new Beta261216.ObjectBase(new Beta261216.TacticalDoctrine(playerRoot,new())) {WeaponTarget=true};
         var autoSurfaceQueued=new Beta261216.EngageTask {_isAutoAttack=true,_targetObject=surfaceTarget,_uid=11};
+        var guidedAutoSurfaceQueued=new Beta261216.EngageTask {_isAutoAttack=true,_targetObject=surfaceTarget,_uid=14};
         var manualSurfaceQueued=new Beta261216.EngageTask {_isAutoAttack=false,_targetObject=surfaceTarget,_uid=12};
         var autoAirQueued=new Beta261216.EngageTask {_isAutoAttack=true,_targetObject=airTarget,_uid=13};
-        enemyShip._currentEngageTasks.AddRange(new[]{autoSurfaceQueued,manualSurfaceQueued,autoAirQueued});
-        var autoSurfaceMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=true,_targetObject=surfaceTarget};
-        var manualSurfaceMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=false,_targetObject=surfaceTarget};
-        var autoAirMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=true,_targetObject=airTarget};
+        enemyShip._currentEngageTasks.AddRange(new[]{autoSurfaceQueued,guidedAutoSurfaceQueued,manualSurfaceQueued,autoAirQueued});
+        enemyShip._alignmentTasks.Add(new Beta261216.AlignUnitToTarget {_uid=14,_guidedWeapon=new object()});
+        var autoSurfaceMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=true,_alignmentUID=11,_targetObject=surfaceTarget};
+        var manualSurfaceMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=false,_alignmentUID=12,_targetObject=surfaceTarget};
+        var autoAirMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=true,_alignmentUID=13,_targetObject=airTarget};
         enemyShip._obp._weaponSystems.AddRange(new[]{autoSurfaceMount,manualSurfaceMount,autoAirMount});
         Check(adapter.TryApply(enemyShip,UnitKind.Surface,new CommandEnvelope {SettingValue="free_air"},setPosture,wsType),"enemy ship free_air succeeds");
         Check(enemyShip._currentEngageTasks.Count==2 && !enemyShip._currentEngageTasks.Contains(autoSurfaceQueued) &&
+            !enemyShip._currentEngageTasks.Contains(guidedAutoSurfaceQueued) &&
             enemyShip._currentEngageTasks.Contains(manualSurfaceQueued) && enemyShip._currentEngageTasks.Contains(autoAirQueued) &&
-            enemyShip.EndedAlignments.Contains(11),"free_air drops queued surface auto-engage only");
+            enemyShip.EndedAlignments.Contains(11) && !enemyShip.EndedAlignments.Contains(14),
+            "free_air drops queued surface auto-engage only and never ends alignment guiding a live weapon");
         Check(autoSurfaceMount.EndCalls==1 && !autoSurfaceMount._executingEngageTask &&
             manualSurfaceMount.EndCalls==0 && manualSurfaceMount._executingEngageTask &&
             autoAirMount.EndCalls==0 && autoAirMount._executingEngageTask,
             "free_air stops surface auto-engage mount while preserving explicit surface and air-defense mounts");
+
+        // Prepending surface auto-attack past a custom Never rule leaves no duplicate trailing rule.
+        int allSurface=(1<<(int)Beta261216.AutoEngageTargetCategory.Ship)|(1<<(int)Beta261216.AutoEngageTargetCategory.SurfacedSubmarine)|
+            (1<<(int)Beta261216.AutoEngageTargetCategory.Submarine)|(1<<(int)Beta261216.AutoEngageTargetCategory.Land);
+        var customNeverRoot=new Beta261216.TacticalDoctrineAutoEngageRuleSet(null,new List<Beta261216.AutoEngageRule> {
+            new() {DomainMask=0x1F,WeaponMask=0xFFF,TargetMask=allSurface,Policy=Beta261216.AutoEngagePolicy.Never},
+        }) {IsSet=true};
+        var blockedShip=new Beta261216.ObjectBase(new Beta261216.TacticalDoctrine(customNeverRoot,new())) {IsPlayerObject=true,DomainOverride=Beta261216.AutoEngageShooterDomain.Ship};
+        Check(adapter.TryApply(blockedShip,UnitKind.Surface,new CommandEnvelope {SettingValue="free_air_surface"},setPosture,wsType),"free_air_surface overrides broader Never rule");
+        Check(adapter.ReadResolved(blockedShip,UnitKind.Surface)!.AutoAttackSurface==true &&
+            blockedShip.TacticalDoctrine.AutoEngageRuleSet.Rules.Count==2,
+            "free_air_surface prepends once without leaving a duplicate trailing rule");
 
         // Disabling fighters_engage_ashm drops fighter auto-engage against incoming missiles only.
         var autoAshmMount=new Beta261216.WeaponSystem {_executingEngageTask=true,_isAutoEngaging=true,_targetObject=missileTarget};
@@ -400,20 +440,25 @@ internal static class DualBuildCompatibilityChecks
     {
         var creator=new Beta261216.SceneCreator {MapContent=new Beta261216.MissionMapContentResult()};
         creator.MapContent.Texts["RectLabel"]="Patrol Box";
-        creator.MapContent.Texts["ZoneLabel"]="Blue Deployment";
+        creator.MapContent.Texts["ZoneName"]="Red Deployment";
         creator.MapContent.MapContent.Symbols.Add(new Beta261216.MapSymbol {
             Id="S1",Kind=Beta261216.MapSymbolKind.Rectangle,LabelKey="RectLabel",Views=Beta261216.MapViews.All,
-            Style=new Beta261216.MapStyle {Color="Blue"},
+            Style=new Beta261216.MapStyle {Color=new Beta261216.MapItemColor {Raw="#0000FFFF"}},
             Geometry=new Beta261216.MapGeometry {Shape=Beta261216.MapShape.Rectangle,Centre=new Beta261216.MapGeoPoint {Latitude=24.5,Longitude=56.25},WidthNm=10,HeightNm=20,BearingDeg=45},
+        });
+        // Unlocalized LabelKey must yield null (not leak the raw internal key)
+        creator.MapContent.MapContent.Symbols.Add(new Beta261216.MapSymbol {
+            Id="S3",Kind=Beta261216.MapSymbolKind.Circle,LabelKey="Symbol3Label",Views=Beta261216.MapViews.Mission,
+            Geometry=new Beta261216.MapGeometry {Shape=Beta261216.MapShape.Circle,Centre=new Beta261216.MapGeoPoint {Latitude=24.8,Longitude=56.5},RadiusNm=4},
         });
         // Briefing-only symbol must be filtered out
         creator.MapContent.MapContent.Symbols.Add(new Beta261216.MapSymbol {
             Id="S2",Kind=Beta261216.MapSymbolKind.Circle,LabelKey="RectLabel",Views=Beta261216.MapViews.Briefing,
             Geometry=new Beta261216.MapGeometry {Shape=Beta261216.MapShape.Circle,Centre=new Beta261216.MapGeoPoint {Latitude=25,Longitude=57},RadiusNm=5},
         });
-        // Enemy-only zone must be filtered out for player, visible for opposing
+        // Enemy-only zone with unlocalized LabelKey must fall back to localized NameKey
         creator.MapContent.MapContent.Zones.Add(new Beta261216.MapZone {
-            Id="Z1",Type=Beta261216.MapZoneType.Deployment,Side="Taskforce2",LabelKey="ZoneLabel",Views=Beta261216.MapViews.Mission,
+            Id="Z1",Type=Beta261216.MapZoneType.Deployment,Side="Taskforce2",LabelKey="Zone1Label",NameKey="ZoneName",Views=Beta261216.MapViews.Mission,
             Geometry=new Beta261216.MapGeometry {Shape=Beta261216.MapShape.Circle,Centre=new Beta261216.MapGeoPoint {Latitude=26,Longitude=58},RadiusNm=12},
         });
         Beta261216.Singleton<Beta261216.SceneCreator>._instance=creator;
@@ -431,15 +476,42 @@ internal static class DualBuildCompatibilityChecks
         });
         var playerReader=new NativeMapAnnotationsReader(asm,opposing:false,strictBindings:true);
         var playerAnns=playerReader.Capture(null);
-        Check(playerAnns.Known && playerAnns.Entries.Length==1 && playerAnns.Entries[0].AnnotationId=="sym-S1" &&
+        Check(playerAnns.Known && playerAnns.Entries.Length==2 && playerAnns.Entries[0].AnnotationId=="sym-S1" &&
             playerAnns.Entries[0].Label=="Patrol Box" && playerAnns.Entries[0].Kind=="rectangle" &&
-            playerAnns.Entries[0].WidthNauticalMiles==10 && playerAnns.Entries[0].Color=="blue",
-            "261216 MapContent player authored symbol captured and briefing/enemy entries excluded");
+            playerAnns.Entries[0].WidthNauticalMiles==10 && playerAnns.Entries[0].Color=="0000ffff" &&
+            playerAnns.Entries[1].AnnotationId=="sym-S3" && playerAnns.Entries[1].Label==null,
+            "261216 v2 MapContent captures symbols with MapItemColor, omits raw unlocalized keys, and excludes briefing/enemy entries");
 
         var oppReader=new NativeMapAnnotationsReader(asm,opposing:true,strictBindings:true);
         var oppAnns=oppReader.Capture(null);
-        Check(oppAnns.Known && oppAnns.Entries.Length==2 && oppAnns.Entries[1].AnnotationId=="zone-Z1" &&
-            oppAnns.Entries[1].Kind=="circle" && oppAnns.Entries[1].RadiusNauticalMiles==12,
-            "261216 MapContent opposing zone captured");
+        Check(oppAnns.Known && oppAnns.Entries.Length==3 && oppAnns.Entries[2].AnnotationId=="zone-Z1" &&
+            oppAnns.Entries[2].Label=="Red Deployment" && oppAnns.Entries[2].Kind=="circle" && oppAnns.Entries[2].RadiusNauticalMiles==12,
+            "261216 MapContent opposing zone falls back from unlocalized LabelKey to localized NameKey");
+
+        // Legacy-migrated mission (LegacySections non-empty) must read INI Side= directly so enemy-only
+        // non-UnitIcon symbols (which have UnitSide==null after migration) never leak to the player.
+        var legacyCreator=new Beta261216.SceneCreator {MapContent=new Beta261216.MissionMapContentResult()};
+        legacyCreator.MapContent.LegacySections.Add("MapSymbols");
+        legacyCreator.MapContent.MapContent.Symbols.Add(new Beta261216.MapSymbol {
+            Id="EnemySecret",Kind=Beta261216.MapSymbolKind.Circle,LabelKey="EnemySecretLabel",UnitSide=null,Views=Beta261216.MapViews.Mission,
+            Geometry=new Beta261216.MapGeometry {Shape=Beta261216.MapShape.Circle,Centre=new Beta261216.MapGeoPoint {Latitude=31,Longitude=17},RadiusNm=5},
+        });
+        legacyCreator.MissionIni.Values[("MapSymbols","NumberOfSymbols")]="1";
+        legacyCreator.MissionIni.Values[("MapSymbols","Symbol1")]="MapSymbol_EnemySecret";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","Kind")]="Circle";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","VisibleIn")]="Mission";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","Side")]="Red";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","GeoPoint")]="31,17";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","RadiusNm")]="5";
+        legacyCreator.MissionIni.Values[("MapSymbol_EnemySecret","LabelKey")]="EnemySecretLabel";
+        legacyCreator.MissionIni.Values[("Language_en","EnemySecretLabel")]="Red Ambush";
+        Beta261216.Singleton<Beta261216.SceneCreator>._instance=legacyCreator;
+        playerReader.Reset();oppReader.Reset();
+        var legacyPlayer=playerReader.Capture(null);
+        var legacyOpp=oppReader.Capture(null);
+        Check(legacyPlayer.Known && legacyPlayer.Entries.Length==0,
+            "261216 legacy-migrated enemy-only map symbol never leaks to player");
+        Check(legacyOpp.Known && legacyOpp.Entries.Length==1 && legacyOpp.Entries[0].Label=="Red Ambush",
+            "261216 legacy-migrated enemy-only map symbol remains visible to opposing side");
     }
 }

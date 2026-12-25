@@ -672,10 +672,11 @@ public sealed partial class NativeSurfaceNavigation
     }
     private bool StopRoute(QueuedRoute r,out string reason,bool preserveOtherSteering=false)
     {
-        bool canEdit=CanEditRoute(r);
-        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor) && (canEdit || source.CanCleanUpDestroyedActor(r.Authority)))
+        var state=source.InspectCleanupAuthority(r.Authority);
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor))
         {
-            if (canEdit)
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry && SameRoot(r))
             {
                 try
                 {
@@ -689,7 +690,7 @@ public sealed partial class NativeSurfaceNavigation
             }
             ForgetRoute(r);reason="actor_destroyed";return true;
         }
-        if (!canEdit) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
+        if (state!=NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry || !SameRoot(r)) {reason="unsafe_or_unconfirmed_exact_cleanup";return false;}
         var present=PresentLegs(r);
         r.Interrupted=true;
         var future=present.FindAll(l=>Status(l.Task)!="Running");
@@ -700,13 +701,14 @@ public sealed partial class NativeSurfaceNavigation
     private SurfaceNavigationStatus InspectRoute(QueuedRoute r)
     {
         var s=new SurfaceNavigationStatus {ActorId=r.ActorId,TaskId=r.Id,SceneGeneration=r.Scene,State=OwnedTaskState.Interrupted,ReasonCode="native_route_unavailable"};
-        bool canCleanAlive=source.CanCleanUpOwnedActor(r.Authority);
-        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(r.Authority)))
+        var authorityState=source.InspectCleanupAuthority(r.Authority);
+        if (authorityState==NativePlayerObservationSource.CleanupAuthorityState.Invalid) return s;
+        if (platformMovement!=null && !platformMovement.IsAlive(r.Authority.Actor))
         {
             s.NativeTaskPresenceKnown=true;s.NativeTaskPresent=false;s.ReasonCode="actor_destroyed";
             return s;
         }
-        if (!SameRoot(r) || !canCleanAlive) return s;
+        if (!SameRoot(r) || authorityState!=NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) return s;
         var present=PresentLegs(r);s.NativeTaskPresenceKnown=true;s.NativeTaskPresent=present.Count>0;
         s.RetainedRouteIntact=FormationMatchesAtTrigger(r);s.NativeRouteFinished=!s.NativeTaskPresent&&!r.Interrupted&&r.Legs.Count>0&&r.Legs.TrueForAll(l=>l.Finished);
         s.CanCancelSafely=present.Count>0;

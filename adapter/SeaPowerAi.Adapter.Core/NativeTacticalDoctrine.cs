@@ -34,20 +34,22 @@ public sealed class NativeTacticalDoctrine
     private readonly Action<object,float>? setSatValue;
     private readonly Func<object,object>? cloneRule;
     private readonly int domainAircraft,domainShip,weaponSam,weaponAam,weaponAsm,weaponGuns;
-    private readonly int targetMediumAir,targetAshm,targetShip,targetSurfacedSub,targetSubmarine,targetLand;
+    private readonly int targetMediumAir,targetAshm,targetIncoming,targetShip,targetSurfacedSub,targetSubmarine,targetLand;
     private readonly int policyNever,policyFree,policyTight,policyAlways,satDefault,satCount;
     private readonly int weaponClassCount,allWeaponsMask,airAndMissileMask,surfaceTargetMask;
-    private readonly int[]? surfaceTargetCategories;
+    private readonly int[]? airAndMissileCategories,surfaceTargetCategories;
     private readonly int[,]? validWeaponMask;
 
     // Optional auto-engage cleanup bindings (always present on real Sea Power assemblies; verified in NativeBindingProbe).
-    private readonly Member? engageQueue,weaponSystems,taskIsAutoAttack,taskTarget,taskUid,mountExecuting,mountAutoEngaging,mountTakenTask,mountTarget;
+    private readonly Member? engageQueue,alignmentTasks,weaponSystems,taskIsAutoAttack,taskTarget,taskUid,
+        alignUid,alignGuidedWeapon,mountExecuting,mountAutoEngaging,mountTakenTask,mountTarget,mountAlignmentUid;
     private readonly MethodInfo? removeEngageTaskAt,endAlignment,isAirTarget,isWeapon,mountEndEngageTask;
 
     public bool UsesRuleSet => usesRuleSet;
     public bool HasAutoEngageCleanupBindings =>
-        engageQueue!=null && weaponSystems!=null && taskIsAutoAttack!=null && taskTarget!=null && taskUid!=null &&
-        mountExecuting!=null && mountAutoEngaging!=null && mountTakenTask!=null && mountTarget!=null &&
+        engageQueue!=null && alignmentTasks!=null && weaponSystems!=null && taskIsAutoAttack!=null && taskTarget!=null && taskUid!=null &&
+        alignUid!=null && alignGuidedWeapon!=null && mountExecuting!=null && mountAutoEngaging!=null && mountTakenTask!=null &&
+        mountTarget!=null && mountAlignmentUid!=null &&
         removeEngageTaskAt!=null && endAlignment!=null && isAirTarget!=null && isWeapon!=null && mountEndEngageTask!=null;
 
     public NativeTacticalDoctrine(Assembly game)
@@ -96,7 +98,7 @@ public sealed class NativeTacticalDoctrine
             int targetSmallAir=EnumInt(targetEnum,"SmallAircraft");
             int targetHelo=EnumInt(targetEnum,"Helicopter");
             targetAshm=EnumInt(targetEnum,"AntiShipMissile");
-            int targetIncoming=EnumInt(targetEnum,"IncomingWeapon");
+            targetIncoming=EnumInt(targetEnum,"IncomingWeapon");
             targetShip=EnumInt(targetEnum,"Ship");
             targetSurfacedSub=EnumInt(targetEnum,"SurfacedSubmarine");
             targetSubmarine=EnumInt(targetEnum,"Submarine");
@@ -109,6 +111,7 @@ public sealed class NativeTacticalDoctrine
             satCount=EnumInt(satModeEnum,"Count");
 
             airAndMissileMask=(1<<targetLargeAir)|(1<<targetMediumAir)|(1<<targetSmallAir)|(1<<targetHelo)|(1<<targetAshm)|(1<<targetIncoming);
+            airAndMissileCategories=new[]{targetLargeAir,targetMediumAir,targetSmallAir,targetHelo,targetAshm,targetIncoming};
             surfaceTargetMask=(1<<targetShip)|(1<<targetSurfacedSub)|(1<<targetSubmarine)|(1<<targetLand);
             surfaceTargetCategories=new[]{targetShip,targetSurfacedSub,targetSubmarine,targetLand};
 
@@ -186,6 +189,7 @@ public sealed class NativeTacticalDoctrine
 
         const BindingFlags instanceFlags=BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic;
         engageQueue=TryBind(actor,"_currentEngageTasks");
+        alignmentTasks=TryBind(actor,"_alignmentTasks");
         weaponSystems=TryBind(actorParameters.ValueType,"_weaponSystems");
         removeEngageTaskAt=actor.GetMethod("RemoveEngageTask",instanceFlags,null,new[]{typeof(int)},null);
         endAlignment=actor.GetMethod("EndAlignment",instanceFlags,null,new[]{typeof(int),typeof(string)},null);
@@ -197,12 +201,18 @@ public sealed class NativeTacticalDoctrine
             taskTarget=TryBind(taskType,"_targetObject");
             taskUid=TryBind(taskType,"_uid");
         }
+        if (game.GetType("SeaPower.AlignUnitToTarget",false) is Type alignType)
+        {
+            alignUid=TryBind(alignType,"_uid");
+            alignGuidedWeapon=TryBind(alignType,"_guidedWeapon");
+        }
         if (game.GetType("SeaPower.WeaponSystem",false) is Type systemType)
         {
             mountExecuting=TryBind(systemType,"_executingEngageTask");
             mountAutoEngaging=TryBind(systemType,"_isAutoEngaging");
             mountTakenTask=TryBind(systemType,"_takenEngageTask");
             mountTarget=TryBind(systemType,"_targetObject");
+            mountAlignmentUid=TryBind(systemType,"_alignmentUID");
             mountEndEngageTask=systemType.GetMethod("EndEngageTask",instanceFlags,null,new[]{typeof(bool)},null);
         }
     }
@@ -507,20 +517,10 @@ public sealed class NativeTacticalDoctrine
             if (!dropSurface) return false;
             return !weapon && !(bool)isAirTarget!.Invoke(target,null)!;
         }
-        // Drop only native auto-attack tasks; leave explicit commander orders and live in-flight missiles untouched.
-        if (engageQueue!.Read(actor) is IList tasks)
-        {
-            for (int i=tasks.Count-1;i>=0;i--)
-            {
-                object? task=tasks[i];
-                if (task==null || taskIsAutoAttack!.Read(task) is not true) continue;
-                if (!TargetDisallowed(taskTarget!.Read(task))) continue;
-                object? uid=taskUid!.Read(task);
-                removeEngageTaskAt!.Invoke(actor,new object[]{i});
-                if (uid!=null) endAlignment!.Invoke(actor,new object[]{uid,"DropAutoEngagements"});
-            }
-        }
-        if (actorParameters.Read(actor) is object obp && weaponSystems!.Read(obp) is IList mounts)
+        // Stop disallowed auto-engaging mounts first via EndEngageTask(true), which preserves
+        // alignment whenever another system or a live guided round still depends on it.
+        IList? mounts=actorParameters.Read(actor) is object obp ? weaponSystems!.Read(obp) as IList : null;
+        if (mounts!=null)
         {
             for (int i=0;i<mounts.Count;i++)
             {
@@ -534,6 +534,47 @@ public sealed class NativeTacticalDoctrine
                     mountEndEngageTask!.Invoke(mount,new object[]{true});
             }
         }
+        // Drop only queued native auto-attack tasks; leave explicit commander orders and live in-flight missiles untouched.
+        if (engageQueue!.Read(actor) is IList tasks)
+        {
+            IList? alignments=alignmentTasks!.Read(actor) as IList;
+            for (int i=tasks.Count-1;i>=0;i--)
+            {
+                object? task=tasks[i];
+                if (task==null || taskIsAutoAttack!.Read(task) is not true) continue;
+                if (!TargetDisallowed(taskTarget!.Read(task))) continue;
+                object? uidObj=taskUid!.Read(task);
+                removeEngageTaskAt!.Invoke(actor,new object[]{i});
+                if (uidObj is int uid && !AlignmentInUseOrGuiding(alignments,mounts,uid))
+                    endAlignment!.Invoke(actor,new object[]{uid,"DropAutoEngagements"});
+            }
+        }
+    }
+
+    private bool AlignmentInUseOrGuiding(IList? alignments,IList? mounts,int uid)
+    {
+        if (mounts!=null)
+        {
+            for (int i=0;i<mounts.Count;i++)
+            {
+                object? mount=mounts[i];
+                if (mount!=null && mountExecuting!.Read(mount) is true && mountAlignmentUid!.Read(mount) is int mUid && mUid==uid)
+                    return true;
+            }
+        }
+        if (alignments!=null)
+        {
+            for (int i=0;i<alignments.Count;i++)
+            {
+                object? align=alignments[i];
+                if (align!=null && alignUid!.Read(align) is int aUid && aUid==uid)
+                {
+                    object? guided=alignGuidedWeapon!.Read(align);
+                    if (guided!=null && !guided.Equals(null)) return true;
+                }
+            }
+        }
+        return false;
     }
 
     private IList CloneRules(IList current)
@@ -578,12 +619,20 @@ public sealed class NativeTacticalDoctrine
         }
         else
         {
+            bool needsEnable=!ReadAutoAttackSurface(list,domain) ||
+                (domain==domainShip && (ResolvePolicy(list,domainShip,weaponAsm,targetShip)==policyNever || ResolvePolicy(list,domainShip,weaponSam,targetShip)==policyNever));
+            if (!needsEnable) return;
             // Append after safety rules (such as LightTorpedoes vs Ship = Never, ASM vs SurfacedSub = Never).
-            if (!ReadAutoAttackSurface(list,domain))
-                list.Add(CreateRule(dBit,allWeaponsMask,surfaceTargetMask,policyFree,satDefault,0f));
-            // If an explicit custom Never rule still blocks all surface targets for this domain, prepend.
-            if (!ReadAutoAttackSurface(list,domain))
+            int appendedAt=list.Count;
+            list.Add(CreateRule(dBit,allWeaponsMask,surfaceTargetMask,policyFree,satDefault,0f));
+            bool stillBlocked=!ReadAutoAttackSurface(list,domain) ||
+                (domain==domainShip && (ResolvePolicy(list,domainShip,weaponAsm,targetShip)==policyNever || ResolvePolicy(list,domainShip,weaponSam,targetShip)==policyNever));
+            if (stillBlocked)
+            {
+                // Replace the trailing rule with a leading rule if an earlier custom Never rule blocked it.
+                list.RemoveAt(appendedAt);
                 list.Insert(0,CreateRule(dBit,allWeaponsMask,surfaceTargetMask,policyFree,satDefault,0f));
+            }
         }
     }
 
@@ -606,9 +655,14 @@ public sealed class NativeTacticalDoctrine
     private void ApplyAaSalvoSize(IList list,string size)
     {
         int dBit=1<<domainShip,wBit=1<<weaponSam;
-        int currentPolicy=ResolvePolicy(list,domainShip,weaponSam,targetMediumAir);
-        int policy=currentPolicy==policyTight || currentPolicy==policyAlways ? currentPolicy : policyFree;
-        RemoveExactRules(list,dBit,wBit,airAndMissileMask,withSaturation:true);
+        // Remove any prior plain saturation-override rules we inserted for Ship SAM air/missile targets.
+        for (int i=list.Count-1;i>=0;i--)
+        {
+            if (list[i] is object r && getDomainMask!(r)==dBit && getWeaponMask!(r)==wBit &&
+                (getTargetMask!(r)&airAndMissileMask)!=0 && (getTargetMask!(r)&~airAndMissileMask)==0 &&
+                !getHasConditions!(r) && !getNeedsRoundDetail!(r) && getHasSat!(r))
+                list.RemoveAt(i);
+        }
         if (size=="saturation")
         {
             // FirstPassingSaturation skips plain rules; clear saturation on matching ship SAM air rules.
@@ -624,8 +678,26 @@ public sealed class NativeTacticalDoctrine
             }
             return;
         }
+        // Preserve per-target policies (never promote Never or downgrade Tight/Always).
+        // For missile-defense categories (AntiShipMissile/IncomingWeapon), promote WeaponsFree -> WeaponsTight
+        // so AutoEngageRules.FirstPassingSaturation still matches when ships are on Weapons Tight without
+        // enabling WeaponsTightHostileAircraft for aircraft targets.
+        int freeMask=0,tightMask=0,alwaysMask=0;
+        for (int i=0;i<airAndMissileCategories!.Length;i++)
+        {
+            int target=airAndMissileCategories[i];
+            int p=ResolvePolicy(list,domainShip,weaponSam,target);
+            if (p==policyNever) continue;
+            if (p==policyFree && (target==targetAshm || target==targetIncoming)) p=policyTight;
+            int bit=1<<target;
+            if (p==policyAlways) alwaysMask|=bit;
+            else if (p==policyTight) tightMask|=bit;
+            else freeMask|=bit;
+        }
         float count=size=="one" ? 1f : 2f;
-        list.Insert(0,CreateRule(dBit,wBit,airAndMissileMask,policy,satCount,count));
+        if (freeMask!=0) list.Insert(0,CreateRule(dBit,wBit,freeMask,policyFree,satCount,count));
+        if (tightMask!=0) list.Insert(0,CreateRule(dBit,wBit,tightMask,policyTight,satCount,count));
+        if (alwaysMask!=0) list.Insert(0,CreateRule(dBit,wBit,alwaysMask,policyAlways,satCount,count));
     }
 
     private void CommitRules(object ruleSet,IList list)

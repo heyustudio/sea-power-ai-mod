@@ -454,6 +454,8 @@ public sealed class NativePlayerObservationSource
         double result=Convert.ToDouble(value,CultureInfo.InvariantCulture);
         return double.IsNaN(result) || double.IsInfinity(result) ? (double?)null : result;
     }
+    internal enum CleanupAuthorityState { Invalid, OwnedInRegistry, MissingFromRegistry }
+
     internal bool IsSameSideAndScene(ActorCleanupAuthority authority)
     {
         AssertThread();
@@ -464,23 +466,17 @@ public sealed class NativePlayerObservationSource
         return ReferenceEquals(current,authority.Side) && SceneReady(current) &&
             Convert.ToInt32(side.Read(current),CultureInfo.InvariantCulture)==authority.SideValue && !(bool)reactiveBool.Read(enemyControl.Read())!;
     }
-    internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)
+    internal CleanupAuthorityState InspectCleanupAuthority(ActorCleanupAuthority authority)
     {
-        if (!IsSameSideAndScene(authority)) return false;
+        if (!IsSameSideAndScene(authority)) return CleanupAuthorityState.Invalid;
         var registry=(IList)units.Read(authority.Side)!;
-        foreach (object? candidate in registry)
-            if (ReferenceEquals(candidate,authority.Actor)) return BelongsTo(authority.Actor,authority.Side);
-        return false;
+        for (int i=0;i<registry.Count;i++)
+            if (ReferenceEquals(registry[i],authority.Actor))
+                return BelongsTo(authority.Actor,authority.Side) ? CleanupAuthorityState.OwnedInRegistry : CleanupAuthorityState.Invalid;
+        return CleanupAuthorityState.MissingFromRegistry;
     }
-    internal bool CanCleanUpDestroyedActor(ActorCleanupAuthority authority)
-    {
-        if (!IsSameSideAndScene(authority)) return false;
-        var registry=(IList)units.Read(authority.Side)!;
-        foreach (object? candidate in registry)
-            if (ReferenceEquals(candidate,authority.Actor)) return BelongsTo(authority.Actor,authority.Side);
-        // Destroyed aircraft are despawned from _taskforceUnits while the side/scene remain unchanged.
-        return true;
-    }
+    internal bool CanCleanUpOwnedActor(ActorCleanupAuthority authority)=>InspectCleanupAuthority(authority)==CleanupAuthorityState.OwnedInRegistry;
+    internal bool CanCleanUpDestroyedActor(ActorCleanupAuthority authority)=>InspectCleanupAuthority(authority)!=CleanupAuthorityState.Invalid;
     internal bool TryReadOwnedClock(ActorCleanupAuthority authority,out double simulation)
     {
         simulation=0;if (authority.Scene!=generation || !CanCleanUpOwnedActor(authority)) return false;

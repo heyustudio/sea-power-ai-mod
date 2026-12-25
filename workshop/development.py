@@ -128,6 +128,15 @@ def setup(root, args):
     print(f'Development environment ready: {root}')
 
 
+def copy_preserved_entry(entry, dest):
+    if entry.is_symlink():
+        os.symlink(os.readlink(entry), dest)
+    elif entry.is_dir():
+        subprocess.run(['cp', '-a', '--reflink=auto', '--', entry, dest], check=True)
+    else:
+        shutil.copy2(entry, dest)
+
+
 def sync(root, config):
     source = Path(config['source']).resolve()
     if not (source / 'Sea Power.exe').is_file():
@@ -135,9 +144,9 @@ def sync(root, config):
     keel = source.parents[1] / 'workshop/content/1286220/3835527459'
     if not (keel / 'SeaPowerKeel.dll').is_file():
         fail(f'Keel subscription not found: {keel}')
-    bep = checked_archive(root / 'cache', BEP, f'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/{BEP}', BEP_SHA256, None)
     target = root / 'Sea Power'
-    with exclusive(root, 'game'), tempfile.TemporaryDirectory(dir=root, prefix='.sync-') as tmp:
+    with exclusive(root, 'game'), exclusive(root, 'host'), tempfile.TemporaryDirectory(dir=root, prefix='.sync-') as tmp:
+        bep = checked_archive(root / 'cache', BEP, f'https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.2/{BEP}', BEP_SHA256, None)
         staged = Path(tmp) / 'Sea Power'
         previous = Path(tmp) / 'previous'
         copy_stock(source, staged)
@@ -145,7 +154,7 @@ def sync(root, config):
         install_keel(keel, staged)
         # Preserve sandbox BepInEx config, user data, Commander and any unrelated local mods/plugins.
         if (target / 'BepInEx/config').is_dir():
-            shutil.copytree(target / 'BepInEx/config', staged / 'BepInEx/config', symlinks=True)
+            shutil.copytree(target / 'BepInEx/config', staged / 'BepInEx/config', symlinks=True, dirs_exist_ok=True)
         for rel, skip in (('BepInEx/plugins', {'SeaPowerKeel.Stub.dll'}),
                           ('BepInEx/patchers', {'SeaPowerKeel.Patcher.dll'})):
             old_dir = target / rel
@@ -156,20 +165,17 @@ def sync(root, config):
                     if entry.name in skip:
                         continue
                     dest = dest_dir / entry.name
-                    if entry.is_dir():
-                        shutil.copytree(entry, dest, symlinks=True)
-                    else:
-                        shutil.copy2(entry, dest)
+                    if dest.exists() or dest.is_symlink():
+                        continue
+                    copy_preserved_entry(entry, dest)
         old_assets = target / 'Sea Power_Data/StreamingAssets'
         new_assets = staged / 'Sea Power_Data/StreamingAssets'
-        for entry in old_assets.iterdir():
-            dest = new_assets / entry.name
-            if dest.exists():
-                continue
-            if entry.is_dir():
-                subprocess.run(['cp', '-a', '--reflink=auto', '--', entry, dest], check=True)
-            else:
-                shutil.copy2(entry, dest)
+        if old_assets.is_dir():
+            for entry in old_assets.iterdir():
+                dest = new_assets / entry.name
+                if dest.exists() or dest.is_symlink():
+                    continue
+                copy_preserved_entry(entry, dest)
         target.rename(previous)
         try:
             staged.rename(target)

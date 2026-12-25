@@ -58,7 +58,8 @@ public sealed class NativeSurfaceEngagement
     private readonly MethodInfo toLocal,add,remove,anyExecuting;
     private readonly Func<object,string,int> amount;
     private readonly Func<object,object,bool> requiresTarget;
-    private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff, chaffRoundReady, chaffLaunchRound;
+    private readonly MethodInfo? defaultWeapon, ownPosition, chaffReady, launchChaff, chaffLaunchRound;
+    private readonly Func<object,object,bool>? chaffRoundReady;
     private readonly Member? chaffMounts,chaffAmmo,chaffRounds,chaffRoundAmmo,chaffEmpty,airborne,helicopterAirborne;
     private readonly Type? helicopter;
     private readonly AirDefenseActivity? airDefense;
@@ -137,7 +138,14 @@ public sealed class NativeSurfaceEngagement
                 Type roundType=chaffRounds.ValueType.GetGenericArguments()[0];
                 chaffRoundAmmo=TryBind(roundType,"Ammo");
                 chaffEmpty=TryBind(chaff,"_isEmpty");
-                chaffRoundReady=chaff.GetMethod("RoundReady",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType},null);
+                var chaffRoundReadyMethod=chaff.GetMethod("RoundReady",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType},null);
+                if (chaffRoundReadyMethod!=null)
+                {
+                    var pMount=Expression.Parameter(typeof(object),"m");
+                    var pRound=Expression.Parameter(typeof(object),"r");
+                    chaffRoundReady=Expression.Lambda<Func<object,object,bool>>(
+                        Expression.Call(Expression.Convert(pMount,chaff),chaffRoundReadyMethod,Expression.Convert(pRound,roundType)),pMount,pRound).Compile();
+                }
                 chaffLaunchRound=chaff.GetMethod("LaunchRound",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{roundType,typeof(string)},null);
             }
             var ammoSystemsMethod=actor.GetMethod("GetWeaponSystemsForAmmunition",BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(string),typeof(bool)},null);
@@ -206,8 +214,7 @@ public sealed class NativeSurfaceEngagement
             if (chaffEmpty!=null && chaffEmpty.Read(mount) is true) return false;
             if (chaffRounds.Read(mount) is not IList rounds) return false;
             for (int i=0;i<rounds.Count;i++)
-                if (rounds[i] is object candidate && ReferenceEquals(chaffRoundAmmo.Read(candidate),ammo) &&
-                    (bool)chaffRoundReady.Invoke(mount,new[]{candidate})!)
+                if (rounds[i] is object candidate && ReferenceEquals(chaffRoundAmmo.Read(candidate),ammo) && chaffRoundReady(mount,candidate))
                 {round=candidate;return true;}
             return false;
         }
@@ -465,14 +472,15 @@ public sealed class NativeSurfaceEngagement
     private SurfaceEngagementStatus InspectItem(Owned item)
     {
         var result=new SurfaceEngagementStatus {TaskId=item.Id,ActorId=item.ActorId,SceneGeneration=item.Scene};
-        bool canCleanAlive=source.CanCleanUpOwnedActor(item.Authority);
-        if (IsActorDestroyed(item.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(item.Authority)))
+        var state=source.InspectCleanupAuthority(item.Authority);
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) {result.ReasonCode="actor_or_authority_changed";return result;}
+        if (IsActorDestroyed(item.Actor))
         {
             result.PresenceKnown=true;result.RequestPresent=false;result.CanRelease=true;result.ActorDestroyed=true;
             result.ReasonCode="actor_destroyed";
             return result;
         }
-        if (!canCleanAlive) {result.ReasonCode="actor_or_authority_changed";return result;}
+        if (state!=NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) {result.ReasonCode="actor_or_authority_changed";return result;}
         result.RequestPresent=Present(item);result.PresenceKnown=true;result.CanRelease=!result.RequestPresent || !item.ReleaseAttempted;
         if (item.IsGun)
         {
@@ -513,15 +521,19 @@ public sealed class NativeSurfaceEngagement
     {
         simulation=0;
         if (FindOwned(actor) is not { } item) return false;
-        return source.TryReadOwnedClock(item.Authority,out simulation) ||
-            (IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation));
+        var state=source.InspectCleanupAuthority(item.Authority);
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) return false;
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) return source.TryReadOwnedClock(item.Authority,out simulation);
+        return IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation);
     }
     internal bool TryReadOwnedClock(string actor,string taskId,out double simulation)
     {
         simulation=0;
         if (FindOwned(actor,taskId) is not { } item) return false;
-        return source.TryReadOwnedClock(item.Authority,out simulation) ||
-            (IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation));
+        var state=source.InspectCleanupAuthority(item.Authority);
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) return false;
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) return source.TryReadOwnedClock(item.Authority,out simulation);
+        return IsActorDestroyed(item.Actor) && source.TryReadDestroyedActorClock(item.Authority,out simulation);
     }
     public void ProjectCapabilities(ObservationEnvelope observation)
     {
@@ -582,12 +594,13 @@ public sealed class NativeSurfaceEngagement
     public bool TryRelease(string actorId,string taskId,out string reason)
     {
         if (FindOwned(actorId,taskId) is not { } item) {reason="foreign_or_unknown_task";return false;}
-        bool canCleanAlive=source.CanCleanUpOwnedActor(item.Authority);
-        if (IsActorDestroyed(item.Actor) && (canCleanAlive || source.CanCleanUpDestroyedActor(item.Authority)))
+        var state=source.InspectCleanupAuthority(item.Authority);
+        if (state==NativePlayerObservationSource.CleanupAuthorityState.Invalid) {reason="actor_or_authority_changed";return false;}
+        if (IsActorDestroyed(item.Actor))
         {
             // A destroyed or despawned actor can no longer execute weapon tasks; best-effort clear any
             // leftover entries while the wreck is still in the registry, then retire the owned record.
-            if (canCleanAlive)
+            if (state==NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry)
             {
                 try
                 {
@@ -603,7 +616,7 @@ public sealed class NativeSurfaceEngagement
             }
             RemoveOwned(actorId,item);reason="actor_destroyed";return true;
         }
-        if (!canCleanAlive) {reason="actor_or_authority_changed";return false;}
+        if (state!=NativePlayerObservationSource.CleanupAuthorityState.OwnedInRegistry) {reason="actor_or_authority_changed";return false;}
         try
         {
             if (item.IsGun)

@@ -734,7 +734,7 @@ public sealed class SurfaceBridgePlugin : BaseUnityPlugin
             if (briefing || battlefield!=null) link.Hooks=new NativeBattlefieldHooks(game,battlefield,link.Navigation,
                  companionRoot==null&&Environment.GetEnvironmentVariable("SPAI_SURFACE_DISMISS_MISSION_POPUPS")=="yes",companionRoot!=null?new NativeLandingObservation(game,link.Source):null,
                   companionRoot!=null?new NativeTakeoffObservation(game,link.Source):null,opposing:channel.Opposing,openings:preview?.Openings,engagement:link.Engagement);
-            if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease();
+            if(channel.Opposing)link.OpponentLease=new OpponentAssignmentLease(new NativeTacticalDoctrine(game));
             if(!channel.Opposing&&companionRoot!=null&&channel.PlayerControl is {} control){
                 link.PlayerControl=control;
                 link.ResetPlayerControlSequence=true;

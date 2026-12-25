@@ -985,5 +985,15 @@ internal static class NativeRouteChecks
         rtbFallback.NavigationPolicy=NavigationPolicy.Unspecified;rtbFallback.SettingId="return-to-base";rtbFallback.SettingValue="start";
         Check(Send2(rtbFallback).Stage==FeedbackStage.Completed&&ReferenceEquals(aew.HomeBase,altDeck)&&ReferenceEquals(aew.CurrentOrder.Value?.Target,altDeck),
             "default return-to-base falls back to live alternate deck when home base is destroyed");
+        // Destroyed+despawned aircraft with an active native route retires cleanly via PollNative and TryStop.
+        aew.CurrentOrder.Value=new SeaPower.Order();
+        var activeRoute=SurfaceCommandBrokerChecks.Command(Snap2(),"active-route-destroyed");activeRoute.ActorId=aewId;activeRoute.Waypoints=null;
+        activeRoute.TargetTaskId=nav.Inspect(aewId).TaskId;activeRoute.ReplaceActiveLeg=true;
+        activeRoute.RouteLegs=new[]{new NativeRouteLeg {Point=new GeoPoint{LatitudeDegrees=40.6,LongitudeDegrees=30.6}}};
+        Check(Send2(activeRoute).Stage==FeedbackStage.TaskAdmitted,"route admitted before aircraft loss");
+        aew.IsDestroyed=true;world._taskforceUnits.Remove(aew);
+        Check(pBroker.PollNative() && pBroker.TryTakeFeedback(out var routeDeadFb) && routeDeadFb!.Stage==FeedbackStage.Interrupted &&
+            routeDeadFb.ReasonCode=="actor_destroyed","destroyed+despawned aircraft route retires with actor_destroyed");
+        Check(pBroker.TryStop(out _),"TryStop confirms cleanup after destroyed aircraft route retirement");
     }
 }

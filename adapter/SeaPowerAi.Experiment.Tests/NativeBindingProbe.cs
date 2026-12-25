@@ -139,7 +139,25 @@ public static class NativeBindingProbe
                     game.GetType("SeaPower.UnitFormation",true)!.MakeByRefType(),typeof(bool),game.GetType("SeaPower.LaunchTaskParameters",true)!},null);
             if(launch?.ReturnType!=game.GetType("SeaPower.ObjectBase",true))throw new MissingMethodException("FlightDeck","launchVehicle");
             phase="tactical_doctrine_metadata";
-            _=new NativeTacticalDoctrine(game);
+            var ltpType=game.GetType("SeaPower.LaunchTaskParameters",true)!;
+            foreach (var fieldName in new[]{"_missionType","_fromScript","_fromSave"})
+                if (ltpType.GetField(fieldName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                    throw new MissingFieldException("LaunchTaskParameters",fieldName);
+            if (tacticalDoctrine.UsesRuleSet)
+            {
+                var chaffType=game.GetType("SeaPower.WeaponSystemChaff",true)!;
+                if (chaffType.GetField("_rounds",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                    throw new MissingFieldException("WeaponSystemChaff","_rounds");
+                var madType=game.GetType("SeaPower.SensorSystemMAD",true)!;
+                foreach (var fieldName in new[]{"_towedMadMinDeploySpeed","_towedMadMaxDeploySpeed"})
+                    if (madType.GetField(fieldName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                        throw new MissingFieldException("SensorSystemMAD",fieldName);
+                foreach (var propName in new[]{"IsTowedMAD","CanDeployTowedMAD","IsAtDeploymentAltitude"})
+                    if (madType.GetProperty(propName,BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic)==null)
+                        throw new MissingMemberException("SensorSystemMAD",propName);
+                if (madType.GetMethod("RetractTowedMAD",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,Type.EmptyTypes,null)==null)
+                    throw new MissingMethodException("SensorSystemMAD","RetractTowedMAD");
+            }
             phase="cinema_selection_hooks";
             var mainGameInner=game.GetType("SeapowerUI.ViewModels.MainGameViewModel+<>c",true)!;
             if((mainGameInner.GetMethod("<OnStart>b__246_1",BindingFlags.DeclaredOnly|BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic,null,new[]{typeof(object)},null)

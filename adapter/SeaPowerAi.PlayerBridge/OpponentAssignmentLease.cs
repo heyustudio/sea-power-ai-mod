@@ -23,6 +23,11 @@ internal sealed class OpponentAssignmentLease
     [ThreadStatic] private static ObjectBase? activeStateMachineOwner;
     private bool installed;
 
+    public OpponentAssignmentLease(NativeTacticalDoctrine? doctrine=null)
+    {
+        if (doctrine!=null) doctrineAdapter=doctrine;
+    }
+
     public bool Installed=>installed;
     public bool Active=>Boundary.Active;
 

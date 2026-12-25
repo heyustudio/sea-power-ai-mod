@@ -705,7 +705,12 @@ public sealed class SurfaceCommandBroker
         bool retired=false;
         if (entry.Command.RouteLegs!=null)
         {
-            if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
+            if (inspection.ReasonCode=="actor_destroyed")
+            {
+                retired=native.TryStopOwned(actor,out string stopReason);
+                update=Outcome(entry.Command,FeedbackStage.Interrupted,retired?stopReason:"native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
+            }
+            else if (inspection.NativeTaskPresenceKnown && !inspection.NativeTaskPresent)
             {
                 if(inspection.NativeRouteFinished&&native.TryContinueRouteLoop(actor))
                 {
@@ -734,6 +739,11 @@ public sealed class SurfaceCommandBroker
             }
             else if (inspection.State==OwnedTaskState.NativeRunning && entry.Latest.Stage!=FeedbackStage.NativeTaskRunning)
                 update=Outcome(entry.Command,FeedbackStage.NativeTaskRunning,"native_route_running",simulation,entry.Latest.TaskId);
+        }
+        else if (inspection.ReasonCode=="actor_destroyed")
+        {
+            retired=native.TryStopOwned(actor,out string stopReason);
+            update=Outcome(entry.Command,FeedbackStage.Interrupted,retired?stopReason:"native_interruption_cleanup_unconfirmed",simulation,entry.Latest.TaskId);
         }
         else if (inspection.NativeTaskPresenceKnown && inspection.SonobuoyRouteFinished)
         {
@@ -831,7 +841,8 @@ public sealed class SurfaceCommandBroker
             double simulation=engagement.TryReadOwnedClock(actor,taskId,out double now) ? now : point.Latest.SimulationSeconds;
             bool released=engagement.TryRelease(actor,taskId,out string pointReason);var after=engagement.InspectAll(actor);
             if (!released || allStopped) reason=pointReason;allStopped=released && allStopped;
-            var outcome=Outcome(point.Command,released ? FeedbackStage.Cancelled : FeedbackStage.Interrupted,pointReason,simulation,taskId);
+            var stage=released && pointReason!="actor_destroyed" ? FeedbackStage.Cancelled : FeedbackStage.Interrupted;
+            var outcome=Outcome(point.Command,stage,pointReason,simulation,taskId);
             lock (gate) {KeepEngagementInspections(actor,after);point.Latest=outcome;stopOutcomes[outcome.CommandId]=outcome;if (released) activeEngagements.Remove(taskId);}
         }
         return allStopped;

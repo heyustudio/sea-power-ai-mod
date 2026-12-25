@@ -26,7 +26,7 @@ public sealed class NativeMapAnnotationsReader
     private readonly Member managerInstance,sceneInstance,missionIni,playerSideName,languageInstance,language,latitude,longitude;
     private readonly Member? enemySideName,mapPoints,pointPosition,pointLabel,pointVisible;
     private readonly Member? taskforcePatrolZones,zoneId,zoneName,zoneType,zoneCenter,zoneAltitude,zoneAttached;
-    private readonly Member? sceneMapContent,mcContent,mcSymbols,mcZones,
+    private readonly Member? sceneMapContent,mcContent,mcLegacySections,mcSymbols,mcZones,
         mcSymId,mcSymKind,mcSymLabelKey,mcSymSide,mcSymViews,mcSymGeometry,mcSymStyle,
         mcZoneId,mcZoneType,mcZoneSide,mcZoneLabelKey,mcZoneNameKey,mcZoneViews,mcZoneGeometry,mcZoneStyle,
         mcGeoShape,mcGeoCentre,mcGeoRadius,mcGeoRadiusX,mcGeoRadiusY,mcGeoWidth,mcGeoHeight,mcGeoBearing,mcGeoPoints,mcGeoCurvePoints,
@@ -87,6 +87,7 @@ public sealed class NativeMapAnnotationsReader
         {
             Type mcResultType=sceneMapContent.ValueType;
             mcContent=OptionalBind(mcResultType,"MapContent");
+            mcLegacySections=OptionalBind(mcResultType,"LegacySections");
             mcText=mcResultType.GetMethod("Text",BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Instance,null,new[]{missionIni.ValueType,typeof(string),typeof(string)},null);
             if(mcContent!=null)
             {
@@ -123,7 +124,7 @@ public sealed class NativeMapAnnotationsReader
         if(strictBindings && (enemySideName==null || mapPoints==null || pointPosition==null || pointLabel==null || pointVisible==null ||
             taskforcePatrolZones==null || zoneId==null || zoneName==null || zoneType==null || zoneCenter==null ||
             zoneAltitude==null || zoneAttached==null || getPatrolPoints==null ||
-            (sceneMapContent!=null && (mcContent==null || mcText==null || mcSymbols==null || mcZones==null ||
+            (sceneMapContent!=null && (mcContent==null || mcLegacySections==null || mcText==null || mcSymbols==null || mcZones==null ||
                 mcSymId==null || mcSymKind==null || mcSymLabelKey==null || mcSymSide==null || mcSymViews==null || mcSymGeometry==null || mcSymStyle==null ||
                 mcZoneId==null || mcZoneType==null || mcZoneSide==null || mcZoneLabelKey==null || mcZoneNameKey==null || mcZoneViews==null || mcZoneGeometry==null || mcZoneStyle==null ||
                 mcGeoShape==null || mcGeoCentre==null || mcGeoRadius==null || mcGeoRadiusX==null || mcGeoRadiusY==null || mcGeoWidth==null || mcGeoHeight==null || mcGeoBearing==null || mcGeoPoints==null || mcGeoCurvePoints==null ||
@@ -202,15 +203,29 @@ public sealed class NativeMapAnnotationsReader
         cachedIni=ini;cachedMapContent=mcResult;cachedLanguage=selectedLang;cachedSide=side;cachedStaticResult=null;
         var entries=new List<MapAnnotation>();
         var usedIds=new HashSet<string>(StringComparer.Ordinal);
-        if(mcResult!=null && mcContent!=null && mcContent.Read(mcResult) is object content)
+        // On 261216+, LegacyMapContent.Migrate populates SceneCreator.MapContent for legacy missions too,
+        // but drops per-symbol Side= visibility on non-UnitIcon symbols. Use the legacy INI reader directly
+        // whenever LegacySections is populated (or MapContent is absent), and read v2 MapContent exclusively
+        // without falling back to legacy INI when MapContent is authoritative.
+        bool hasLegacyMigration=mcResult!=null && HasLegacySections(mcResult);
+        if(mcResult!=null && !hasLegacyMigration && mcContent!=null && mcContent.Read(mcResult) is object content)
+        {
             ReadMapContent(mcResult,content,ini,selectedLang,side!,entries,usedIds);
-        if(entries.Count==0)
+        }
+        else
         {
             ReadAuthoredCollection(ini,selectedLang,side!,"MapSymbols","NumberOfSymbols","Symbol",isZone:false,entries,usedIds);
             ReadAuthoredCollection(ini,selectedLang,side!,"Zones","NumberOfZones","Zone",isZone:true,entries,usedIds);
         }
         cachedAuthored=entries.ToArray();
         return cachedAuthored;
+    }
+
+    private bool HasLegacySections(object mcResult)
+    {
+        if(mcLegacySections?.Read(mcResult) is not IEnumerable sections) return false;
+        foreach(object? _ in sections) return true;
+        return false;
     }
 
     private void ReadMapContent(object mcResult,object content,object ini,string lang,string controlledSide,
@@ -285,7 +300,8 @@ public sealed class NativeMapAnnotationsReader
         if(string.IsNullOrWhiteSpace(key)) return null;
         string? resolved=mcText?.Invoke(mcResult,new[]{ini,key!,lang}) as string;
         if(!string.IsNullOrWhiteSpace(resolved)) return CleanText(resolved);
-        return CleanText(ReadLocalizedKey(ini,lang,key!) ?? key);
+        string? localized=ReadLocalizedKey(ini,lang,key!);
+        return string.IsNullOrWhiteSpace(localized) ? null : CleanText(localized);
     }
 
     private GeoPoint? ReadMapGeoPoint(object? value)
