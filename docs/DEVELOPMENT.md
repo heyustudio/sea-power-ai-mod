@@ -71,7 +71,7 @@ npm run workshop:publish -- --dry-run
 npm run workshop:publish -- --submit --notes "Describe this release"
 ```
 
-`--submit --notes` uploads the build and changelog and keeps the current Steam description and cover. Both commands skip `workshop/description.txt` and `workshop/preview.jpg`. To replace the description and cover from those files, add `--update-listing` to both commands. The publisher then checks the new description and preview handle and verifies that the title, tags, visibility and dependencies stayed the same.
+`--submit --notes` uploads the build and changelog and keeps the current Steam description, tags and cover. Both commands skip `workshop/description.txt` and `workshop/preview.jpg`. To replace the description, tags and cover from this checkout, add `--update-listing` to both commands. The publisher then checks the new description, tags and preview handle and verifies that the title, visibility and dependencies stayed the same.
 
 The default is a read-only Steam rehearsal. Each run stages a fresh release using the private game's references and cached Node archive, prints the commit, dirty flag, file count, size and digest, and starts a dedicated sandbox game. A temporary development-only helper checks the release digest and queries the fixed item through the game's logged-in Steam session. Both modes require the correct app, item owner, public visibility and Keel (`3835527459`) dependency. No password is passed to the script. The helper exits its own game when finished.
 

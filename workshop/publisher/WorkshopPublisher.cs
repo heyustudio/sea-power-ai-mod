@@ -21,6 +21,7 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private string run = "", content = "", mode = "", notes = "";
     private string? description;
+    private string[]? tags;
     private bool finished, submitted, accepted;
     private double deadline = 100, nextRead;
     private Task? checkFiles;
@@ -51,6 +52,13 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
             var request = JObject.Parse(File.ReadAllText(Path.Combine(run, "request.json")));
             mode = (string?)request["mode"] ?? ""; notes = (string?)request["notes"] ?? "";
             description = (string?)request["description"];
+            if (request["tags"] is JToken rawTags) {
+                if (rawTags is not JArray requestedTags) throw new IOException("Invalid publisher tags.");
+                tags = requestedTags.Select(t => ((string?)t ?? "").Trim()).ToArray();
+                if (tags.Length == 0 || tags.Any(string.IsNullOrEmpty) || tags.Distinct(StringComparer.Ordinal).Count() != tags.Length)
+                    throw new IOException("Invalid publisher tags.");
+                Array.Sort(tags, StringComparer.Ordinal);
+            }
             if ((mode != "dry-run" && mode != "submit") || (ulong?)request["item"] != Item ||
                 (mode == "submit" && string.IsNullOrWhiteSpace(notes))) throw new IOException("Invalid publisher request.");
             var expected = (string?)request["sha256"];
@@ -136,7 +144,8 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
                 throw new IOException("Could not read the item's dependencies.");
             var ids = children.Select(child => child.m_PublishedFileId).OrderBy(id => id).ToArray();
             var listing = new JObject { ["item"] = Item, ["title"] = item.m_rgchTitle, ["description"] = item.m_rgchDescription,
-                ["tags"] = new JArray(item.m_rgchTags.Split(',').OrderBy(tag => tag, StringComparer.Ordinal)),
+                ["tags"] = new JArray(item.m_rgchTags.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Select(tag => tag.Trim()).Where(tag => tag.Length > 0).OrderBy(tag => tag, StringComparer.Ordinal)),
                 ["preview"] = item.m_hPreviewFile.ToString(), ["visibility"] = item.m_eVisibility.ToString(),
                 ["dependencies"] = new JArray(ids), ["updated"] = item.m_rtimeUpdated };
             var valid = !item.m_bBanned && !item.m_bTagsTruncated && item.m_eVisibility == ERemoteStoragePublishedFileVisibility.k_ERemoteStoragePublishedFileVisibilityPublic && ids.Contains(Keel);
@@ -152,10 +161,14 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
             } else {
                 var previous = (JObject)before.DeepClone(); previous["updated"] = item.m_rtimeUpdated;
                 if (description != null) {
-                    if (item.m_rgchDescription.Replace("\r\n", "\n").TrimEnd('\n') != description ||
-                        (string?)listing["preview"] == "0" || JToken.DeepEquals(before["preview"], listing["preview"]))
-                        throw new IOException("Steam has not confirmed the requested description and replacement preview. Inspect the receipts.");
+                    if (item.m_rgchDescription.Replace("\r\n", "\n").TrimEnd('\n') != description || (string?)listing["preview"] == "0")
+                        throw new IOException("Steam has not confirmed the requested description and preview. Inspect the receipts.");
                     previous["description"] = item.m_rgchDescription; previous["preview"] = listing["preview"]!.DeepClone();
+                }
+                if (tags != null) {
+                    if (!JToken.DeepEquals(listing["tags"], new JArray(tags)))
+                        throw new IOException("Steam has not confirmed the requested tags. Inspect the receipts.");
+                    previous["tags"] = listing["tags"]!.DeepClone();
                 }
                 if (!JToken.DeepEquals(previous, listing)) throw new IOException("The Workshop listing changed; inspect the before and after receipts.");
                 Finish("verified", "Steam accepted the content update; the item timestamp advanced and its listing matches.");
@@ -173,6 +186,8 @@ public sealed class WorkshopPublisher : BaseUnityPlugin
         if (description != null && (!SteamUGC.SetItemDescription(handle, description) ||
             !SteamUGC.SetItemPreview(handle, Path.Combine(content, "preview.jpg").Replace('\\', '/'))))
             throw new IOException("Steam refused the listing description or preview image.");
+        if (tags != null && !SteamUGC.SetItemTags(handle, tags, false))
+            throw new IOException("Steam refused the listing tags.");
         uploadResult = CallResult<SubmitItemUpdateResult_t>.Create(OnSubmit);
         Record("submitting.json", new JObject { ["item"] = Item });
         submitted = true; deadline = clock.Elapsed.TotalSeconds + 900;
