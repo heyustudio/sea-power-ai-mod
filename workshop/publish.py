@@ -14,8 +14,15 @@ from package import NODE, ROOT, stage
 
 
 ITEM = 3848399147
+TAGS = ('Realism', 'Scripting')
 PLUGIN = 'SeaPowerCommander.WorkshopPublisher.dll'
 PROJECT = ROOT / 'workshop/publisher'
+
+
+def listing_fields(update_listing):
+    if not update_listing:
+        return {}
+    return dict(description=(ROOT / 'workshop/description.txt').read_text(encoding='utf-8').strip(), tags=list(TAGS))
 
 
 def inventory(folder):
@@ -135,9 +142,7 @@ def publish(root, mode, notes, update_listing=False):
         dirty = bool(subprocess.check_output(['git', 'status', '--porcelain'], cwd=ROOT))
         release = run / 'SeaPowerCommander'
         stage(release, root / 'cache' / (NODE + '.zip'), game, game / 'BepInEx/core', include_preview=update_listing)
-        request = dict(mode=mode, item=ITEM, notes=notes, commit=commit, dirty=dirty, **inventory(release))
-        if update_listing:
-            request['description'] = (ROOT / 'workshop/description.txt').read_text(encoding='utf-8').strip()
+        request = dict(mode=mode, item=ITEM, notes=notes, commit=commit, dirty=dirty, **inventory(release), **listing_fields(update_listing))
         print(json.dumps(request, indent=2), flush=True)
         subprocess.run(['dotnet', 'build', str(PROJECT / 'WorkshopPublisher.csproj'), '-c', 'Release',
                         f'-p:GameDir={game}'], cwd=ROOT, check=True)
@@ -151,7 +156,7 @@ def publish(root, mode, notes, update_listing=False):
         observed = run / ('after.json' if (run / 'after.json').exists() else 'before.json')
         if observed.is_file():
             row = json.loads(observed.read_text())
-            print('Steam item:', json.dumps({key: row[key] for key in ('item', 'title', 'updated', 'visibility', 'dependencies')}))
+            print('Steam item:', json.dumps({key: row[key] for key in ('item', 'title', 'tags', 'updated', 'visibility', 'dependencies')}))
         print(f"{receipt['status']}: {receipt['message']}\nReceipt: {run}")
         if receipt['status'] != ('verified' if mode == 'submit' else 'dry-run'):
             raise ValueError('Workshop operation did not complete successfully.')
@@ -162,9 +167,9 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--dry-run', action='store_true', help='Stage and verify ownership and listing, without submitting (default).')
     modes.add_argument('--submit', action='store_true', help='Upload the build and change notes to the existing public item. '
-                       'The description and cover stay unchanged by default.')
+                       'The description, tags, and cover stay unchanged by default.')
     parser.add_argument('--notes', default='', help='Change notes for this update.')
-    parser.add_argument('--update-listing', action='store_true', help='Also replace the listing description and main preview from this checkout.')
+    parser.add_argument('--update-listing', action='store_true', help='Also replace the listing description, tags, and main preview from this checkout.')
     args = parser.parse_args()
     if args.submit and not args.notes.strip():
         parser.error('--submit requires nonempty --notes.')

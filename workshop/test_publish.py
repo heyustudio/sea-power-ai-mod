@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from publish import PLUGIN, check_history, inventory, run_helper
+from publish import PLUGIN, TAGS, check_history, inventory, listing_fields, run_helper
 
 
 class PublisherTests(unittest.TestCase):
@@ -76,3 +76,10 @@ class PublisherTests(unittest.TestCase):
                 check_history(history)
             result.write_text(json.dumps({'status': 'verified'}))
             check_history(history)
+
+    def test_listing_fields_include_realism_tag_only_when_updating_listing(self):
+        self.assertEqual(listing_fields(False), {})
+        fields = listing_fields(True)
+        self.assertEqual(fields['tags'], ['Realism', 'Scripting'])
+        self.assertEqual(tuple(fields['tags']), TAGS)
+        self.assertTrue(fields['description'])
