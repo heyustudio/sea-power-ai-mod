@@ -42,13 +42,15 @@ export function dispatchDesktop(command:string,args:string[]){
   });
 }
 
-export async function launchSeaPower(game:string,scenarioToken?:string):Promise<string|undefined>{
+export type LaunchOptions={exclusiveFullscreen?:boolean};
+
+export async function launchSeaPower(game:string,scenarioToken?:string,options?:LaunchOptions):Promise<string|undefined>{
   if(!await isDevelopmentGame(game))return 'Browser launch requires the isolated Linux development environment.';
   if(await seaPowerRunning())return 'Sea Power is already running. Exit it before launching the development game.';
   if(scenarioToken!==undefined&&!/^[a-f0-9]{32}$/.test(scenarioToken))return 'Invalid scenario launch ticket.';
   const script=fileURLToPath(new URL('../../workshop/development.py',import.meta.url));
   return new Promise(resolve=>{
-    const child=spawn('python3',[script,'game','--external-host',...(scenarioToken?['--ticket',scenarioToken]:[])],
+    const child=spawn('python3',[script,'game','--external-host',...(scenarioToken?['--ticket',scenarioToken]:[]),...(options?.exclusiveFullscreen?['--exclusive-fullscreen']:[])],
       {detached:true,stdio:['ignore','pipe','pipe'],env:desktopEnvironment()});
     let diagnostic='';
     child.stderr.setEncoding('utf8').on('data',text=>{diagnostic=(diagnostic+text).slice(-1024);});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {execFile,spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdir,mkdtemp,rename,rm,symlink,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readFile,rename,rm,symlink,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {test} from 'node:test';
@@ -44,4 +44,25 @@ test('the source host reserves its slot and browser launch reports prefix initia
   assert.match((await launchSeaPower(game))!,/could not initialize the development prefix/);
   await writeFile(join(root,'commander-development.json'),JSON.stringify({version:1,root,source:join(tmp,'source'),steam:join(tmp,'steam'),runtime:'/bin/true',proton:'/bin/true'}));
   assert.equal(await launchSeaPower(game),undefined,'a dispatched process acknowledges the browser request');
+});
+
+test('browser launch forwards the exclusive fullscreen override to the development launcher', {skip:process.platform!=='linux',timeout:8000},async t=>{
+  if(await seaPowerRunning()){t.skip('A real game is running');return;}
+  const tmp=await mkdtemp(join(tmpdir(),'Commander display ')),root=join(tmp,'dev'),game=join(root,'Sea Power');
+  const before=process.env.SPAI_DEV_ROOT;process.env.SPAI_DEV_ROOT=root;
+  t.after(async()=>{if(before===undefined)delete process.env.SPAI_DEV_ROOT;else process.env.SPAI_DEV_ROOT=before;await rm(tmp,{recursive:true,force:true});});
+  const mod=join(game,'Sea Power_Data/StreamingAssets/SeaPowerCommander');
+  for(const path of [mod,dirname(join(game,bridgeMarker)),...['compatdata','cache','data','config'].map(d=>join(root,d))])await mkdir(path,{recursive:true});
+  await writeFile(join(game,bridgeMarker),'enabled');await writeFile(join(mod,'.commander-development'),'dev');
+  const captureArgs=join(tmp,'captured-args.txt'),fakeRuntime=join(tmp,'fake-runtime.sh');
+  await writeFile(fakeRuntime,`#!/bin/sh\necho "$@" >> "${captureArgs}"\n`,{mode:0o700});
+  await writeFile(join(root,'commander-development.json'),JSON.stringify({version:1,root,source:join(tmp,'source'),steam:join(tmp,'steam'),runtime:fakeRuntime,proton:'/bin/true'}));
+  assert.equal(await launchSeaPower(game,undefined,{exclusiveFullscreen:true}),undefined);
+  let recorded='';
+  for(let i=0;i<80;i++){
+    recorded=await readFile(captureArgs,'utf8').catch(()=>'');
+    if(recorded.includes('-screen-fullscreen 1'))break;
+    await new Promise(r=>setTimeout(r,25));
+  }
+  assert.match(recorded,/-screen-fullscreen 1 -window-mode exclusive -screen-width 2560 -screen-height 1440/);
 });

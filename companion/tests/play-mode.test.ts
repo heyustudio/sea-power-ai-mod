@@ -504,6 +504,28 @@ test('live chat catch-up resumes at a complete record across concurrent appends'
   });
 });
 
+test('exclusive fullscreen launch override is opt-in, shared across tabs, and persists across restarts', {timeout:15000},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'companion-exclusive-fs-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await writeFile(join(dir,'play-mode.json'),'{"enabled":false}');
+  const putFs=(origin:string,enabled:unknown,from=origin,query='')=>fetch(origin+'/api/exclusive-fullscreen'+query,{method:'PUT',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify({enabled})});
+  await withHost(dir,async origin=>{
+    const tabs=await Promise.all([liveEvents(origin),liveEvents(origin,'/api/events?view=library')]);
+    try{
+      for(const tab of tabs)assert.deepEqual(await tab.take('exclusive_fullscreen'),{enabled:false});
+      assert.equal((await putFs(origin,true,'https://unrelated.invalid')).status,403);
+      assert.equal((await putFs(origin,'true')).status,400);
+      assert.equal((await putFs(origin,true,origin,'?side=opponent')).status,400);
+      assert.ok((await putFs(origin,true)).ok);
+      for(const tab of tabs)assert.deepEqual(await tab.take('exclusive_fullscreen'),{enabled:true});
+    }finally{await Promise.all(tabs.map(tab=>tab.close()));}
+  });
+  await withHost(dir,async origin=>{
+    const settings=async()=>(await (await fetch(origin+'/api/settings')).json());
+    const before=await settings();assert.equal(before.exclusiveFullscreen,true);
+    assert.ok((await putFs(origin,false)).ok);assert.deepEqual(await settings(),{...before,exclusiveFullscreen:false});
+  });
+});
+
 test('auto-exit is opt-in, shared across tabs, and persists independently of the player commander', {timeout:15000},async t=>{
   const dir=await mkdtemp(join(tmpdir(),'companion-auto-exit-'));t.after(()=>rm(dir,{recursive:true,force:true}));
   await writeFile(join(dir,'play-mode.json'),'{"enabled":false}'); // Existing installation.

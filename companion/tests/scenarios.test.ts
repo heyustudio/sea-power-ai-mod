@@ -37,14 +37,19 @@ test('opponent picker exposes the legacy mission only in opposing mode and refre
 test('launch hands Steam an opaque token, keeps the ticket private and waits for the matching live scenario', {skip:process.platform!=='linux'},async t=>{
   const game=await mkdtemp(join(tmpdir(),'scenario-launch-'));t.after(()=>rm(game,{recursive:true,force:true}));const root=dirname(join(game,bridgeMarker));
   await mkdir(root,{recursive:true,mode:0o700});await chmod(root,0o700);await writeFile(join(game,bridgeMarker),'companion discovery v1\n');
-  const live=Object.assign(new EventEmitter(),{state:{} as Record<string,unknown>,snapshot:undefined});let token='';let ticket='';
-  const launcher=new ScenarioLauncher(game,live as unknown as LiveSession,async(g,id)=>{
-    assert.equal(g,game);assert.match(id!,/^[a-f0-9]{32}$/);token=id!;ticket=join(root,'scenario-'+token);
+  const live=Object.assign(new EventEmitter(),{state:{} as Record<string,unknown>,snapshot:undefined});let token='';let ticket='';const seenOptions:unknown[]=[];
+  const launcher=new ScenarioLauncher(game,live as unknown as LiveSession,async(g,id,options)=>{
+    assert.equal(g,game);seenOptions.push(options);
+    if(id===undefined)return undefined;
+    assert.match(id,/^[a-f0-9]{32}$/);token=id;ticket=join(root,'scenario-'+token);
     const [expires,path,title,description]=(await readFile(ticket,'utf8')).split('\n').map(decodeURIComponent);assert.ok(+expires>Date.now());
     assert.equal(path,"missions/NATO/Commander’s choice.ini");assert.equal(title,'Selected scenario');assert.equal(description,'Opening only');return undefined;
   },async()=>false);t.after(()=>launcher.close());
+  assert.equal(await launcher.menu({exclusiveFullscreen:true}),undefined);
+  assert.deepEqual(seenOptions,[{exclusiveFullscreen:true}]);
   const s={relative:"missions/NATO/Commander’s choice.ini",title:'Selected scenario',description:'Opening only'};
-  assert.equal(await launcher.start(s),undefined);assert.equal(launcher.state?.phase,'starting');assert.match((await launcher.start(s))!,/already pending/);
+  assert.equal(await launcher.start(s,undefined,{exclusiveFullscreen:true}),undefined);assert.equal(launcher.state?.phase,'starting');assert.match((await launcher.start(s))!,/already pending/);
+  assert.deepEqual(seenOptions,[{exclusiveFullscreen:true},{exclusiveFullscreen:true}]);
   live.state={scenarioToken:'different',session:'wrong'};live.emit('state');assert.equal(launcher.state?.phase,'starting');
   live.state={scenarioToken:token,scenarioStage:'loading'};live.emit('state');assert.equal(launcher.state?.phase,'loading');
   live.state={scenarioToken:token,scenarioStage:'started',session:'correct'};live.emit('state');assert.equal(launcher.state,undefined);assert.equal(launcher.active,false);
