@@ -7,6 +7,7 @@ from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -26,6 +27,23 @@ MOD = Path('Sea Power_Data/StreamingAssets/SeaPowerCommander')
 PORT = 34732
 BEP = 'BepInEx_win_x64_5.4.23.2.zip'
 BEP_SHA256 = 'f752ce4e838f4c305b9da1404b6745f2cff23b8bfd494f79f0c84d0a01f59b46'
+VIDEO_OVERRIDE_RESTORE = Path('cache/video-override-restore.json')
+VIDEO_OVERRIDE_SECTION = 'VideoSettings'
+VIDEO_OVERRIDE_VALUES = {
+    'ScreenWidth': '2560',
+    'ScreenHeight': '1440',
+    'FullscreenMode': 'ExclusiveFullScreen',
+    'RefreshRateNumerator': '0',
+    'RefreshRateDenominator': '0',
+}
+UNITY_REG_KEY = r'HKCU\Software\Triassic Games\Sea Power'
+UNITY_REG_HEADER = r'HKEY_CURRENT_USER\Software\Triassic Games\Sea Power'
+UNITY_REG_PREFIXES = ('Screenmanager ', 'UnitySelectMonitor')
+MONITOR_LINE = re.compile(
+    r'^\s*\d+:\s+(?P<flags>[+*]*)(?P<name>\S+)\s+'
+    r'(?P<width>\d+)(?:/\d+)?x(?P<height>\d+)(?:/\d+)?(?P<x>[+-]\d+)(?P<y>[+-]\d+)'
+)
+REG_VALUE_LINE = re.compile(r'^\s+(.+?)\s{2,}(REG_\w+)\s{2,}(.+?)\s*$')
 
 
 def fail(message):
@@ -233,7 +251,275 @@ def deploy(root):
     print(f'Development mod updated: {target}')
 
 
-def launch(root, config, external, token, publisher=None):
+def _ini_section(line):
+    stripped = line.strip()
+    if len(stripped) >= 2 and stripped[0] == '[' and stripped[-1] == ']':
+        return stripped[1:-1].strip()
+    return None
+
+
+def _ini_key_value(line):
+    stripped = line.lstrip()
+    if not stripped or stripped[0] in ';#' or '=' not in line:
+        return None, None
+    key, _, value = line.partition('=')
+    return key.strip(), value
+
+
+def read_ini_values(text, section, keys):
+    target = section.lower()
+    lookup = {key.lower(): key for key in keys}
+    found_section, in_section = False, False
+    values = {key: None for key in keys}
+    for line in text.splitlines():
+        name = _ini_section(line)
+        if name is not None:
+            in_section = name.lower() == target
+            if in_section:
+                found_section = True
+        elif in_section:
+            key, value = _ini_key_value(line)
+            if key is not None and key.lower() in lookup:
+                values[lookup[key.lower()]] = value
+    return found_section, values
+
+
+def patch_ini_values(text, section, updates, remove_empty_section=False):
+    newline = '\r\n' if '\r\n' in text else '\n'
+    ends_with_newline = not text or text.endswith(('\n', '\r'))
+    lines = text.splitlines()
+    target = section.lower()
+    lookup = {key.lower(): key for key in updates}
+    header_idx = next((i for i, line in enumerate(lines) if (_ini_section(line) or '').lower() == target), None)
+    if header_idx is not None:
+        end_idx = next((i for i in range(header_idx + 1, len(lines)) if _ini_section(lines[i]) is not None), len(lines))
+        body, applied = [], set()
+        for line in lines[header_idx + 1:end_idx]:
+            key, _ = _ini_key_value(line)
+            if key is not None and key.lower() in lookup:
+                canon = lookup[key.lower()]
+                if canon in applied:
+                    continue
+                applied.add(canon)
+                value = updates[canon]
+                if value is not None:
+                    body.append(f'{canon}={value}')
+            else:
+                body.append(line)
+        missing = [f'{key}={value}' for key, value in updates.items() if key not in applied and value is not None]
+        if missing:
+            insert_at = len(body)
+            while insert_at > 0 and not body[insert_at - 1].strip():
+                insert_at -= 1
+            body[insert_at:insert_at] = missing
+        if remove_empty_section and not any(line.strip() and not line.lstrip().startswith((';', '#')) for line in body):
+            start = header_idx
+            if start > 0 and not lines[start - 1].strip() and (end_idx == len(lines) or not lines[end_idx].strip()):
+                start -= 1
+            lines[start:end_idx] = []
+        else:
+            lines[header_idx + 1:end_idx] = body
+    else:
+        to_add = [f'{key}={value}' for key, value in updates.items() if value is not None]
+        if to_add:
+            if lines and lines[-1].strip():
+                lines.append('')
+            lines.extend([f'[{section}]', *to_add])
+    result = newline.join(lines)
+    if lines and ends_with_newline:
+        result += newline
+    return result
+
+
+def write_text_atomic(path, text, mode=None):
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
+    tmp = Path(tmp_name)
+    try:
+        if mode is not None:
+            os.fchmod(fd, mode)
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as out:
+            out.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+
+
+def highest_resolution_monitor(xrandr_output=None, env=None):
+    """Return Unity's 1-based -monitor index for the highest-resolution active display."""
+    if xrandr_output is None:
+        try:
+            xrandr_output = subprocess.check_output(
+                ['xrandr', '--listmonitors'], text=True, stderr=subprocess.DEVNULL, env=env, timeout=5
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+    monitors, seen_rects = [], {}
+    for line in xrandr_output.splitlines():
+        match = MONITOR_LINE.match(line)
+        if not match:
+            continue
+        width, height = int(match.group('width')), int(match.group('height'))
+        rect = (int(match.group('x')), int(match.group('y')), width, height)
+        primary = '*' in match.group('flags')
+        if rect in seen_rects:
+            if primary:
+                idx = seen_rects[rect]
+                monitors[idx] = (monitors[idx][0], monitors[idx][1], True)
+            continue
+        seen_rects[rect] = len(monitors)
+        monitors.append((width, height, primary))
+    if not monitors:
+        return None
+    # Match Wine winex11.drv (xrandr14_get_adapters): primary adapter is swapped to index 0.
+    primary_index = next((i for i, monitor in enumerate(monitors) if monitor[2]), 0)
+    if primary_index:
+        monitors[0], monitors[primary_index] = monitors[primary_index], monitors[0]
+    best = max(range(len(monitors)), key=lambda i: (monitors[i][0] * monitors[i][1], max(monitors[i][0], monitors[i][1]), -i))
+    return best + 1
+
+
+def exclusive_fullscreen_args(env=None, xrandr_output=None):
+    monitor = highest_resolution_monitor(xrandr_output=xrandr_output, env=env)
+    return [
+        '-screen-fullscreen', '1',
+        '-window-mode', 'exclusive',
+        '-screen-width', VIDEO_OVERRIDE_VALUES['ScreenWidth'],
+        '-screen-height', VIDEO_OVERRIDE_VALUES['ScreenHeight'],
+        *(['-monitor', str(monitor)] if monitor is not None else []),
+    ]
+
+
+def parse_unity_display_registry(output):
+    if UNITY_REG_HEADER.lower() not in output.lower():
+        return None
+    values = {}
+    in_key = False
+    for line in output.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if stripped.upper().startswith('HKEY_'):
+            in_key = stripped.lower() == UNITY_REG_HEADER.lower()
+            continue
+        if not in_key:
+            continue
+        match = REG_VALUE_LINE.match(line)
+        if not match:
+            continue
+        name, reg_type, data = match.group(1), match.group(2), match.group(3)
+        if name.startswith(UNITY_REG_PREFIXES):
+            values[name] = [reg_type, data]
+    return values
+
+
+def query_unity_display_registry(command, game, env):
+    try:
+        result = subprocess.run(
+            [*command, 'runinprefix', 'reg.exe', 'query', UNITY_REG_KEY],
+            cwd=game, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=15
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode == 0:
+        return parse_unity_display_registry(result.stdout)
+    # Real Wine reg.exe exits non-zero with diagnostic text when the key does not exist yet.
+    if (result.stderr or result.stdout).strip():
+        return {}
+    return None
+
+
+def _reg_escape(text):
+    return text.replace('\\', '\\\\').replace('"', '\\"')
+
+
+def build_unity_registry_restore(saved, current):
+    entries = []
+    for name, pair in saved.items():
+        if not isinstance(pair, list) or len(pair) != 2 or not name.isascii():
+            continue
+        reg_type, data = pair
+        escaped = _reg_escape(name)
+        if reg_type == 'REG_DWORD':
+            try:
+                entries.append(f'"{escaped}"=dword:{int(data, 0) & 0xffffffff:08x}')
+            except ValueError:
+                continue
+        elif reg_type == 'REG_SZ' and isinstance(data, str) and data.isascii():
+            entries.append(f'"{escaped}"="{_reg_escape(data)}"')
+    for name in current:
+        if name not in saved and name.isascii():
+            entries.append(f'"{_reg_escape(name)}"=-')
+    if not entries:
+        return None
+    return '\r\n'.join(['REGEDIT4', '', f'[{UNITY_REG_HEADER}]', *entries, '', ''])
+
+
+def restore_unity_display_registry(command, game, env, cache, saved):
+    current = query_unity_display_registry(command, game, env)
+    if current is None:
+        return
+    script = build_unity_registry_restore(saved, current)
+    if not script:
+        return
+    fd, tmp_name = tempfile.mkstemp(dir=cache, prefix='.video-restore-', suffix='.reg')
+    tmp = Path(tmp_name)
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, 'w', encoding='ascii', newline='') as out:
+            out.write(script)
+        win_path = 'Z:' + str(tmp).replace('/', '\\')
+        subprocess.run(
+            [*command, 'runinprefix', 'reg.exe', 'import', win_path],
+            cwd=game, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def apply_video_override(root, settings, command, game, env):
+    restore_path = root / VIDEO_OVERRIDE_RESTORE
+    text = settings.read_text(encoding='utf-8', errors='replace')
+    if not restore_path.exists():
+        found_section, saved_video = read_ini_values(text, VIDEO_OVERRIDE_SECTION, VIDEO_OVERRIDE_VALUES)
+        saved_registry = query_unity_display_registry(command, game, env)
+        payload = {
+            'version': 1,
+            'created_section': not found_section,
+            'video': saved_video,
+            'registry': saved_registry,
+        }
+        write_text_atomic(restore_path, json.dumps(payload, indent=2) + '\n', mode=0o600)
+    patched = patch_ini_values(text, VIDEO_OVERRIDE_SECTION, VIDEO_OVERRIDE_VALUES)
+    write_text_atomic(settings, patched)
+
+
+def restore_video_override(root, settings, command, game, env):
+    restore_path = root / VIDEO_OVERRIDE_RESTORE
+    if not restore_path.exists():
+        return
+    try:
+        payload = json.loads(restore_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        restore_path.unlink(missing_ok=True)
+        return
+    video = payload.get('video')
+    if isinstance(video, dict) and settings.exists():
+        updates = {key: video.get(key) for key in VIDEO_OVERRIDE_VALUES}
+        text = settings.read_text(encoding='utf-8', errors='replace')
+        restored = patch_ini_values(
+            text, VIDEO_OVERRIDE_SECTION, updates, remove_empty_section=bool(payload.get('created_section'))
+        )
+        write_text_atomic(settings, restored)
+    registry = payload.get('registry')
+    if isinstance(registry, dict):
+        restore_unity_display_registry(command, game, env, root / 'cache', registry)
+    restore_path.unlink(missing_ok=True)
+
+
+def launch(root, config, external, token, publisher=None, exclusive_fullscreen=False):
     game = root / 'Sea Power'
     prefix = root / 'compatdata'
     env = {k: v for k, v in os.environ.items() if not k.startswith(('SPAI_', 'COMPANION_', 'STEAM_COMPAT_', 'WINEPREFIX'))}
@@ -280,16 +566,30 @@ def launch(root, config, external, token, publisher=None):
         # skips Proton's DLL selection; Wine's builtin D3D11 cannot share webview textures.
         if not env.get('PROTON_USE_WINED3D') and not env.get('PROTON_USE_WINED3D11'):
             env['WINEDLLOVERRIDES'] += ';d3d11,dxgi=n,b'
+        unity_args = []
+        if publisher is None:
+            if exclusive_fullscreen:
+                apply_video_override(root, settings, command, game, env)
+                unity_args = exclusive_fullscreen_args(env)
+            else:
+                restore_video_override(root, settings, command, game, env)
         # Proton's `run` wrapper passes the app through steam.exe, which can
         # reintroduce the real Steam library and shader-cache environment.
-        args = [*command, 'runinprefix', str(game/'Sea Power.exe'), *(['--spai-scenario='+token] if token else [])]
+        args = [*command, 'runinprefix', str(game/'Sea Power.exe'), *(['--spai-scenario='+token] if token else []), *unity_args]
         if publisher is not None:
             return publisher(args, game, env)
-        with (log_file.open('a') if external else nullcontext()) as log:
-            with subprocess.Popen(args, cwd=game, env=env, stdout=log, stderr=log) as process:
-                if external:
-                    print('development-game-started', flush=True)
-                return wait_with_memory_log(process, root/'cache', external)
+        try:
+            with (log_file.open('a') if external else nullcontext()) as log:
+                with subprocess.Popen(args, cwd=game, env=env, stdout=log, stderr=log) as process:
+                    if external:
+                        print('development-game-started', flush=True)
+                    return wait_with_memory_log(process, root/'cache', external)
+        finally:
+            if exclusive_fullscreen:
+                try:
+                    restore_video_override(root, settings, command, game, env)
+                except OSError:
+                    pass
 
 
 def instance_id(root):
@@ -346,6 +646,7 @@ def main():
     run = subs.add_parser('game')
     run.add_argument('--external-host', action='store_true')
     run.add_argument('--ticket')
+    run.add_argument('--exclusive-fullscreen', action='store_true')
     subs.add_parser('host').add_argument('--open', action='store_true')
     args = parser.parse_args()
     root = Path(os.environ.get('SPAI_DEV_ROOT', Path.home()/'.local/share/sea-power-commander-dev')).expanduser().absolute()
@@ -362,7 +663,7 @@ def main():
         sync(root, config)
         return 0
     if args.action == 'game':
-        return launch(root, config, args.external_host, args.ticket)
+        return launch(root, config, args.external_host, args.ticket, exclusive_fullscreen=args.exclusive_fullscreen)
     if args.open and reopen(root):
         return 0
     env = dict(os.environ, SPAI_DEV_ROOT=str(root), SEA_POWER_GAME_DIR=str(root/'Sea Power'), COMPANION_DATA_DIR=str(root/'data'),

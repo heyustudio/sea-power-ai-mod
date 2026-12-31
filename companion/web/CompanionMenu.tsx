@@ -1,4 +1,4 @@
-import {createSignal,Show} from 'solid-js';
+import {createSignal,Show,type JSX} from 'solid-js';
 import {HugeiconsIcon} from '@hugeicons/solid-js';
 import {CheckmarkSquare02Icon, MoreHorizontalIcon, ReloadIcon, SquareIcon, StopIcon} from '@hugeicons/core-free-icons';
 import {IconButton} from './IconButton.tsx';
@@ -16,13 +16,14 @@ async function waitForReplacement(instance:string){
   throw Error('The companion did not come back in time. Reopen it from the launcher if needed.');
 }
 
-export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;onToggleTechnical?:()=>void;gameManaged?:boolean;onStop:()=>void}){
+export function CompanionMenu(props:{autoExit?:boolean;devOptions?:(controls:{onError:(message:string)=>void;onClearNotice:()=>void})=>JSX.Element;showTechnical?:boolean;onToggleTechnical?:()=>void;gameManaged?:boolean;onStop:()=>void}){
   let menu!:HTMLDivElement;
   const [busy,setBusy]=createSignal(false),[notice,setNotice]=createSignal(''),[error,setError]=createSignal(false);
   const [saving,setSaving]=createSignal(false);
+  const controls={onError:(message:string)=>{setError(true);setNotice(message);},onClearNotice:()=>{setError(false);setNotice('');}};
   async function toggleAutoExit(){
     if(props.autoExit===undefined||saving())return;
-    setSaving(true);setNotice('');
+    setSaving(true);setError(false);setNotice('');
     try{
       const r=await fetch('/api/auto-exit',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!props.autoExit})});
       if(!r.ok)throw Error();
@@ -44,6 +45,7 @@ export function CompanionMenu(props:{autoExit?:boolean;showTechnical?:boolean;on
     <div id="companion-menu" class="companion-menu" popover="auto" ref={menu}>
       <button type="button" aria-pressed={props.autoExit===true} disabled={props.autoExit===undefined||saving()} onClick={()=>void toggleAutoExit()}
         title={`After victory or defeat, continue for 10 minutes of mission time if the scenario allows, dismissing mission messages. Then quit ${props.gameManaged?'Sea Power and its companion':'Sea Power and leave the companion running'}.`}><HugeiconsIcon icon={props.autoExit?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Auto-exit on completion</button>
+      {props.devOptions?.(controls)}
       <Show when={props.onToggleTechnical}><button type="button" aria-pressed={props.showTechnical===true} onClick={()=>props.onToggleTechnical?.()}
         title="Show raw model packets, records, and tool payloads in live and replay feeds"><HugeiconsIcon icon={props.showTechnical?CheckmarkSquare02Icon:SquareIcon} aria-hidden="true"/>Technical details</button></Show>
       <Show when={!props.gameManaged}><button type="button" onClick={()=>void act('restart')}><HugeiconsIcon icon={ReloadIcon} aria-hidden="true"/>Restart</button>

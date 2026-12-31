@@ -74,8 +74,8 @@ const scenarios=new ScenarioCatalog(game),launch=new ScenarioLauncher(game,live)
 const cinema=new Cinematic(live,data,opposing);cinemaRef=cinema;await cinema.start();
 const {models,azure,hasSavedCredentials,resetCatalog}=companionProviders(),endpoints=await endpointProviders(models),library=await profileLibrary(data);
 const playPath=resolve(data,'play-mode.json');
-let saveSnapshots=false,preferOpponent=false;
-try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;live.startAllUnits=saved?.startAllUnits!==false;saveSnapshots=saved?.saveSnapshots===true;
+let saveSnapshots=false,preferOpponent=false,exclusiveFullscreen=false;
+try{const saved=JSON.parse(await readFile(playPath,'utf8'));live.playEnabled=saved?.enabled===true;live.autoExitOnCompletion=saved?.autoExitOnCompletion===true;live.startAllUnits=saved?.startAllUnits!==false;saveSnapshots=saved?.saveSnapshots===true;exclusiveFullscreen=!workshop&&saved?.exclusiveFullscreen===true;
   if(nativeMenu&&typeof saved?.master==='boolean')captureEnabled=saved.master;preferOpponent=saved?.opponent===true;}
 catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')live.playEnabled=!workshop;else{saveSnapshots=true;console.warn('Could not read saved play mode; live AI is disabled and snapshots will be kept.');}}
 const types:Record<string,string>={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'text/css','.geojson':'application/geo+json','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.woff2':'font/woff2'};
@@ -235,16 +235,17 @@ function snapshotEncoder(side:LiveSession,losses:SnapshotLossHistory,prefix=''){
   };
 }
 const playerSnapshotText=snapshotEncoder(live,playerLosses),opponentSnapshotText=snapshotEncoder(opposing,opponentLosses,'opponent_');
-type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots'|'startAllUnits';
+type Preference='enabled'|'opponent'|'master'|'autoExitOnCompletion'|'saveSnapshots'|'startAllUnits'|'exclusiveFullscreen';
 function savePreference(key:Preference,enabled:boolean,brief=''){
   const ids=[live.state.session,opposing.state.session];
   const save=playWrites.then(async()=>{
     if(key==='opponent'&&!opposing.acceptsOpponent(enabled,brief))throw new CommanderConfigError('An attached mission keeps its opening orders (up to 4,000 characters).');
-    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,[key]:enabled};
+    const prefs={enabled:preferPlayer,opponent:preferOpponent,master:captureEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,...(workshop?{}:{exclusiveFullscreen}),[key]:enabled};
     await mkdir(data,{recursive:true,mode:0o700});const tmp=playPath+'.'+crypto.randomUUID();
     await writeFile(tmp,JSON.stringify(prefs),{mode:0o600});await rename(tmp,playPath);
     if(key==='autoExitOnCompletion')live.autoExitOnCompletion=enabled;
     else if(key==='startAllUnits')live.startAllUnits=enabled;
+    else if(key==='exclusiveFullscreen'){exclusiveFullscreen=enabled;live.emit('exclusive_fullscreen');}
     else if(key==='saveSnapshots'){
       saveSnapshots=enabled;for(const id of ids)if(id)retention.set(id,enabled);
       live.emit('save_snapshots');
@@ -439,7 +440,7 @@ const listener=createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&url.pathname==='/api/game/launch'){
       if(req.headers.origin!==`http://${host}`){res.writeHead(403).end();return;}
-      const error=await launch.menu();
+      const error=await launch.menu(exclusiveFullscreen?{exclusiveFullscreen:true}:undefined);
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
@@ -453,7 +454,7 @@ const listener=createServer(async(req,res)=>{
       if(!selected){res.writeHead(404).end('Scenario not found');return;}
       if(stopping){res.writeHead(503).end('Companion is shutting down');return;}
       if(withOpponent&&!captureEnabled){res.writeHead(409).end('Enable Commander in Sea Power before launching with an opposing commander.');return;}
-      const error=await launch.start(selected,withOpponent?{channel:opposing,orders:''}:undefined);
+      const error=await launch.start(selected,withOpponent?{channel:opposing,orders:''}:undefined,exclusiveFullscreen?{exclusiveFullscreen:true}:undefined);
       if(error){res.writeHead(409,{'Content-Type':'text/plain; charset=utf-8'}).end(error);return;}
       res.writeHead(202).end();return;
     }
@@ -484,13 +485,15 @@ const listener=createServer(async(req,res)=>{
        const {send,sendRaw,finishBootstrap}=browserEvents(res);
        const master=()=>send('capture_mode',{enabled:captureEnabled,workshop,hasProfile:library.value.profiles.length>0});
        live.on('capture_mode',master);res.on('close',()=>live.off('capture_mode',master));master();
+       const launchDisplay=()=>send('exclusive_fullscreen',{enabled:exclusiveFullscreen});
        if(url.searchParams.get('view')==='library'){
          // Keep the header and library current without serializing live pictures or chat.
         const state=()=>send('state',live.state),other=()=>send('opponent_state',opposing.state);
         const recordings=()=>send('recordings',null),autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});
         live.on('state',state);opposing.on('state',other);live.on('recordings',recordings);live.on('auto_exit',autoExit);
-        state();other();autoExit();finishBootstrap();
-        res.on('close',()=>{live.off('state',state);opposing.off('state',other);live.off('recordings',recordings);live.off('auto_exit',autoExit);});return;
+        if(!workshop)live.on('exclusive_fullscreen',launchDisplay);
+        state();other();autoExit();if(!workshop)launchDisplay();finishBootstrap();
+        res.on('close',()=>{live.off('state',state);opposing.off('state',other);live.off('recordings',recordings);live.off('auto_exit',autoExit);if(!workshop)live.off('exclusive_fullscreen',launchDisplay);});return;
       }
       function streamSide(side:LiveSession,encode:()=>string|undefined,prefix=''){
         const state=()=>send(prefix+'state',side.state);const frame=()=>{const text=encode();
@@ -508,13 +511,14 @@ const listener=createServer(async(req,res)=>{
       const player=streamSide(live,playerSnapshotText),opponent=streamSide(opposing,opponentSnapshotText,'opponent_');
       const film=()=>send('cinematic',cinema.display());cinema.on('display',film);film();
       const autoExit=()=>send('auto_exit',{enabled:live.autoExitOnCompletion});live.on('auto_exit',autoExit);autoExit();
+      if(!workshop){live.on('exclusive_fullscreen',launchDisplay);launchDisplay();}
        const snapshots=()=>send('save_snapshots',{enabled:saveSnapshots});live.on('save_snapshots',snapshots);snapshots();
       const recordings=()=>send('recordings',null);live.on('recordings',recordings);
       const scenario=()=>send('scenario_launch',launch.state??null);launch.on('state',scenario);scenario();
       // Make both sides selectable and report their settings before sending bulk data.
       player.picture();opponent.picture();player.history();opponent.history();
       finishBootstrap();
-        res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);live.off('save_snapshots',snapshots);live.off('recordings',recordings);});return;
+        res.on('close',()=>{launch.off('state',scenario);cinema.off('display',film);live.off('auto_exit',autoExit);if(!workshop)live.off('exclusive_fullscreen',launchDisplay);live.off('save_snapshots',snapshots);live.off('recordings',recordings);});return;
     }
     if(url.pathname==='/api/theater/prompt'&&req.method==='POST'){
       if((req.headers.origin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
@@ -534,9 +538,11 @@ const listener=createServer(async(req,res)=>{
     const changingAutoExit=url.pathname==='/api/auto-exit';
     const changingSnapshots=url.pathname==='/api/save-snapshots';
     const changingStartAllUnits=url.pathname==='/api/start-all-units';
-    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits)&&req.method==='PUT'){
-      const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits,checkOrigin=sharedSetting||req.headers.origin!==undefined;
+    const changingExclusiveFullscreen=url.pathname==='/api/exclusive-fullscreen';
+    if((url.pathname==='/api/play'||changingAutoExit||changingSnapshots||changingStartAllUnits||changingExclusiveFullscreen)&&req.method==='PUT'){
+      const sharedSetting=changingAutoExit||changingSnapshots||changingStartAllUnits||changingExclusiveFullscreen,checkOrigin=sharedSetting||req.headers.origin!==undefined;
       if((checkOrigin&&req.headers.origin!==`http://${host}`)||!req.headers['content-type']?.startsWith('application/json')){res.writeHead(403).end();return;}
+      if(changingExclusiveFullscreen&&workshop){res.writeHead(409).end('This option is available only in the development companion.');return;}
       if(sharedSetting&&side===opposing){res.writeHead(400).end(changingStartAllUnits?'This setting applies to the player commander only.':'This setting applies to both sides');return;}
       let raw='';for await(const chunk of req){raw+=chunk;if(raw.length>(side===opposing?24576:128)){res.writeHead(413).end();return;}}
       let value;try{value=JSON.parse(raw);}catch{res.writeHead(400).end();return;}if(typeof value?.enabled!=='boolean'){res.writeHead(400).end();return;}
@@ -548,7 +554,7 @@ const listener=createServer(async(req,res)=>{
         if(nativeMenu)await savePreference('opponent',value.enabled,brief);else opposing.configureOpponent(value.enabled,brief);
         json(playMode(opposing));return;
       }
-      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':changingStartAllUnits?'startAllUnits':'enabled',value.enabled));return;
+      json(await savePreference(changingAutoExit?'autoExitOnCompletion':changingSnapshots?'saveSnapshots':changingStartAllUnits?'startAllUnits':changingExclusiveFullscreen?'exclusiveFullscreen':'enabled',value.enabled));return;
     }
     if(req.method==='GET'&&url.pathname==='/api/matches'){json(await listRecordings(matches,recordingActive));return;}
     const replay=/^\/api\/matches\/([\da-f-]{36})(?:\/(tacview|chat))?$/.exec(url.pathname);
@@ -610,7 +616,7 @@ const listener=createServer(async(req,res)=>{
         await pipeline(trace.createReadStream({start:0,end:info.size-1,autoClose:false}),res).catch(()=>res.destroy());return;
       }finally{await trace.close();}
     }
-    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
+    if(url.pathname==='/api/settings'&&req.method==='GET'){json({playEnabled:live.playEnabled,autoExitOnCompletion:live.autoExitOnCompletion,saveSnapshots,startAllUnits:live.startAllUnits,...(workshop?{}:{exclusiveFullscreen}),canLaunchGame:!workshop&&await isDevelopmentGame(game)});return;}
     if(url.pathname==='/api/commanders'||url.pathname==='/api/providers'){
       const catalog=url.pathname==='/api/providers';
       if(req.method==='GET'){json(catalog?catalogState:{library:library.value,warning:library.warning,current:{player:playerCommander.current,opponent:opponentCommander.current}});return;}

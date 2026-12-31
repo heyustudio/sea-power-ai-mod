@@ -50,7 +50,10 @@ test('Workshop: replay-only startup, native and browser controls, private origin
   assert.equal((await put('/api/play',{enabled:true})).status,409);
   await assert.rejects(readFile(join(offer,'request-'+ticket)),{code:'ENOENT'});
   send({action:'master',enabled:true});assert.equal((await next()).master,true);
-  assert.equal((await (await fetch(origin+'/api/settings')).json()).canLaunchGame,false);
+  const workshopSettings=await (await fetch(origin+'/api/settings')).json();
+  assert.equal(workshopSettings.canLaunchGame,false);
+  assert.equal(workshopSettings.exclusiveFullscreen,undefined);
+  assert.equal((await put('/api/exclusive-fullscreen',{enabled:true})).status,409);
   assert.equal((await fetch(origin+'/api/game/launch',{method:'POST',headers:{origin}})).status,409);
   // Use only a local model-list fixture. No external credential or inference.
   const endpoint=createServer((req,res)=>{assert.equal(req.url,'/v1/models');res.end(JSON.stringify({data:[{id:'fixture'}]}));});
